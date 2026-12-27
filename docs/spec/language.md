@@ -1,0 +1,89 @@
+# The Qore language, version 0.1
+
+This describes what `qorec` 0.1.0 implements. Planned features are not listed
+here as part of the language. Syntax is defined in [grammar.ebnf](grammar.ebnf).
+
+## Types
+
+| Type | Meaning |
+|---|---|
+| `int` | 64-bit signed integer |
+| `float` | IEEE 754 binary64 |
+| `bool` | `true` or `false` |
+| `str` | immutable UTF-8 string literal; `len` counts bytes |
+| `[T; N]` | fixed-size array; `N` is a constant expression |
+| `struct`, `enum` | user-defined; enum variants may carry values |
+
+There are no implicit conversions; use `float(i)` and `int(f)`. Types of `let`
+and `var` bindings are inferred from the initializer. Parameter, field, return
+and `const` types are written out. A single value is at most 512 KiB.
+
+## Bindings and control flow
+
+`let` is immutable and `var` is mutable. `if`, `match` and blocks are
+expressions: the final expression of a block is its value. `while`, `loop` and
+`for i in a..b` (or `a..=b`) repeat; `break` and `continue` apply to the
+innermost loop. `match` must be exhaustive and unreachable arms are errors.
+Variant patterns bind names or `_`; nested patterns are not supported yet.
+
+## Ownership and borrowing
+
+* `int`, `float`, `bool`, `str` and enums without payloads are **copied**.
+* Structs, arrays and enums with payloads are **moved** when used by value
+  (bound, assigned, passed, returned, stored, or matched with a binding that
+  takes a moved payload). Using a moved variable is an error until it is
+  assigned again.
+* A move out of a field, element or borrow is an error. `clone(x)` copies.
+* A parameter of type `&T` or `&mut T` borrows. The caller writes `&x` or
+  `&mut x`; a reference parameter can be passed on by name.
+* References exist only as parameters. They cannot be stored or returned, so
+  Qore has no lifetime annotations.
+* In one call, a variable borrowed with `&mut` cannot be borrowed by another
+  argument, and a borrowed variable cannot be moved. The check is per variable,
+  so borrowing two different fields of one struct mutably is also rejected.
+
+## Errors
+
+An enum with exactly the variants `Ok(T)` and `Err(E)` works with `?`. In a
+function returning such an enum, `value?` yields the `Ok` payload or returns
+`Err` immediately. Both error types must be identical. There are no generics
+yet, so each combination is declared separately.
+
+## Runtime checks
+
+These stop the program with a message and source location, exit status 101, in
+every build: integer overflow, division or remainder by zero, out-of-bounds
+indexing, `int(f)` of NaN or an out-of-range value, `panic(msg)` and
+`assert(cond)`.
+
+## Modules
+
+`mod name { ... }` declares an inline module. `mod name` loads `name.qore` from
+the declaring file's module directory (`a.qore`'s submodules live in `a/`).
+Items are private to their module and its descendants unless marked `pub`.
+Struct fields and enum variants follow their type. A path's first segment is
+looked up in the current module, then in the root. There is no `use` yet.
+
+## Built-ins
+
+`print(x)`, `write(x)` (no newline) for `int`, `float`, `bool`, `str`;
+`len(array_or_str)`; `clone(x)`; `float(i)`; `int(f)`; `panic(str)`;
+`assert(bool)`.
+
+`fn main()` or `fn main() -> int` (the process exit status) is the entry point.
+
+## Safety guarantees and their limits
+
+The checks above are intended to rule out use of uninitialized or moved values,
+mutable aliasing through references, dangling references and out-of-bounds
+access. This has been tested but **not formally verified**.
+
+* Deep recursion overflows the stack. Stack probes make this a process crash
+  instead of silent memory corruption, but there is no Qore panic message.
+* The C runtime is a small trusted component.
+
+## Not in 0.1
+
+Heap allocation, growable collections, string concatenation, generics, traits,
+closures, methods, `use`, other integer widths, C or Rust interop, concurrency,
+WebAssembly and cross-compilation.

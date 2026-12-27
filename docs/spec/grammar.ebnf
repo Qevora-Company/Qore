@@ -1,0 +1,59 @@
+(* Qore 0.1 grammar. Comments run from "//" to the end of the line.
+
+   Newlines: a statement ends at ";", "}" or a line break. A binary operator,
+   "(", "[", "{" or "?" continues an expression only on the same line, unless
+   inside "(" ")" or "[" "]". "." may start a line. *)
+
+program     = { item } ;
+item        = [ "pub" ] ( function | struct | enum | const | module ) ;
+function    = "fn" IDENT "(" [ field { "," field } [ "," ] ] ")" [ "->" type ] block ;
+struct      = "struct" IDENT "{" [ field { "," field } [ "," ] ] "}" ;
+enum        = "enum" IDENT "{" [ variant { "," variant } [ "," ] ] "}" ;
+variant     = IDENT [ "(" type { "," type } [ "," ] ")" ] ;
+const       = "const" IDENT ":" type "=" expr end ;
+module      = "mod" IDENT ( "{" { item } "}" | end ) ;
+field       = IDENT ":" type ;
+type        = "&" [ "mut" ] type | "[" type ";" expr "]" | path ;
+path        = IDENT { "::" IDENT } ;
+
+block       = "{" { statement } [ expr ] "}" ;
+statement   = ( "let" | "var" ) IDENT [ ":" type ] "=" expr end
+            | "while" expr block
+            | "loop" block
+            | "for" IDENT "in" expr ( ".." | "..=" ) expr block
+            | "break" end
+            | "continue" end
+            | "return" [ expr ] end
+            | expr ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" ) expr end
+            | if | match | block
+            | expr end ;
+end         = ";" | NEWLINE ;              (* or before "}" *)
+
+expr        = or ;
+or          = and { "||" and } ;
+and         = equality { "&&" equality } ;
+equality    = comparison { ( "==" | "!=" ) comparison } ;
+comparison  = sum { ( "<" | "<=" | ">" | ">=" ) sum } ;
+sum         = product { ( "+" | "-" ) product } ;
+product     = unary { ( "*" | "/" | "%" ) unary } ;
+unary       = ( "-" | "!" | "&" [ "mut" ] ) unary | postfix ;
+postfix     = primary { "." IDENT | "[" expr "]" | "?" } ;
+primary     = INT | FLOAT | STRING | "true" | "false"
+            | path
+            | path "(" [ expr { "," expr } [ "," ] ] ")"
+            | path "{" [ IDENT ":" expr { "," IDENT ":" expr } [ "," ] ] "}"
+            | "[" [ expr { "," expr } [ "," ] ] "]"
+            | "[" expr ";" expr "]"
+            | "(" expr ")"
+            | if | match | block ;
+(* A struct literal is not allowed in the head of if/while/for/match unless
+   parenthesized. *)
+if          = "if" expr block [ "else" ( if | block ) ] ;
+match       = "match" expr "{" { pattern "=>" expr [ "," ] } "}" ;
+pattern     = "_" | IDENT | [ "-" ] INT | STRING | "true" | "false"
+            | path [ "(" pattern { "," pattern } ")" ] ;
+
+IDENT       = ( letter | "_" ) { letter | digit | "_" } ;      (* ASCII *)
+INT         = digit { digit | "_" } ;
+FLOAT       = INT "." INT [ exponent ] | INT exponent ;
+STRING      = '"' { character | "\" ( "n" | "t" | "r" | "0" | "\" | '"' ) } '"' ;

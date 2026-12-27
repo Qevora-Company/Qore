@@ -1,0 +1,36 @@
+name: CI
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - name: Compile and run a native executable
+        shell: bash
+        run: |
+          cargo run --locked -p qorec -- examples/hello.qore -o hello.exe
+          test "$(./hello.exe | tr -d '\r')" = "Hello from Qore!"
+      - name: Extended mutation testing
+        shell: bash
+        run: QORE_FUZZ_ITERATIONS=50000 cargo test --locked --release -p qorec --test robustness
+
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
