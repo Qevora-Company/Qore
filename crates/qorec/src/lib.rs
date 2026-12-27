@@ -150,6 +150,7 @@ impl TempDir {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
         let path = std::env::temp_dir().join(format!("qore-{}-{}-{time}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
