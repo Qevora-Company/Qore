@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="assets/logo.jpg" alt="Qore by Qevora" width="220" />
+  <img src="logo.jpg" alt="Qore by Qevora" width="220" />
   <h1>Qore</h1>
   <p><strong>The Next Core of Computing.</strong></p>
   <p>Human-friendly. Agent-native. Hardware-aware.</p>
