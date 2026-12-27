@@ -1,0 +1,192 @@
+//! The abstract syntax tree. Serializable for external tools; see docs/spec/compiler-interface.md.
+
+use qore_diag::Span;
+use serde::Serialize;
+
+pub const AST_SCHEMA_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Ident {
+    pub name: String,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Path {
+    pub segments: Vec<Ident>,
+    pub span: Span,
+}
+
+impl Path {
+    pub fn text(&self) -> String {
+        self.segments.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join("::")
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Item {
+    pub public: bool,
+    pub name: Ident,
+    pub kind: ItemKind,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub enum ItemKind {
+    Function(Function),
+    Struct {
+        fields: Vec<Field>,
+    },
+    Enum {
+        variants: Vec<Variant>,
+    },
+    Const {
+        ty: TypeExpr,
+        value: Expr,
+    },
+    /// `items` is `None` for `mod name` until the driver loads `name.qore`.
+    Module {
+        items: Option<Vec<Item>>,
+    },
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Function {
+    pub params: Vec<Field>,
+    pub ret: Option<TypeExpr>,
+    pub body: Block,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Field {
+    pub name: Ident,
+    pub ty: TypeExpr,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Variant {
+    pub name: Ident,
+    pub fields: Vec<TypeExpr>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub enum TypeExpr {
+    Path(Path),
+    Array { elem: Box<TypeExpr>, len: Box<Expr>, span: Span },
+    Ref { mutable: bool, inner: Box<TypeExpr>, span: Span },
+}
+
+impl TypeExpr {
+    pub fn span(&self) -> Span {
+        match self {
+            TypeExpr::Path(p) => p.span,
+            TypeExpr::Array { span, .. } | TypeExpr::Ref { span, .. } => *span,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Block {
+    pub stmts: Vec<Stmt>,
+    /// Trailing expression without `;`, which is the value of the block.
+    pub tail: Option<Box<Expr>>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Stmt {
+    pub kind: StmtKind,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub enum StmtKind {
+    Let { mutable: bool, name: Ident, ty: Option<TypeExpr>, init: Expr },
+    Assign { target: Expr, op: Option<BinOp>, value: Expr },
+    Expr(Expr),
+    While { cond: Expr, body: Block },
+    For { var: Ident, start: Expr, end: Expr, inclusive: bool, body: Block },
+    Loop { body: Block },
+    Break,
+    Continue,
+    Return(Option<Expr>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum BinOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    And,
+    Or,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum UnOp {
+    Neg,
+    Not,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Expr {
+    pub kind: ExprKind,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub enum ExprKind {
+    Int(u64),
+    Float(f64),
+    Bool(bool),
+    Str(String),
+    Path(Path),
+    Unary(UnOp, Box<Expr>),
+    Binary(BinOp, Box<Expr>, Box<Expr>),
+    Call { callee: Path, args: Vec<Expr> },
+    Struct { path: Path, fields: Vec<(Ident, Expr)> },
+    Array(Vec<Expr>),
+    Repeat { value: Box<Expr>, len: Box<Expr> },
+    Field(Box<Expr>, Ident),
+    Index(Box<Expr>, Box<Expr>),
+    Borrow { mutable: bool, expr: Box<Expr> },
+    If { cond: Box<Expr>, then: Block, otherwise: Option<Box<Expr>> },
+    Match { scrutinee: Box<Expr>, arms: Vec<Arm> },
+    Block(Block),
+    Try(Box<Expr>),
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Arm {
+    pub pattern: Pattern,
+    pub body: Expr,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Pattern {
+    pub kind: PatternKind,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub enum PatternKind {
+    Wildcard,
+    Int {
+        negative: bool,
+        magnitude: u64,
+    },
+    Bool(bool),
+    Str(String),
+    /// A single identifier without arguments is a binding; `A::B` or `A(..)` is a variant.
+    Binding(Ident),
+    Variant {
+        path: Path,
+        fields: Vec<Pattern>,
+    },
+}

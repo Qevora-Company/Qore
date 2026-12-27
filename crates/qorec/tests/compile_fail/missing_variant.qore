@@ -1,0 +1,3 @@
+// expect: E0401
+enum E { A, B }
+fn main() { match E::A { E::A => {} } }

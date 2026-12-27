@@ -1,0 +1,4 @@
+// expect: array index out of bounds
+fn f(i: int) -> int { let a = [1, 2, 3]
+ a[i] }
+fn main() { print(f(3)) }

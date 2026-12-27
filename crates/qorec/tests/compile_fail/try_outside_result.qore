@@ -1,0 +1,4 @@
+// expect: E0404
+enum R { Ok(int), Err(int) }
+fn f() -> R { R::Ok(1) }
+fn main() { let x = f()? }

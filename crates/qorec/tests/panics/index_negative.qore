@@ -1,0 +1,4 @@
+// expect: array index out of bounds
+fn main() { var a = [1, 2, 3]
+ let i = -1
+ a[i] = 0 }

@@ -1,0 +1,2 @@
+// expect: float cannot be converted to int
+fn main() { print(int(1e19)) }

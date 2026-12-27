@@ -1,0 +1,3 @@
+// expect: E0204
+mod m { fn hidden() {} }
+fn main() { m::hidden() }

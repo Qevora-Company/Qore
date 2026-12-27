@@ -1,0 +1,254 @@
+//! Typed, name-resolved program.
+//!
+//! Every value occupies a whole number of 8-byte words. Offsets and sizes here
+//! are in words.
+
+use qore_diag::Span;
+use qore_syntax::ast::{BinOp, UnOp};
+use serde::Serialize;
+
+/// Largest permitted value of any type, in words (512 KiB).
+pub const MAX_TYPE_WORDS: u32 = 65_536;
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub enum Type {
+    Int,
+    Float,
+    Bool,
+    Str,
+    Unit,
+    /// The type of expressions that never produce a value.
+    Never,
+    Struct(usize),
+    Enum(usize),
+    Array(Box<Type>, u32),
+    /// Placeholder after a reported error; compatible with everything.
+    Error,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Program {
+    pub structs: Vec<StructDef>,
+    pub enums: Vec<EnumDef>,
+    pub functions: Vec<Function>,
+    pub main: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct StructDef {
+    pub name: String,
+    pub fields: Vec<FieldDef>,
+    pub words: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FieldDef {
+    pub name: String,
+    pub public: bool,
+    pub ty: Type,
+    pub offset: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct EnumDef {
+    pub name: String,
+    pub variants: Vec<VariantDef>,
+    /// Tag word plus the largest payload.
+    pub words: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct VariantDef {
+    pub name: String,
+    pub fields: Vec<(Type, u32)>,
+}
+
+impl Program {
+    pub fn words(&self, ty: &Type) -> u32 {
+        match ty {
+            Type::Unit | Type::Never | Type::Error => 0,
+            Type::Int | Type::Float | Type::Bool | Type::Str => 1,
+            Type::Struct(id) => self.structs[*id].words,
+            Type::Enum(id) => self.enums[*id].words,
+            Type::Array(elem, n) => self.words(elem).saturating_mul(*n),
+        }
+    }
+
+    /// Aggregates live in memory and are handled by address.
+    pub fn is_aggregate(&self, ty: &Type) -> bool {
+        match ty {
+            Type::Struct(_) | Type::Array(..) => true,
+            Type::Enum(id) => !self.is_fieldless(*id),
+            _ => false,
+        }
+    }
+
+    pub fn is_fieldless(&self, id: usize) -> bool {
+        self.enums[id].variants.iter().all(|v| v.fields.is_empty())
+    }
+
+    /// Move types are invalidated when used by value.
+    pub fn is_move(&self, ty: &Type) -> bool {
+        self.is_aggregate(ty)
+    }
+
+    pub fn type_name(&self, ty: &Type) -> String {
+        match ty {
+            Type::Int => "int".into(),
+            Type::Float => "float".into(),
+            Type::Bool => "bool".into(),
+            Type::Str => "str".into(),
+            Type::Unit => "()".into(),
+            Type::Never => "never".into(),
+            Type::Struct(id) => self.structs[*id].name.clone(),
+            Type::Enum(id) => self.enums[*id].name.clone(),
+            Type::Array(e, n) => format!("[{}; {n}]", self.type_name(e)),
+            Type::Error => "<error>".into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub enum LocalKind {
+    Let,
+    Var,
+    /// A borrowed parameter. References only exist as parameters.
+    Ref {
+        mutable: bool,
+    },
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Local {
+    pub name: String,
+    pub ty: Type,
+    pub kind: LocalKind,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Function {
+    pub name: String,
+    pub locals: Vec<Local>,
+    /// The first `params` locals are the parameters.
+    pub params: usize,
+    pub ret: Type,
+    pub body: Block,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Block {
+    pub stmts: Vec<Stmt>,
+    pub tail: Option<Box<Expr>>,
+    pub ty: Type,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub enum Stmt {
+    Let(usize, Expr),
+    /// The value is evaluated before the target place.
+    Assign {
+        target: Expr,
+        op: Option<BinOp>,
+        value: Expr,
+    },
+    Expr(Expr),
+    While {
+        cond: Expr,
+        body: Block,
+    },
+    For {
+        var: usize,
+        start: Expr,
+        end: Expr,
+        inclusive: bool,
+        body: Block,
+    },
+    Loop(Block),
+    Break,
+    Continue,
+    Return(Option<Expr>),
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Expr {
+    pub ty: Type,
+    pub span: Span,
+    pub kind: ExprKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub enum Builtin {
+    Print,
+    Write,
+    Len,
+    Clone,
+    ToFloat,
+    ToInt,
+    Panic,
+    Assert,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub enum Arg {
+    Value(Expr),
+    Ref { mutable: bool, place: Expr },
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub enum ExprKind {
+    Unit,
+    Int(i64),
+    Float(f64),
+    Bool(bool),
+    Str(String),
+    Local(usize),
+    /// A by-value use that invalidates the local.
+    Move(usize),
+    Field(Box<Expr>, u32),
+    Index(Box<Expr>, Box<Expr>),
+    StructLit(Vec<(u32, Expr)>),
+    Variant(usize, Vec<(u32, Expr)>),
+    Array(Vec<Expr>),
+    Repeat(Box<Expr>, u32),
+    Unary(UnOp, Box<Expr>),
+    Binary(BinOp, Box<Expr>, Box<Expr>),
+    Call(usize, Vec<Arg>),
+    Builtin(Builtin, Vec<Expr>),
+    If {
+        cond: Box<Expr>,
+        then: Block,
+        otherwise: Option<Box<Expr>>,
+    },
+    Match {
+        scrutinee: Box<Expr>,
+        arms: Vec<Arm>,
+    },
+    Block(Block),
+    /// `value?`: yield the `Ok` payload or return `Err` from the function.
+    Try {
+        value: Box<Expr>,
+        ok_tag: usize,
+        err_tag: usize,
+        ret_enum: usize,
+        ret_err_tag: usize,
+    },
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Arm {
+    pub pattern: Pattern,
+    pub body: Expr,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub enum Pattern {
+    Any,
+    Bind(usize),
+    Int(i64),
+    Bool(bool),
+    Str(String),
+    /// Fields are `(offset, local)`; ignored fields are omitted.
+    Variant(usize, Vec<(u32, usize)>),
+}

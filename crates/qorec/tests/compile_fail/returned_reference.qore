@@ -1,0 +1,3 @@
+// expect: E0213
+fn f(x: &int) -> &int { x }
+fn main() {}
