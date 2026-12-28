@@ -376,21 +376,25 @@ pub fn prove_all_bits_program(program: &Program, symbol: &str) -> Result<Value, 
                 }
             };
             if !equal {
-                let witness = params.iter().enumerate().map(|(i,p)| {
-                    let value = if (assignment >> i) & 1 != 0 { (1_u64 << bit) as i64 } else { 0 };
-                    (p.name.clone(), json!(value))
-                }).collect::<serde_json::Map<_,_>>();
+                let witness = params
+                    .iter()
+                    .enumerate()
+                    .map(|(i, p)| {
+                        let value = if (assignment >> i) & 1 != 0 { (1_u64 << bit) as i64 } else { 0 };
+                        (p.name.clone(), json!(value))
+                    })
+                    .collect::<serde_json::Map<_, _>>();
                 report["status"] = json!("disproved");
                 report["reason"] = json!("bitwise equality is false");
                 report["counterexample"] = Value::Object(witness);
                 report["checked_bit_assignments"] = json!(checked);
-                    report["expression_visits"] = json!(nodes);
+                report["expression_visits"] = json!(nodes);
                 return Ok(report);
             }
         }
     }
     report["status"] = json!("proved");
     report["checked_bit_assignments"] = json!(checked);
-                    report["expression_visits"] = json!(nodes);
+    report["expression_visits"] = json!(nodes);
     Ok(report)
 }
