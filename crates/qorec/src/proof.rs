@@ -180,10 +180,14 @@ fn execute(program: &Program, ir: &Module, id: usize, args: &[i64], fuel: &mut F
                     }
                 }
                 Inst::Runtime { function: RuntimeFn::Panic, args, .. } => {
-                    let message = args.first().and_then(|&r| read(&regs, r).ok()).and_then(|v| match v {
-                        Cell::String(i) => ir.strings.get(i).map(String::as_str),
-                        _ => None,
-                    }).unwrap_or("panic");
+                    let message = args
+                        .first()
+                        .and_then(|&r| read(&regs, r).ok())
+                        .and_then(|v| match v {
+                            Cell::String(i) => ir.strings.get(i).map(String::as_str),
+                            _ => None,
+                        })
+                        .unwrap_or("panic");
                     return Err(counterexample(message));
                 }
                 _ => return Err(unknown("unsupported IR instruction or external effect")),
@@ -214,7 +218,11 @@ pub fn prove(root: &Path, symbol: &str, min: i64, max: i64) -> Result<Value, Err
 /// A proof is complete only if every input in the Cartesian product returned
 /// true without executing a trap, unsupported instruction or resource limit.
 pub fn prove_program(program: &Program, map: &SourceMap, symbol: &str, min: i64, max: i64) -> Result<Value, Error> {
-    let (id, f) = program.functions.iter().enumerate().find(|(_, f)| f.name == symbol)
+    let (id, f) = program
+        .functions
+        .iter()
+        .enumerate()
+        .find(|(_, f)| f.name == symbol)
         .ok_or_else(|| Error::Other(format!("unknown property `{symbol}`")))?;
     if f.ret != Type::Bool || f.locals[..f.params].iter().any(|l| !scalar(&l.ty) || matches!(l.kind, LocalKind::Ref { .. })) {
         return Err(Error::Other("property must return bool and take only by-value int/bool parameters".into()));
@@ -228,7 +236,9 @@ pub fn prove_program(program: &Program, map: &SourceMap, symbol: &str, min: i64,
     let mut cases = 1usize;
     for p in parameters {
         let size = if p.ty == Type::Bool { 2 } else { usize::try_from(width).unwrap_or(usize::MAX) };
-        cases = cases.checked_mul(size).filter(|&n| n <= MAX_CASES)
+        cases = cases
+            .checked_mul(size)
+            .filter(|&n| n <= MAX_CASES)
             .ok_or_else(|| Error::Other(format!("property domain exceeds {MAX_CASES} cases")))?;
         domains.push(size);
     }
@@ -261,10 +271,14 @@ pub fn prove_program(program: &Program, map: &SourceMap, symbol: &str, min: i64,
             };
             report["status"] = json!(status);
             report["reason"] = json!(reason);
-            let witness = parameters.iter().zip(args).map(|(p, n)| {
-                let value = if p.ty == Type::Bool { json!(n != 0) } else { json!(n) };
-                (p.name.clone(), value)
-            }).collect::<serde_json::Map<_, _>>();
+            let witness = parameters
+                .iter()
+                .zip(args)
+                .map(|(p, n)| {
+                    let value = if p.ty == Type::Bool { json!(n != 0) } else { json!(n) };
+                    (p.name.clone(), value)
+                })
+                .collect::<serde_json::Map<_, _>>();
             report[if status == "disproved" { "counterexample" } else { "incomplete_input" }] = Value::Object(witness);
             return Ok(report);
         }

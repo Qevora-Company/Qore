@@ -96,7 +96,8 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
         "new" => new_project(&input)?,
         "session" => qorec::omega::serve(input, source, std::io::stdin().lock(), std::io::stdout().lock())?,
         "prove" => {
-            let report = proof::prove(&input, &symbol.ok_or_else(usage)?, min.unwrap_or(proof::DEFAULT_MIN), max.unwrap_or(proof::DEFAULT_MAX))?;
+            let report =
+                proof::prove(&input, &symbol.ok_or_else(usage)?, min.unwrap_or(proof::DEFAULT_MIN), max.unwrap_or(proof::DEFAULT_MAX))?;
             println!("{report}");
             return Ok(match report["status"].as_str() {
                 Some("proved") => ExitCode::SUCCESS,

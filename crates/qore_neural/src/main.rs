@@ -160,7 +160,7 @@ fn bench_attention(args: &[String]) -> Result<()> {
     let (cache, query) = attention::synthetic(shape, 42)?;
     let reference = cache.reference(&query)?;
     let warm = cache.decode(&query, workers)?;
-    let error = warm.iter().zip(reference).map(|(a,b)| (a-b).abs()).fold(0.0, f32::max);
+    let error = warm.iter().zip(reference).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
     if error > 0.0005 {
         return Err(format!("attention reference mismatch: {error}"));
     }
@@ -172,7 +172,7 @@ fn bench_attention(args: &[String]) -> Result<()> {
         timings.push(start.elapsed().as_secs_f64() * 1000.0);
     }
     timings.sort_by(f64::total_cmp);
-    let median_ms = timings[timings.len()/2];
+    let median_ms = timings[timings.len() / 2];
     let p95_ms = timings[(95 * timings.len()).div_ceil(100) - 1];
     println!(
         "{}",

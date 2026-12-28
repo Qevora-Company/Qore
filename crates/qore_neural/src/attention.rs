@@ -71,7 +71,7 @@ impl Cache {
         let d = self.shape.head_dim;
         let scale = (d as f32).sqrt().recip();
         let (keys, values) = self.kv(head);
-        let mut scores: Vec<f32> = keys.chunks_exact(d).map(|k| query.iter().zip(k).map(|(q,k)| q*k).sum::<f32>() * scale).collect();
+        let mut scores: Vec<f32> = keys.chunks_exact(d).map(|k| query.iter().zip(k).map(|(q, k)| q * k).sum::<f32>() * scale).collect();
         if scores.iter().any(|x| !x.is_finite()) {
             return Err("nonfinite attention score".into());
         }
@@ -135,14 +135,15 @@ impl Cache {
         let mut output = Vec::with_capacity(query.len());
         for (head, q) in query.chunks_exact(d).enumerate() {
             let (keys, values) = self.kv(head);
-            let scores: Vec<f64> = keys.chunks_exact(d).map(|k| {
-                q.iter().zip(k).map(|(&a,&b)| f64::from(a)*f64::from(b)).sum::<f64>() / (d as f64).sqrt()
-            }).collect();
+            let scores: Vec<f64> = keys
+                .chunks_exact(d)
+                .map(|k| q.iter().zip(k).map(|(&a, &b)| f64::from(a) * f64::from(b)).sum::<f64>() / (d as f64).sqrt())
+                .collect();
             let max = scores.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-            let weights: Vec<_> = scores.iter().map(|s| (s-max).exp()).collect();
+            let weights: Vec<_> = scores.iter().map(|s| (s - max).exp()).collect();
             let denom: f64 = weights.iter().sum();
             for j in 0..d {
-                output.push((values.chunks_exact(d).zip(&weights).map(|(v,w)| f64::from(v[j])*w).sum::<f64>() / denom) as f32);
+                output.push((values.chunks_exact(d).zip(&weights).map(|(v, w)| f64::from(v[j]) * w).sum::<f64>() / denom) as f32);
             }
         }
         if output.iter().any(|x| !x.is_finite()) {
@@ -176,7 +177,7 @@ mod tests {
         let (cache, query) = synthetic(Shape { query_heads: 6, kv_heads: 2, context: 37, head_dim: 16 }, 91).unwrap();
         let reference = cache.reference(&query).unwrap();
         let serial = cache.decode(&query, 1).unwrap();
-        assert!(serial.iter().zip(&reference).all(|(a,b)| (a-b).abs() < 1e-5));
+        assert!(serial.iter().zip(&reference).all(|(a, b)| (a - b).abs() < 1e-5));
         assert_eq!(serial, cache.decode(&query, 4).unwrap());
         assert!(cache.decode(&query, 0).is_err());
         assert!(cache.decode(&query[..3], 1).is_err());
@@ -186,7 +187,7 @@ mod tests {
     #[test]
     fn groups_reuse_correct_value_heads() {
         let shape = Shape { query_heads: 4, kv_heads: 2, context: 2, head_dim: 1 };
-        let cache = Cache::new(shape, vec![0.;4], vec![1.,3.,10.,14.]).unwrap();
-        assert_eq!(cache.decode(&[0.;4], 2).unwrap(), vec![2.,2.,12.,12.]);
+        let cache = Cache::new(shape, vec![0.; 4], vec![1., 3., 10., 14.]).unwrap();
+        assert_eq!(cache.decode(&[0.; 4], 2).unwrap(), vec![2., 2., 12., 12.]);
     }
 }

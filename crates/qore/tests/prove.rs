@@ -1,7 +1,7 @@
-use std::path::Path;
-use std::process::Command;
 use qore_client::Client;
 use serde_json::json;
+use std::path::Path;
+use std::process::Command;
 
 #[test]
 fn cli_and_session_report_proof_status() {
