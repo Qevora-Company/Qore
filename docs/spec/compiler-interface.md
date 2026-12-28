@@ -159,6 +159,34 @@ and identical source/hardware for comparisons. The default is three samples
 (max 30); these measurements do not establish actual model token use or
 inference speed.
 
+## Session protocol (schema 1)
+
+Start `qore session <root.qore> [--source]` once and exchange compact JSON
+lines over stdin/stdout. Each request has an `id` and `op`. Supported read-only
+operations are `check`, `inspect`, `impact` (symbol), `search` (query, optional
+limit), `context` (symbol, optional budget_bytes and source), and `verify`.
+Success returns `schema`, `id`, `ok: true`, `revision`, `cache_hit` and `result`.
+Failure returns `schema`, `id`, `ok: false` and `errors`. Invalid JSON gets a null
+ID. Requests exceeding 65536 bytes terminate the session after an error.
+Context's byte budget applies to the result, not the response envelope.
+
+Cache hits skip parsing, checking, graph construction and already completed
+object generation; all requests still read source files and compare their
+exact text and canonical identities. A changed file causes a full recheck.
+Revision increments on a successful rebuild. `verify` additionally reports
+object size and object_cache_hit, and explicitly sets formal_proof to false.
+The root and source-excerpt permission are operator-selected. No arbitrary
+path, shell, edit or execution operations are offered by the protocol.
+Diagnostics may expose identifiers and paths. This is not an OS sandbox;
+only use trusted local project trees and avoid concurrent source changes
+during a request. The client is synchronous and limits responses to 1 MiB.
+
+Rust integration: `qore_client::Client::start(executable, root, false)` and
+`client.request("context", serde_json::json!({"symbol":"main"}))`.
+For Veyra, supply the actual installed compiler and operator-selected root;
+adapt the returned structured result to the model's context and evaluation
+pipeline. This does not change Veyra's neural weights or inference backend.
+
 ## Not yet provided
 
 Type and constant dependency tracking, incremental or partial checking,

@@ -9,6 +9,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 pub mod context;
+pub mod omega;
 pub mod profile;
 pub mod semantic;
 

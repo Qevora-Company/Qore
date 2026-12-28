@@ -11,7 +11,7 @@ benchmark.
 - Native compiler for the documented language subset.
 - Windows and Linux CI: formatting, Clippy, unit/integration/compile-fail tests,
   execution smoke tests, deterministic mutation testing and license audit.
-- Offline CLI: new, build, run, check, inspect, impact, search, context, profile.
+- Offline CLI: new, build, run, check, inspect, impact, search, context, profile, session, verify.
 - Versioned compiler JSON and type-resolved function call graph.
 - Bounded AI context with optional whole-function body, explicit omissions and
   no model dependency.
@@ -20,6 +20,12 @@ benchmark.
 
 CI artifacts are pre-alpha and require a C toolchain for linking; the release
 owner must approve any stable release or merge once the checks are green.
+
+## Experimental foundations
+
+- Omega: exact-source whole-project in-memory session cache with native object reuse.
+- Model integration: local Rust JSONL client, no shell execution or network dependency.
+- Genesis/HyperEngine: independent one-block CPU next-token model, AdamW training, KV cache and numerical tests. No GPU or Veyra compatibility yet.
 
 ## Subsequent milestones
 
@@ -49,5 +55,5 @@ features until the integration is validated.
 
 The current compiler does not yet provide general memory management,
 generics, traits, concurrency, a full dependency graph, package management,
-formal proofs or AI acceleration kernels. See the language and interface
+formal proofs or GPU acceleration kernels. See the language and interface
 specifications for what is supported today.

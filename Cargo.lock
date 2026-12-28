@@ -307,7 +307,16 @@ dependencies = [
 name = "qore"
 version = "0.1.0"
 dependencies = [
+ "qore_client",
  "qorec",
+ "serde_json",
+]
+
+[[package]]
+name = "qore_client"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]
@@ -337,6 +346,14 @@ dependencies = [
  "qore_diag",
  "qore_sema",
  "serde",
+]
+
+[[package]]
+name = "qore_neural"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

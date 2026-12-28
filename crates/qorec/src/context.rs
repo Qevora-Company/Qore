@@ -2,7 +2,7 @@
 
 use crate::semantic::{graph, Graph, Parameter};
 use crate::{parse_program, Error, Sources};
-use qore_diag::Span;
+use qore_diag::{SourceMap, Span};
 use qore_syntax::ast::{Item, ItemKind};
 use serde::Serialize;
 use std::collections::VecDeque;
@@ -45,11 +45,15 @@ fn encode<T: Serialize>(value: &T) -> Result<String, Error> {
 /// Ranked symbol lookup, not vector/embedding search. Only names, parameter
 /// names and resolved types are searched; function bodies are not exposed.
 pub fn search_json(root: &Path, query: &str, limit: usize) -> Result<String, Error> {
+    let g = graph(root)?;
+    search_graph(&g, query, limit)
+}
+
+pub(crate) fn search_graph(g: &Graph, query: &str, limit: usize) -> Result<String, Error> {
     let query = query.trim().to_lowercase();
     if query.is_empty() || !(1..=MAX_SEARCH_LIMIT).contains(&limit) {
         return Err(Error::Other(format!("search needs a nonempty query and a limit from 1 to {MAX_SEARCH_LIMIT}")));
     }
-    let g = graph(root)?;
     let mut matches = Vec::new();
     for (id, f) in g.functions.iter().enumerate() {
         let full = f.name.to_lowercase();
@@ -73,7 +77,7 @@ pub fn search_json(root: &Path, query: &str, limit: usize) -> Result<String, Err
     }
     matches.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| g.functions[a.1].name.cmp(&g.functions[b.1].name)));
     let total = matches.len();
-    let matches: Vec<_> = matches.into_iter().take(limit).map(|(_, id)| summary(&g, id)).collect();
+    let matches: Vec<_> = matches.into_iter().take(limit).map(|(_, id)| summary(g, id)).collect();
     encode(&serde_json::json!({"schema": CONTEXT_SCHEMA_VERSION, "query": query, "total": total, "matches": matches}))
 }
 
@@ -162,19 +166,25 @@ fn suffix(omitted: usize) -> String {
 /// CLI newline. The focus is mandatory; only complete neighbors are included.
 /// An explicitly requested body is included whole or marked omitted.
 pub fn context_json(root: &Path, symbol: &str, budget: usize, include_source: bool) -> Result<String, Error> {
-    if !(1..=MAX_BUDGET_BYTES).contains(&budget) {
-        return Err(Error::Other(format!("context budget must be from 1 to {MAX_BUDGET_BYTES} bytes")));
-    }
     let Sources { map, items } = parse_program(root)?;
     let program = match qore_sema::analyze(&items) {
         Ok(p) => p,
         Err(d) => return Err(Error::Source(d, map)),
     };
     let g = Graph::from_program(&program, &map);
+    context_graph(&g, &map, &items, symbol, budget, include_source)
+}
+
+pub(crate) fn context_graph(
+    g: &Graph, map: &SourceMap, items: &[Item], symbol: &str, budget: usize, include_source: bool,
+) -> Result<String, Error> {
+    if !(1..=MAX_BUDGET_BYTES).contains(&budget) {
+        return Err(Error::Other(format!("context budget must be from 1 to {MAX_BUDGET_BYTES} bytes")));
+    }
     let target = g.functions.iter().position(|f| f.name == symbol).ok_or_else(|| Error::Other(format!("unknown function `{symbol}`")))?;
-    let order = related(&g, target);
+    let order = related(g, target);
     let total = order.len();
-    let entry = |id, distance| encode(&Entry { distance, symbol: summary(&g, id) });
+    let entry = |id, distance| encode(&Entry { distance, symbol: summary(g, id) });
     let first = entry(target, 0)?;
     let mut header = Header {
         schema: CONTEXT_SCHEMA_VERSION,
@@ -185,7 +195,7 @@ pub fn context_json(root: &Path, symbol: &str, budget: usize, include_source: bo
         body: None,
     };
     if include_source {
-        let span = body_span(&items, g.functions[target].name_span).ok_or_else(|| Error::Other("missing function body span".into()))?;
+        let span = body_span(items, g.functions[target].name_span).ok_or_else(|| Error::Other("missing function body span".into()))?;
         let text = map
             .file(span.file)
             .and_then(|f| f.text.get(span.start as usize..span.end as usize))

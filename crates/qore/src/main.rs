@@ -13,6 +13,8 @@ const USAGE: &str = "usage:
   qore search <file.qore> --query <text> [--limit <n>]
   qore context <file.qore> --symbol <name> [--budget-bytes <n>] [--source]
   qore profile <file.qore> [--iterations <n>]
+  qore session <file.qore> [--source]
+  qore verify <file.qore>
   options: --message-format human|json, --help, --version";
 
 fn usage() -> Error {
@@ -41,7 +43,7 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
             println!("{USAGE}");
             return Ok(ExitCode::SUCCESS);
         }
-        "new" | "build" | "run" | "check" | "inspect" | "impact" | "search" | "context" | "profile" => {}
+        "new" | "build" | "run" | "check" | "inspect" | "impact" | "search" | "context" | "profile" | "session" | "verify" => {}
         _ => return Err(usage()),
     }
     let (mut input, mut output, mut symbol, mut query) = (None, None, None, None);
@@ -78,7 +80,8 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
     if (matches!(command.as_str(), "impact" | "context") != symbol.is_some())
         || ((command == "search") != query.is_some())
         || (output.is_some() && command != "build")
-        || ((source || budget.is_some()) && command != "context")
+        || (budget.is_some() && command != "context")
+        || (source && !matches!(command.as_str(), "context" | "session"))
         || (limit.is_some() && command != "search")
         || (iterations.is_some() && command != "profile")
     {
@@ -86,6 +89,11 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
     }
     match command.as_str() {
         "new" => new_project(&input)?,
+        "session" => qorec::omega::serve(input, source, std::io::stdin().lock(), std::io::stdout().lock())?,
+        "verify" => {
+            let bytes = qorec::object(&input)?;
+            println!("Verified type/ownership checking and native code generation ({} object bytes); not a formal proof.", bytes.len());
+        }
         "inspect" => println!("{}", qorec::semantic::graph_json(&input)?),
         "impact" => println!("{}", qorec::semantic::impact_json(&input, &symbol.ok_or_else(usage)?)?),
         "search" => {

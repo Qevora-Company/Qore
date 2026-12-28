@@ -62,8 +62,38 @@ analysis. The tools work offline with any model or without AI. This is an
 initial foundation for Veyra and agent tooling. Context output has a strict
 UTF-8 byte budget; source bodies are opt-in with `--source`. Profiling reports
 actual compiler stage timings and graph/HIR JSON sizes. These are not model
-token counts or inference benchmarks. Incremental compilation, full dependency
-analysis and AI inference acceleration remain future work.
+token counts or inference benchmarks. Full dependency analysis and function-level incremental compilation remain future work.
+
+## Persistent compiler sessions (Omega)
+
+`qore session examples/tour.qore` accepts newline-delimited JSON over stdin.
+For example, send `{"id":1,"op":"check"}`, followed by
+`{"id":2,"op":"context","symbol":"digit","budget_bytes":2048}`.
+Unchanged source snapshots reuse the parsed program, checked HIR, function
+graph and, on `verify`, the emitted native object. Every request checks exact
+source contents and canonical file identities; an invalid edit cannot return
+a previously valid snapshot. This is a whole-project, process-local cache,
+not partial recompilation. The `qore_client` Rust crate provides a subprocess
+client for models and agents; it never executes model-generated shell commands.
+`qore verify` checks a program and emits a native object in memory, not a formal
+proof. See the [protocol](docs/spec/compiler-interface.md).
+
+## Experimental neural engine
+
+`qore-ai` is an independent CPU reference implementation of next-token learning:
+learned token and positional embeddings, causal self-attention, residual
+feed-forward layers, exact backpropagation, AdamW, and incremental KV caching.
+
+```sh
+qore-ai train examples/neural-toy.json toy-checkpoint.json 200
+qore-ai infer toy-checkpoint.json 0,1,2 3
+qore-ai bench toy-checkpoint.json 0,1,2,3,0
+```
+
+The toy dataset uses integer token IDs, not natural language. Training reports
+separate training and validation loss; the benchmark compares cached and
+uncached logits and reports timings. No GPU acceleration, production language
+model, Veyra checkpoint compatibility or model quality improvement is claimed.
 
 ## Documentation
 
@@ -82,6 +112,8 @@ analysis and AI inference acceleration remain future work.
 | `qore_ir` | intermediate representation and lowering |
 | `qore_codegen` | backend trait, Cranelift, C runtime |
 | `qorec`, `qore` | compiler driver and CLI |
+| `qore_client` | local persistent compiler protocol client |
+| `qore_neural` | experimental CPU neural engine and `qore-ai` CLI |
 
 ## Testing
 
