@@ -83,10 +83,10 @@ mod x86 {
 
     #[target_feature(enable = "avx2")]
     pub(super) unsafe fn dot(query: &[f32], key: &[f32]) -> f32 {
-        let mut q = query.chunks_exact(8);
-        let mut k = key.chunks_exact(8);
+        let (q, q_tail) = query.as_chunks::<8>();
+        let (k, k_tail) = key.as_chunks::<8>();
         let mut acc = _mm256_setzero_ps();
-        for (a, b) in q.by_ref().zip(k.by_ref()) {
+        for (a, b) in q.iter().zip(k) {
             // SAFETY: each chunk contains eight readable floats; unaligned
             // loads make no alignment assumptions.
             unsafe {
@@ -96,16 +96,16 @@ mod x86 {
         let mut lanes = [0.0; 8];
         // SAFETY: lanes contains eight writable floats.
         unsafe { _mm256_storeu_ps(lanes.as_mut_ptr(), acc) };
-        lanes.iter().sum::<f32>() + q.remainder().iter().zip(k.remainder()).map(|(a, b)| a * b).sum::<f32>()
+        lanes.iter().sum::<f32>() + q_tail.iter().zip(k_tail).map(|(a, b)| a * b).sum::<f32>()
     }
 
     #[target_feature(enable = "avx2")]
     pub(super) unsafe fn dot_q8(query: &[f32], key: &[i8], scale: f32) -> f32 {
-        let mut q = query.chunks_exact(8);
-        let mut k = key.chunks_exact(8);
+        let (q, q_tail) = query.as_chunks::<8>();
+        let (k, k_tail) = key.as_chunks::<8>();
         let mut acc = _mm256_setzero_ps();
         let scale_vec = _mm256_set1_ps(scale);
-        for (a, b) in q.by_ref().zip(k.by_ref()) {
+        for (a, b) in q.iter().zip(k) {
             // SAFETY: each chunk contains eight elements. loadl reads exactly
             // eight bytes, then sign extension converts them to eight i32 lanes.
             unsafe {
@@ -117,15 +117,15 @@ mod x86 {
         let mut lanes = [0.0; 8];
         // SAFETY: lanes contains eight writable floats.
         unsafe { _mm256_storeu_ps(lanes.as_mut_ptr(), acc) };
-        lanes.iter().sum::<f32>() + q.remainder().iter().zip(k.remainder()).map(|(&a, &b)| a * (f32::from(b) * scale)).sum::<f32>()
+        lanes.iter().sum::<f32>() + q_tail.iter().zip(k_tail).map(|(&a, &b)| a * (f32::from(b) * scale)).sum::<f32>()
     }
 
     #[target_feature(enable = "avx2")]
     pub(super) unsafe fn add(out: &mut [f32], value: &[f32], weight: f32) {
-        let mut y = out.chunks_exact_mut(8);
-        let mut v = value.chunks_exact(8);
+        let (y, y_tail) = out.as_chunks_mut::<8>();
+        let (v, v_tail) = value.as_chunks::<8>();
         let w = _mm256_set1_ps(weight);
-        for (a, b) in y.by_ref().zip(v.by_ref()) {
+        for (a, b) in y.iter_mut().zip(v) {
             // SAFETY: the chunks each have eight elements and exclusive
             // access to output; unaligned accesses are supported.
             unsafe {
@@ -133,18 +133,18 @@ mod x86 {
                 _mm256_storeu_ps(a.as_mut_ptr(), sum);
             }
         }
-        for (a, &b) in y.into_remainder().iter_mut().zip(v.remainder()) {
+        for (a, &b) in y_tail.iter_mut().zip(v_tail) {
             *a += weight * b;
         }
     }
 
     #[target_feature(enable = "avx2")]
     pub(super) unsafe fn add_q8(out: &mut [f32], value: &[i8], scale: f32, weight: f32) {
-        let mut y = out.chunks_exact_mut(8);
-        let mut v = value.chunks_exact(8);
+        let (y, y_tail) = out.as_chunks_mut::<8>();
+        let (v, v_tail) = value.as_chunks::<8>();
         let w = _mm256_set1_ps(weight);
         let s = _mm256_set1_ps(scale);
-        for (a, b) in y.by_ref().zip(v.by_ref()) {
+        for (a, b) in y.iter_mut().zip(v) {
             // SAFETY: read exactly eight i8s and eight floats; write eight
             // floats into the exclusive output chunk.
             unsafe {
@@ -154,7 +154,7 @@ mod x86 {
                 _mm256_storeu_ps(a.as_mut_ptr(), sum);
             }
         }
-        for (a, &b) in y.into_remainder().iter_mut().zip(v.remainder()) {
+        for (a, &b) in y_tail.iter_mut().zip(v_tail) {
             *a += weight * (f32::from(b) * scale);
         }
     }
