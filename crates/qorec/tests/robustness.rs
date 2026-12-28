@@ -130,6 +130,9 @@ fn mutated_programs_never_crash_the_compiler() {
         let source = mutate(&mut rng, SEEDS[i as usize % SEEDS.len()]);
         let result = std::panic::catch_unwind(|| match qorec::check_source("fuzz.qore", &source) {
             Ok((program, map)) => {
+                let graph = qorec::semantic::Graph::from_program(&program, &map);
+                assert_eq!(graph.functions.len(), program.functions.len());
+                assert!(graph.functions.iter().all(|f| f.calls.iter().all(|&id| id < graph.functions.len())));
                 CraneliftBackend.emit_object(&qore_ir::lower(&program, &map)).expect("checked program must compile");
                 true
             }

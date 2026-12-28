@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+pub mod context;
+pub mod profile;
 pub mod semantic;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -149,9 +151,13 @@ pub struct TempDir(PathBuf);
 
 impl TempDir {
     pub fn new() -> Result<TempDir, Error> {
+        Self::new_in(&std::env::temp_dir())
+    }
+
+    fn new_in(dir: &Path) -> Result<TempDir, Error> {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
-        let path = std::env::temp_dir().join(format!("qore-{}-{}-{time}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        let path = dir.join(format!("qore-{}-{}-{time}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
         #[cfg_attr(not(unix), allow(unused_mut))]
         let mut builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
@@ -185,12 +191,53 @@ fn linker() -> Result<std::ffi::OsString, Error> {
         .ok_or_else(|| Error::Other(format!("no C toolchain found (tried {}); set QORE_CC", candidates.join(", "))))
 }
 
+/// Check an output path against every loaded source, including file modules.
+fn object_for_output(root: &Path, output: &Path) -> Result<Vec<u8>, Error> {
+    let (program, map) = check(root)?;
+    let destination = match output.canonicalize() {
+        Ok(path) => Some(path),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(Error::Other(format!("cannot resolve output: {e}"))),
+    };
+    if let Some(destination) = destination {
+        for file in (0..).map_while(|id| map.file(id)) {
+            let source = Path::new(&file.name).canonicalize().map_err(|e| Error::Other(format!("cannot resolve source: {e}")))?;
+            if source == destination {
+                return Err(Error::Other(format!("refusing to overwrite source file `{}`", output.display())));
+            }
+        }
+    }
+    CraneliftBackend.emit_object(&qore_ir::lower(&program, &map)).map_err(Error::Other)
+}
+
+/// Stage artifacts in the destination directory, so publishing is a single
+/// rename on the same filesystem. A failed compilation/link leaves existing
+/// output files intact; replacing a symlink does not truncate its target.
+fn output_temp(output: &Path) -> Result<TempDir, Error> {
+    let parent = output.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    TempDir::new_in(parent)
+}
+
+fn publish(staged: &Path, output: &Path) -> Result<(), Error> {
+    std::fs::rename(staged, output).map_err(|e| Error::Other(format!("cannot publish `{}`: {e}", output.display())))
+}
+
+/// Compile a Qore program to an object file without clobbering source files.
+pub fn write_object(root: &Path, output: &Path) -> Result<(), Error> {
+    let object = object_for_output(root, output)?;
+    let temp = output_temp(output)?;
+    let staged = temp.path().join("program.o");
+    std::fs::write(&staged, object).map_err(|e| Error::Other(e.to_string()))?;
+    publish(&staged, output)
+}
+
 /// Compile `root` to a native executable at `output`.
 pub fn build(root: &Path, output: &Path) -> Result<(), Error> {
-    let object = object(root)?;
-    let temp = TempDir::new()?;
+    let object = object_for_output(root, output)?;
+    let temp = output_temp(output)?;
     let object_path = temp.path().join(if cfg!(windows) { "program.obj" } else { "program.o" });
     let runtime_path = temp.path().join("qore_rt.c");
+    let executable = temp.path().join(if cfg!(windows) { "program.exe" } else { "program" });
     let io = |e: std::io::Error| Error::Other(e.to_string());
     std::fs::write(&object_path, object).map_err(io)?;
     std::fs::write(&runtime_path, RUNTIME_C).map_err(io)?;
@@ -200,13 +247,13 @@ pub fn build(root: &Path, output: &Path) -> Result<(), Error> {
         .arg(&object_path)
         .arg(&runtime_path)
         .arg("-o")
-        .arg(output)
+        .arg(&executable)
         .output()
         .map_err(|e| Error::Other(format!("cannot run `{}`: {e}", cc.to_string_lossy())))?;
     if !result.status.success() {
         return Err(Error::Other(format!("linking failed:\n{}", String::from_utf8_lossy(&result.stderr))));
     }
-    Ok(())
+    publish(&executable, output)
 }
 
 /// `foo.qore` -> `foo` (`foo.exe` on Windows), in the current directory.

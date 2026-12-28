@@ -1,13 +1,35 @@
-//! The `qore` command: build, run, check and inspect programs.
+//! The qore command: compile, inspect and profile native Qore programs.
 
-use qorec::{Error, MessageFormat, TempDir};
-use std::path::PathBuf;
+use qorec::{context, profile, Error, MessageFormat, TempDir};
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
-const USAGE: &str = "usage: qore <build|run|check|inspect|impact> <file.qore> [-o <path>] [--symbol <name>] [--message-format human|json]";
+const USAGE: &str = "usage:
+  qore new <directory>
+  qore build <file.qore> [-o <path>]
+  qore run|check|inspect <file.qore>
+  qore impact <file.qore> --symbol <name>
+  qore search <file.qore> --query <text> [--limit <n>]
+  qore context <file.qore> --symbol <name> [--budget-bytes <n>] [--source]
+  qore profile <file.qore> [--iterations <n>]
+  options: --message-format human|json, --help, --version";
+
+fn usage() -> Error {
+    Error::Other(USAGE.into())
+}
+
+fn new_project(dir: &Path) -> Result<(), Error> {
+    let io = |e: std::io::Error| Error::Other(format!("cannot create project `{}`: {e}", dir.display()));
+    // Never overwrite an existing project, even an empty directory.
+    std::fs::create_dir(dir).map_err(io)?;
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(dir.join("main.qore")).map_err(io)?;
+    file.write_all(b"fn main() {\n    print(\"Hello from Qore!\")\n}\n").map_err(io)?;
+    println!("Created {}", dir.display());
+    Ok(())
+}
 
 fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
-    let usage = || Error::Other(USAGE.into());
     let mut args = std::env::args_os().skip(1);
     let command = args.next().and_then(|c| c.into_string().ok()).ok_or_else(usage)?;
     match command.as_str() {
@@ -19,16 +41,27 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
             println!("{USAGE}");
             return Ok(ExitCode::SUCCESS);
         }
-        "build" | "run" | "check" | "inspect" | "impact" => {}
+        "new" | "build" | "run" | "check" | "inspect" | "impact" | "search" | "context" | "profile" => {}
         _ => return Err(usage()),
     }
-    let (mut input, mut output, mut symbol) = (None, None, None);
+    let (mut input, mut output, mut symbol, mut query) = (None, None, None, None);
+    let (mut budget, mut limit, mut iterations) = (None, None, None);
+    let mut source = false;
     while let Some(a) = args.next() {
+        let string = |args: &mut std::iter::Skip<std::env::ArgsOs>| args.next().and_then(|s| s.into_string().ok()).ok_or_else(usage);
+        let number = |args: &mut std::iter::Skip<std::env::ArgsOs>| string(args)?.parse::<usize>().map_err(|_| usage());
         match a.to_str() {
-            Some("-o") => output = Some(PathBuf::from(args.next().ok_or_else(usage)?)),
-            Some("--symbol") if symbol.is_none() => {
-                symbol = Some(args.next().and_then(|s| s.into_string().ok()).ok_or_else(usage)?);
+            Some("--help" | "-h") => {
+                println!("{USAGE}");
+                return Ok(ExitCode::SUCCESS);
             }
+            Some("-o") if output.is_none() => output = Some(PathBuf::from(args.next().ok_or_else(usage)?)),
+            Some("--symbol") if symbol.is_none() => symbol = Some(string(&mut args)?),
+            Some("--query") if query.is_none() => query = Some(string(&mut args)?),
+            Some("--budget-bytes") if budget.is_none() => budget = Some(number(&mut args)?),
+            Some("--limit") if limit.is_none() => limit = Some(number(&mut args)?),
+            Some("--iterations") if iterations.is_none() => iterations = Some(number(&mut args)?),
+            Some("--source") if !source => source = true,
             Some("--message-format") => {
                 *format = match args.next().as_ref().and_then(|v| v.to_str()) {
                     Some("human") => MessageFormat::Human,
@@ -42,12 +75,27 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
         }
     }
     let input = input.ok_or_else(usage)?;
-    if (command == "impact") != symbol.is_some() || (matches!(command.as_str(), "inspect" | "impact") && output.is_some()) {
+    if (matches!(command.as_str(), "impact" | "context") != symbol.is_some())
+        || ((command == "search") != query.is_some())
+        || (output.is_some() && command != "build")
+        || ((source || budget.is_some()) && command != "context")
+        || (limit.is_some() && command != "search")
+        || (iterations.is_some() && command != "profile")
+    {
         return Err(usage());
     }
     match command.as_str() {
+        "new" => new_project(&input)?,
         "inspect" => println!("{}", qorec::semantic::graph_json(&input)?),
         "impact" => println!("{}", qorec::semantic::impact_json(&input, &symbol.ok_or_else(usage)?)?),
+        "search" => {
+            println!("{}", context::search_json(&input, &query.ok_or_else(usage)?, limit.unwrap_or(context::DEFAULT_SEARCH_LIMIT))?);
+        }
+        "context" => println!(
+            "{}",
+            context::context_json(&input, &symbol.ok_or_else(usage)?, budget.unwrap_or(context::DEFAULT_BUDGET_BYTES), source)?
+        ),
+        "profile" => println!("{}", profile::profile_json(&input, iterations.unwrap_or(profile::DEFAULT_ITERATIONS))?),
         "check" => {
             qorec::check(&input)?;
         }

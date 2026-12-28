@@ -18,13 +18,23 @@ Requirements: a current stable Rust toolchain, and a C compiler for linking
 (`cc` on Linux; `clang` or `gcc` on Windows, or set `QORE_CC`).
 
 ```sh
-cargo build --release
+cargo build --locked --release
+./target/release/qore new hello-project
+./target/release/qore run hello-project/main.qore
 ./target/release/qore run examples/hello.qore
 ./target/release/qorec examples/tour.qore -o tour && ./tour
 ```
 
 `qore build | run | check <file.qore>`; `qorec --help` lists the emit options.
-The compiler needs no network or AI service.
+The compiler needs no network or AI service. Native build and object output are
+staged before publication, and loaded source files cannot be used as output
+paths. An existing artifact stays intact if a build fails.
+
+Pre-alpha Windows and Linux packages are produced by the CI workflow after
+platform tests and a packaged-toolchain smoke test. Download the matching
+artifact from [Actions](https://github.com/Qevora-Company/Qore/actions).
+Rust is not required to run the packaged compiler, but a local C toolchain
+is still needed to link executables. They are CI artifacts, not stable releases.
 
 ## What works
 
@@ -42,19 +52,25 @@ from the compiler, without sending function bodies to an AI model:
 qore inspect examples/tour.qore
 qore impact examples/tour.qore --symbol digit
 qorec examples/tour.qore --emit graph
+qore search examples/tour.qore --query digit
+qore context examples/tour.qore --symbol digit --budget-bytes 2048
+qore profile examples/tour.qore --iterations 3
 ```
 
 Use the JSON for focused code context and conservative call-based change
 analysis. The tools work offline with any model or without AI. This is an
-initial foundation for Veyra and agent tooling; token and latency improvements
-have not been measured. Incremental compilation, full dependency analysis
-and AI inference acceleration remain future work.
+initial foundation for Veyra and agent tooling. Context output has a strict
+UTF-8 byte budget; source bodies are opt-in with `--source`. Profiling reports
+actual compiler stage timings and graph/HIR JSON sizes. These are not model
+token counts or inference benchmarks. Incremental compilation, full dependency
+analysis and AI inference acceleration remain future work.
 
 ## Documentation
 
 * [Language specification](docs/spec/language.md), including current limits
 * [Grammar](docs/spec/grammar.ebnf)
 * [Compiler interfaces](docs/spec/compiler-interface.md)
+* [Development roadmap and release gates](docs/roadmap.md)
 
 ## Layout
 

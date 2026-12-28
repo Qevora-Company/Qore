@@ -56,7 +56,7 @@ fn run(options: Options) -> Result<(), Error> {
         }
         "obj" => {
             let output = options.output.unwrap_or_else(|| input.with_extension("o"));
-            std::fs::write(output, qorec::object(input)?).map_err(|e| Error::Other(e.to_string()))
+            qorec::write_object(input, &output)
         }
         "ast" => {
             let sources = qorec::parse_program(input)?;

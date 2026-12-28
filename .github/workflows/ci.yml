@@ -28,6 +28,25 @@ jobs:
       - name: Extended mutation testing
         shell: bash
         run: QORE_FUZZ_ITERATIONS=50000 cargo test --locked --release -p qorec --test robustness
+      - name: Build and smoke-test release package
+        shell: bash
+        run: |
+          cargo build --locked --release -p qore -p qorec
+          mkdir -p dist
+          ext=""
+          if [[ "$RUNNER_OS" == "Windows" ]]; then ext=".exe"; fi
+          cp "target/release/qore$ext" "target/release/qorec$ext" dist/
+          cp -r examples docs README.md LICENSE dist/
+          cd dist
+          test "$(./qore$ext run examples/hello.qore | tr -d '\r')" = "Hello from Qore!"
+          ./qore$ext context examples/tour.qore --symbol digit --budget-bytes 1024 > context.json
+          ./qore$ext profile examples/hello.qore --iterations 1 > profile.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qore-${{ runner.os }}-${{ runner.arch }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
 
   audit:
     runs-on: ubuntu-latest

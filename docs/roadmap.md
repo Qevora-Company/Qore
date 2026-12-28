@@ -1,0 +1,53 @@
+# Qore engineering roadmap
+
+Qore is a pre-alpha general-purpose language and toolchain for humans, AI
+models and autonomous coding agents. The compiler emits real native binaries
+via Cranelift. No feature is considered complete until implemented and tested;
+no claim of model or language superiority is made without a reproducible
+benchmark.
+
+## 0.1 toolchain acceptance
+
+- Native compiler for the documented language subset.
+- Windows and Linux CI: formatting, Clippy, unit/integration/compile-fail tests,
+  execution smoke tests, deterministic mutation testing and license audit.
+- Offline CLI: new, build, run, check, inspect, impact, search, context, profile.
+- Versioned compiler JSON and type-resolved function call graph.
+- Bounded AI context with optional whole-function body, explicit omissions and
+  no model dependency.
+- Non-destructive output staging and source collision protection.
+- Downloadable tested platform artifacts with docs and examples.
+
+CI artifacts are pre-alpha and require a C toolchain for linking; the release
+owner must approve any stable release or merge once the checks are green.
+
+## Subsequent milestones
+
+| Milestone | Deliverable and acceptance |
+|---|---|
+| 0.2 | Sound expanded ownership model, heap-backed collections, generic types, additional type/const dependency edges; compile-fail and memory-safety regressions |
+| 0.3 | C ABI interop, package manifests, lockfiles, reproducible dependency resolution, editor language server; end-to-end fixture projects |
+| 0.4 | Synapse incremental indexing/checking and affected-test tooling; compare to full checking and whole-suite test results |
+| 0.5 | Sentinel capability model, sandboxed tools, verification/contracts and approval-gated Phoenix repairs |
+| 0.6 | Omega incremental compilation, caching and optimization; cache invalidation, deterministic output and measured performance |
+| 0.7 | Titan accelerator backends and Tensor/Genesis/HyperEngine integrations; real inference and training evaluation against known baselines |
+| 0.8 | Broader platform support, Nexus interoperability and Forge application tooling |
+| 0.9 | Fuzzing, security review, compatibility testing and reproducible benchmarks |
+| 1.0 | Stable language specification, supported toolchain and documented compatibility guarantees |
+
+## Veyra integration
+
+Use Qore's checked semantic context, JSON diagnostics and compiler feedback
+to improve coding tools for both non-agent models and agents. Evaluate on
+held-out coding tasks: compile success, functional tests, context tokens
+using the actual model tokenizer, latency and resource usage. Do not equate
+byte counts with tokens. Model training, inference and coding quality must be
+measured independently. Veyra remains independent of experimental Qore
+features until the integration is validated.
+
+## Scope
+
+The current compiler does not yet provide general memory management,
+generics, traits, concurrency, a full dependency graph, package management,
+formal proofs or AI acceleration kernels. See the language and interface
+specifications for what is supported today.

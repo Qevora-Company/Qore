@@ -105,6 +105,60 @@ prove that a test can safely be skipped. These commands run the full checker
 and require a valid program; they do not yet support incremental checking.
 Use `--message-format json` for structured errors.
 
+## Synapse: symbol search and bounded context (schema 1)
+
+```sh
+qore search examples/tour.qore --query digit --limit 10
+qore context examples/tour.qore --symbol digit --budget-bytes 2048
+qore context examples/tour.qore --symbol digit --budget-bytes 4096 --source
+```
+
+Search ranks case-insensitive exact qualified names first, then exact
+unqualified names, prefixes, name substrings and parameter/return type or
+parameter-name matches. Equal ranks are ordered by fully qualified name.
+The JSON contains `schema`, the normalized `query`, `total` matches before
+limiting, and the `matches` array. The default result limit is 20 (max 100).
+This is resolved-symbol search, not neural embedding search.
+
+Context emits one JSON object with `schema`, `focus`, `budget_bytes`,
+`reachable` (all connected functions including the focus), `source_state`,
+`body`, `functions` and `omitted`. Function entries contain their qualified
+name, file, name span, typed signature, call names and graph distance. The
+focus is mandatory. Other candidates are visited breadth-first over caller
+and callee edges, with neighbors sorted by name. Complete entries that fit
+are included; the omitted count is explicit. The output uses UTF-8 bytes
+including the trailing CLI newline, not model tokens. The default budget is
+8192 bytes, maximum 65536. Too small a budget returns a diagnostic rather
+than malformed JSON. A selected function's call names can refer to omitted
+functions.
+
+Source is never included unless `--source` is explicitly requested. In that
+case only the focus function's complete original body (including braces) is
+eligible, with the UTF-8 byte span. `source_state` is `not_requested`,
+`included` or `omitted_budget`; body is null when absent. No external model,
+network access, embeddings or secret storage is needed. Invalid programs
+still produce the compiler's structured errors, not a partial index.
+
+Rust APIs: `qorec::context::search_json` and `context_json`. As with other
+compiler APIs, use the compiler stack for deeply nested source.
+
+## Compiler profiling (schema 1)
+
+```sh
+qore profile examples/tour.qore --iterations 5
+```
+
+This command runs the real frontend, semantic graph, IR lowering and
+Cranelift object emission once per sample. It reports per-stage elapsed
+microseconds (`parse_us`, `check_us`, `graph_us`, `lower_us`,
+`codegen_us`), source size, HIR and graph JSON byte sizes, object size and
+function count. The compiler version, OS, architecture and debug-assertions
+flag are included. It does not link or execute the generated program; JSON
+serialization timing is excluded. No warm-up is hidden. Use release builds
+and identical source/hardware for comparisons. The default is three samples
+(max 30); these measurements do not establish actual model token use or
+inference speed.
+
 ## Not yet provided
 
 Type and constant dependency tracking, incremental or partial checking,
