@@ -1,4 +1,7 @@
-use qorec::{omega::{serve, Session}, TempDir};
+use qorec::{
+    omega::{serve, Session},
+    TempDir,
+};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::Cursor;

@@ -176,7 +176,12 @@ pub fn context_json(root: &Path, symbol: &str, budget: usize, include_source: bo
 }
 
 pub(crate) fn context_graph(
-    g: &Graph, map: &SourceMap, items: &[Item], symbol: &str, budget: usize, include_source: bool,
+    g: &Graph,
+    map: &SourceMap,
+    items: &[Item],
+    symbol: &str,
+    budget: usize,
+    include_source: bool,
 ) -> Result<String, Error> {
     if !(1..=MAX_BUDGET_BYTES).contains(&budget) {
         return Err(Error::Other(format!("context budget must be from 1 to {MAX_BUDGET_BYTES} bytes")));

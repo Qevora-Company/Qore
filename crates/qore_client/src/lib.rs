@@ -49,7 +49,10 @@ impl Client {
             return Err("missing, oversized or incomplete response".into());
         }
         let value: Value = serde_json::from_slice(&response).map_err(|e| e.to_string())?;
-        if value.get("schema").and_then(Value::as_u64) != Some(1) || value.get("id").and_then(Value::as_u64) != Some(id) || !value["ok"].is_boolean() {
+        if value.get("schema").and_then(Value::as_u64) != Some(1)
+            || value.get("id").and_then(Value::as_u64) != Some(id)
+            || !value["ok"].is_boolean()
+        {
             let _ = self.child.kill();
             return Err("invalid protocol schema or request ID".into());
         }

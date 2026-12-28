@@ -98,8 +98,12 @@ impl Session {
             }
             "search" => decode(context::search_graph(&s.graph, text(request, "query")?, number(request, "limit", 20)?)?)?,
             "context" => decode(context::context_graph(
-                &s.graph, &s.sources.map, &s.sources.items, text(request, "symbol")?,
-                number(request, "budget_bytes", context::DEFAULT_BUDGET_BYTES)?, include,
+                &s.graph,
+                &s.sources.map,
+                &s.sources.items,
+                text(request, "symbol")?,
+                number(request, "budget_bytes", context::DEFAULT_BUDGET_BYTES)?,
+                include,
             )?)?,
             "verify" => {
                 let object_hit = s.object.is_some();
@@ -139,7 +143,9 @@ fn diagnostics(error: Error) -> Vec<Value> {
 }
 
 fn source_diagnostics(d: &[qore_diag::Diagnostic], map: &SourceMap) -> Vec<Value> {
-    d.iter().map(|d| serde_json::from_str(&d.to_json(map)).unwrap_or_else(|_| json!({"code":"E0000","message":"diagnostic encoding failed"}))).collect()
+    d.iter()
+        .map(|d| serde_json::from_str(&d.to_json(map)).unwrap_or_else(|_| json!({"code":"E0000","message":"diagnostic encoding failed"})))
+        .collect()
 }
 
 /// Newline-delimited JSON; every accepted request produces exactly one response.

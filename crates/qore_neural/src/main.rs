@@ -45,9 +45,7 @@ fn pairs(data: &[Vec<usize>], cfg: Config) -> Result<Vec<(&[usize], usize)>> {
 }
 
 fn mean_loss(model: &Model, data: &[(&[usize], usize)]) -> Result<f64> {
-    let sum = data.iter().try_fold(0.0, |sum, &(tokens, target)| {
-        model.loss(tokens, target).map(|loss| sum + f64::from(loss))
-    })?;
+    let sum = data.iter().try_fold(0.0, |sum, &(tokens, target)| model.loss(tokens, target).map(|loss| sum + f64::from(loss)))?;
     Ok(sum / data.len() as f64)
 }
 
@@ -85,10 +83,13 @@ fn train(args: &[String]) -> Result<()> {
     let checkpoint = model.to_json()?;
     let mut output = OpenOptions::new().write(true).create_new(true).open(&args[2]).map_err(|e| e.to_string())?;
     output.write_all(checkpoint.as_bytes()).map_err(|e| e.to_string())?;
-    println!("{}", json!({"schema":1,"engine":"cpu-reference","parameters":model.parameters(),"steps":n,
+    println!(
+        "{}",
+        json!({"schema":1,"engine":"cpu-reference","parameters":model.parameters(),"steps":n,
         "train_examples":train.len(),"validation_examples":validation.len(),"initial_train_loss":initial_train,
         "final_train_loss":final_train,"initial_validation_loss":initial_validation,"final_validation_loss":final_validation,
-        "training_ms":training_ms}));
+        "training_ms":training_ms})
+    );
     Ok(())
 }
 
@@ -127,7 +128,7 @@ fn bench(args: &[String]) -> Result<()> {
     let mut cache = model.cache();
     let cached = tokens.iter().map(|&t| cache.push(t)).collect::<Result<Vec<_>>>()?;
     let cached_ms = start.elapsed().as_secs_f64() * 1000.0;
-    let error = full.iter().flatten().zip(cached.iter().flatten()).map(|(a,b)| (a-b).abs()).fold(0.0, f32::max);
+    let error = full.iter().flatten().zip(cached.iter().flatten()).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
     if error > 1e-5 {
         return Err(format!("incremental decoder mismatch: {error}"));
     }
@@ -141,7 +142,10 @@ fn run() -> Result<()> {
         (Some("train"), 3 | 4) => train(&args),
         (Some("infer"), 3 | 4) => infer(&args),
         (Some("bench"), 3) => bench(&args),
-        (Some("--help" | "-h"), 1) => { println!("{USAGE}"); Ok(()) }
+        (Some("--help" | "-h"), 1) => {
+            println!("{USAGE}");
+            Ok(())
+        }
         _ => Err(USAGE.into()),
     }
 }
@@ -149,6 +153,9 @@ fn run() -> Result<()> {
 fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
-        Err(e) => { eprintln!("error: {e}"); ExitCode::FAILURE }
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
     }
 }

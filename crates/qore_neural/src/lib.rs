@@ -384,8 +384,19 @@ mod tests {
     fn gradient_matches_finite_difference_in_every_parameter_group() {
         let mut m = Model::new(Config { vocab: 4, width: 4, context: 4 }, 17).unwrap();
         let (_, gradient) = m.loss_and_gradient(&[0, 1, 2], 3).unwrap();
-        let groups = [&m.layout.emb, &m.layout.pos, &m.layout.q, &m.layout.k, &m.layout.v, &m.layout.o, &m.layout.ff1, &m.layout.ff2, &m.layout.head];
-        let indices: Vec<_> = groups.into_iter().map(|r| (*r).clone().max_by(|&a, &b| gradient[a].abs().total_cmp(&gradient[b].abs())).unwrap()).collect();
+        let groups = [
+            &m.layout.emb,
+            &m.layout.pos,
+            &m.layout.q,
+            &m.layout.k,
+            &m.layout.v,
+            &m.layout.o,
+            &m.layout.ff1,
+            &m.layout.ff2,
+            &m.layout.head,
+        ];
+        let indices: Vec<_> =
+            groups.into_iter().map(|r| (*r).clone().max_by(|&a, &b| gradient[a].abs().total_cmp(&gradient[b].abs())).unwrap()).collect();
         let eps = 0.001;
         for i in indices {
             let old = m.weights[i];
