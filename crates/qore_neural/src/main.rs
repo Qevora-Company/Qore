@@ -6,7 +6,7 @@ use std::io::{Read, Write};
 use std::process::ExitCode;
 use std::time::Instant;
 
-const USAGE: &str = "qore-ai train <dataset.json> <new-checkpoint.json> [steps]\nqore-ai infer <checkpoint.json> <comma-separated-token-ids> [steps]\nqore-ai bench <checkpoint.json> <comma-separated-token-ids>";
+const USAGE: &str = "qore-ai train <dataset.json> <new-checkpoint.json> [steps] [learning-rate]\nqore-ai infer <checkpoint.json> <comma-separated-token-ids> [steps]\nqore-ai bench <checkpoint.json> <comma-separated-token-ids>";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -67,14 +67,30 @@ fn train(args: &[String]) -> Result<()> {
     let train = pairs(&dataset.train, dataset.config)?;
     let validation = pairs(&dataset.validation, dataset.config)?;
     let n = steps(args.get(3), 200, 10000)?;
+    let lr = args.get(4).map_or(Ok(0.003), |s| s.parse::<f32>().map_err(|e| e.to_string()))?;
+    if !(0.0..=0.1).contains(&lr) || lr == 0.0 {
+        return Err("learning rate must be positive and <= 0.1".into());
+    }
     let initial_train = mean_loss(&model, &train)?;
     let initial_validation = mean_loss(&model, &validation)?;
     let start = Instant::now();
     {
         let mut trainer = model.trainer();
+        let mut order: Vec<_> = (0..train.len()).collect();
+        let mut rng = 2027_u64;
         for i in 0..n {
-            let (prefix, target) = train[i % train.len()];
-            trainer.train(prefix, target, 0.01)?;
+            let index = i % order.len();
+            if index == 0 {
+                // Reproducible Fisher-Yates shuffle at every epoch boundary.
+                for j in (1..order.len()).rev() {
+                    rng ^= rng << 13;
+                    rng ^= rng >> 7;
+                    rng ^= rng << 17;
+                    order.swap(j, (rng % (j as u64 + 1)) as usize);
+                }
+            }
+            let (prefix, target) = train[order[index]];
+            trainer.train(prefix, target, lr)?;
         }
     }
     let training_ms = start.elapsed().as_secs_f64() * 1000.0;
@@ -85,7 +101,7 @@ fn train(args: &[String]) -> Result<()> {
     output.write_all(checkpoint.as_bytes()).map_err(|e| e.to_string())?;
     println!(
         "{}",
-        json!({"schema":1,"engine":"cpu-reference","parameters":model.parameters(),"steps":n,
+        json!({"schema":1,"engine":"cpu-reference","parameters":model.parameters(),"steps":n,"learning_rate":lr,"shuffle_seed":2027,
         "train_examples":train.len(),"validation_examples":validation.len(),"initial_train_loss":initial_train,
         "final_train_loss":final_train,"initial_validation_loss":initial_validation,"final_validation_loss":final_validation,
         "training_ms":training_ms})
@@ -139,7 +155,7 @@ fn bench(args: &[String]) -> Result<()> {
 fn run() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     match (args.first().map(String::as_str), args.len()) {
-        (Some("train"), 3 | 4) => train(&args),
+        (Some("train"), 3..=5) => train(&args),
         (Some("infer"), 3 | 4) => infer(&args),
         (Some("bench"), 3) => bench(&args),
         (Some("--help" | "-h"), 1) => {

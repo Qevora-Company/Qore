@@ -91,7 +91,8 @@ qore-ai bench toy-checkpoint.json 0,1,2,3,0
 ```
 
 The toy dataset uses integer token IDs, not natural language. Training reports
-separate training and validation loss; the benchmark compares cached and
+separate training and validation loss, shuffles examples reproducibly each epoch,
+and accepts an optional learning rate after the step count (default 0.003); the benchmark compares cached and
 uncached logits and reports timings. No GPU acceleration, production language
 model, Veyra checkpoint compatibility or model quality improvement is claimed.
 
