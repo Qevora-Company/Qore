@@ -16,6 +16,11 @@ fn triangular(n: int) -> bool {
     if n < 0 { true } else { sum(n) == n * (n + 1) / 2 }
 }
 
+fn xor_identity(x: int, y: int) -> bool {
+    let combined = x | y
+    (x ^ y) == (combined & ~(x & y))
+}
+
 fn false_property(x: int) -> bool {
     x * x == x
 }

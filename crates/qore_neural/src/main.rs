@@ -172,7 +172,7 @@ fn bench_attention(args: &[String]) -> Result<()> {
         timings.push(start.elapsed().as_secs_f64() * 1000.0);
     }
     timings.sort_by(f64::total_cmp);
-    let median_ms = timings[timings.len() / 2];
+    let median_ms = (timings[(timings.len() - 1) / 2] + timings[timings.len() / 2]) / 2.0;
     let p95_ms = timings[(95 * timings.len()).div_ceil(100) - 1];
     println!(
         "{}",

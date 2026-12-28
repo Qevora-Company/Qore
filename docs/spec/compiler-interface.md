@@ -216,7 +216,20 @@ domain size and invalid signature are errors. CLI exit codes: 0 proved,
 `symbol`, optional signed `min` and `max`; inspect the result status even
 when the protocol envelope says ok. No source excerpts are needed.
 
-This is finite exhaustive model checking relative to the lowered IR and
+For a second proof mode, use `qore prove examples/properties.qore --symbol xor_identity --all-bits`.
+This checks straight-line immutable integer bitwise expressions involving
+literals, int parameters, &, |, ^ and ~ and ending in equality. These operators
+act independently per bit. Enumerating all assignments to each of the 64
+positions therefore proves the equality for every complete signed 64-bit
+input combination. A differing bit yields a concrete full-word input assignment.
+The method is `bitwise_decomposition`, `input_space_exponent` is the exponent
+of 2 for the covered input space, and `checked_bit_assignments` is the number
+of actual checked bit assignments. At most 10 int parameters, 128 locals and five million expression visits.
+No arithmetic, shifts, control flow or calls in this mode; such expressions
+return unknown. Session requests can set `all_bits:true` instead of bounds.
+This theorem is relative to checked HIR rather than a backend equivalence proof.
+
+The bounded mode is finite exhaustive model checking relative to the lowered IR and
 its interpreter. It is not an unbounded theorem prover, verification of
 compiler/backend equivalence, or a proof of all memory safety. Native
 codegen checking remains a separate operation (`qore verify`).

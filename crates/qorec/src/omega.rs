@@ -105,13 +105,23 @@ impl Session {
                 number(request, "budget_bytes", context::DEFAULT_BUDGET_BYTES)?,
                 include,
             )?)?,
-            "prove" => proof::prove_program(
-                &s.program,
-                &s.sources.map,
-                text(request, "symbol")?,
-                signed(request, "min", proof::DEFAULT_MIN)?,
-                signed(request, "max", proof::DEFAULT_MAX)?,
-            )?,
+            "prove" => {
+                let symbol = text(request, "symbol")?;
+                if request.get("all_bits").and_then(Value::as_bool).unwrap_or(false) {
+                    if request.get("min").is_some() || request.get("max").is_some() {
+                        return Err(Error::Other("all-bits proof cannot include integer bounds".into()));
+                    }
+                    proof::prove_all_bits_program(&s.program, symbol)?
+                } else {
+                    proof::prove_program(
+                        &s.program,
+                        &s.sources.map,
+                        symbol,
+                        signed(request, "min", proof::DEFAULT_MIN)?,
+                        signed(request, "max", proof::DEFAULT_MAX)?,
+                    )?
+                }
+            }
             "verify" => {
                 let object_hit = s.object.is_some();
                 if !object_hit {

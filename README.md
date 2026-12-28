@@ -101,12 +101,15 @@ model, Veyra checkpoint compatibility or model quality improvement is claimed.
 ```sh
 qore prove examples/properties.qore --symbol parity --min -128 --max 127
 qore prove examples/properties.qore --symbol triangular --min 0 --max 32
+qore prove examples/properties.qore --symbol xor_identity --all-bits
 ```
 
 The verifier exhaustively checks a finite domain of int/bool arguments using
 the checked lowered IR. It returns a proof, counterexample, or an explicit
 unknown if a safety/resource/feature limit is reached. This is not a proof
-of the whole compiler. Qore now supports native bitwise operations, signed
+of the whole compiler. The all-bits mode also proves supported bitwise
+equalities over every 64-bit input using independent bit-position truth tables.
+Qore now supports native bitwise operations, signed
 checked-count shifts, compound bitwise assignments, and radix literals.
 
 ## Model benchmarking

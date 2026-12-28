@@ -40,3 +40,17 @@ fn loops_calls_short_circuit_and_incomplete_proofs() {
     let (p, map) = check_source("test.qore", "fn p(x: int, y: int) -> bool { x == y }\nfn main() {}").unwrap();
     assert!(proof::prove_program(&p, &map, "p", -100, 100).is_err());
 }
+
+#[test]
+fn universally_proves_bitwise_identity_and_rejects_unsupported_theorems() {
+    let (p, _) = check_source("test.qore", include_str!("../../../examples/properties.qore")).unwrap();
+    let report = proof::prove_all_bits_program(&p, "xor_identity").unwrap();
+    assert_eq!(report["status"], "proved", "{report}");
+    assert_eq!(report["input_space_exponent"], 128);
+    assert_eq!(report["checked_bit_assignments"], 256);
+
+    let source = "fn bad(x: int) -> bool { x == ~x }\nfn other(x: int) -> bool { x + 1 == x }\nfn main() {}";
+    let (p, _) = check_source("test.qore", source).unwrap();
+    assert_eq!(proof::prove_all_bits_program(&p, "bad").unwrap()["status"], "disproved");
+    assert_eq!(proof::prove_all_bits_program(&p, "other").unwrap()["status"], "unknown");
+}

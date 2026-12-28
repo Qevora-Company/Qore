@@ -5,7 +5,8 @@
 use crate::{check, Error};
 use qore_diag::SourceMap;
 use qore_ir::{BinaryOp, Inst, Module, Reg, RuntimeFn, Terminator, UnaryOp};
-use qore_sema::hir::{LocalKind, Program, Type};
+use qore_sema::ast_ops::{BinOp, UnOp};
+use qore_sema::hir::{Expr, ExprKind, LocalKind, Program, Stmt, Type};
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -283,5 +284,113 @@ pub fn prove_program(program: &Program, map: &SourceMap, symbol: &str, min: i64,
             return Ok(report);
         }
     }
+    Ok(report)
+}
+
+// Every supported operation acts independently on each of the 64 bit
+// positions. For each position, enumerate every assignment to the input
+// bits. If both sides are equal for all assignments and positions, the
+// full I64 equality follows for every combination of complete input words.
+fn bit_value(expr: &Expr, locals: &[Option<bool>], bit: u32, nodes: &mut usize) -> Result<bool, &'static str> {
+    if *nodes >= 5_000_000 {
+        return Err("bitwise proof expression limit exhausted");
+    }
+    *nodes += 1;
+    if expr.ty != Type::Int {
+        return Err("only integer bitwise expressions are supported");
+    }
+    match &expr.kind {
+        ExprKind::Int(n) => Ok(((*n as u64 >> bit) & 1) != 0),
+        ExprKind::Local(id) => locals.get(*id).copied().flatten().ok_or("unbound bitwise local"),
+        ExprKind::Unary(UnOp::BitNot, value) => Ok(!bit_value(value, locals, bit, nodes)?),
+        ExprKind::Binary(op, lhs, rhs) => {
+            let a = bit_value(lhs, locals, bit, nodes)?;
+            let b = bit_value(rhs, locals, bit, nodes)?;
+            match op {
+                BinOp::BitAnd => Ok(a & b),
+                BinOp::BitOr => Ok(a | b),
+                BinOp::BitXor => Ok(a ^ b),
+                _ => Err("only &, |, ^, ~ and integer literals are supported"),
+            }
+        }
+        _ => Err("unsupported bitwise expression"),
+    }
+}
+
+pub fn prove_all_bits(root: &Path, symbol: &str) -> Result<Value, Error> {
+    let (program, _) = check(root)?;
+    prove_all_bits_program(&program, symbol)
+}
+
+/// Exact universal I64 proof for straight-line immutable bitwise equalities.
+/// This proof is relative to checked HIR, not a backend equivalence proof.
+pub fn prove_all_bits_program(program: &Program, symbol: &str) -> Result<Value, Error> {
+    let f = program.functions.iter().find(|f| f.name == symbol).ok_or_else(|| Error::Other(format!("unknown property `{symbol}`")))?;
+    let params = &f.locals[..f.params];
+    if f.ret != Type::Bool || params.iter().any(|l| l.ty != Type::Int || matches!(l.kind, LocalKind::Ref { .. })) {
+        return Err(Error::Other("all-bits property must return bool and take only by-value int parameters".into()));
+    }
+    if params.len() > 10 || f.locals.len() > 128 {
+        return Err(Error::Other("all-bits proof supports at most 10 parameters and 128 local bindings".into()));
+    }
+    let mut report = json!({"schema":1,"method":"bitwise_decomposition","symbol":symbol,"status":"unknown",
+        "domain":"all_signed_64_bit_values","input_space_exponent":64*params.len(),
+        "checked_bit_assignments":0,"expression_visits":0,"counterexample":null,"reason":null});
+    let Some(Expr { kind: ExprKind::Binary(BinOp::Eq, left, right), .. }) = f.body.tail.as_deref() else {
+        report["reason"] = json!("property must end in an integer bitwise equality");
+        return Ok(report);
+    };
+    // Validate and evaluate every statement; no branches, mutation or effects.
+    if f.body.stmts.iter().any(|stmt| !matches!(stmt, Stmt::Let(..))) {
+        report["reason"] = json!("only immutable integer bindings are supported");
+        return Ok(report);
+    }
+    let mut checked = 0;
+    let mut nodes = 0;
+    for bit in 0..64_u32 {
+        for assignment in 0..(1_usize << params.len()) {
+            let mut locals = vec![None; f.locals.len()];
+            for (i, local) in locals.iter_mut().take(params.len()).enumerate() {
+                *local = Some((assignment >> i) & 1 != 0);
+            }
+            let mut evaluate = |locals: &mut [Option<bool>]| -> Result<bool, &'static str> {
+                for stmt in &f.body.stmts {
+                    let Stmt::Let(id, init) = stmt else { return Err("unsupported statement") };
+                    let local = f.locals.get(*id).ok_or("unknown local")?;
+                    if local.ty != Type::Int || local.kind != LocalKind::Let {
+                        return Err("only immutable integer bindings are supported");
+                    }
+                    let value = bit_value(init, locals, bit, &mut nodes)?;
+                    locals[*id] = Some(value);
+                }
+                Ok(bit_value(left, locals, bit, &mut nodes)? == bit_value(right, locals, bit, &mut nodes)?)
+            };
+            checked += 1;
+            let equal = match evaluate(&mut locals) {
+                Ok(equal) => equal,
+                Err(reason) => {
+                    report["reason"] = json!(reason);
+                    report["checked_bit_assignments"] = json!(checked);
+                    report["expression_visits"] = json!(nodes);
+                    return Ok(report);
+                }
+            };
+            if !equal {
+                let witness = params.iter().enumerate().map(|(i,p)| {
+                    let value = if (assignment >> i) & 1 != 0 { (1_u64 << bit) as i64 } else { 0 };
+                    (p.name.clone(), json!(value))
+                }).collect::<serde_json::Map<_,_>>();
+                report["status"] = json!("disproved");
+                report["reason"] = json!("bitwise equality is false");
+                report["counterexample"] = Value::Object(witness);
+                report["checked_bit_assignments"] = json!(checked);
+                    report["expression_visits"] = json!(nodes);
+                return Ok(report);
+            }
+        }
+    }
+    report["status"] = json!("proved");
+    report["checked_bit_assignments"] = json!(checked);
+                    report["expression_visits"] = json!(nodes);
     Ok(report)
 }

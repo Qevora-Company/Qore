@@ -15,7 +15,7 @@ const USAGE: &str = "usage:
   qore profile <file.qore> [--iterations <n>]
   qore session <file.qore> [--source]
   qore verify <file.qore>
-  qore prove <file.qore> --symbol <bool-property> [--min <int>] [--max <int>]
+  qore prove <file.qore> --symbol <bool-property> [--min <int> --max <int> | --all-bits]
   options: --message-format human|json, --help, --version";
 
 fn usage() -> Error {
@@ -50,6 +50,7 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
     let (mut input, mut output, mut symbol, mut query) = (None, None, None, None);
     let (mut budget, mut limit, mut iterations) = (None, None, None);
     let (mut min, mut max) = (None, None);
+    let mut all_bits = false;
     let mut source = false;
     while let Some(a) = args.next() {
         let string = |args: &mut std::iter::Skip<std::env::ArgsOs>| args.next().and_then(|s| s.into_string().ok()).ok_or_else(usage);
@@ -68,6 +69,7 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
             Some("--min") if min.is_none() => min = Some(string(&mut args)?.parse::<i64>().map_err(|_| usage())?),
             Some("--max") if max.is_none() => max = Some(string(&mut args)?.parse::<i64>().map_err(|_| usage())?),
             Some("--source") if !source => source = true,
+            Some("--all-bits") if !all_bits => all_bits = true,
             Some("--message-format") => {
                 *format = match args.next().as_ref().and_then(|v| v.to_str()) {
                     Some("human") => MessageFormat::Human,
@@ -88,7 +90,8 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
         || (source && !matches!(command.as_str(), "context" | "session"))
         || (limit.is_some() && command != "search")
         || (iterations.is_some() && command != "profile")
-        || ((min.is_some() || max.is_some()) && command != "prove")
+        || ((min.is_some() || max.is_some() || all_bits) && command != "prove")
+        || (all_bits && (min.is_some() || max.is_some()))
     {
         return Err(usage());
     }
@@ -96,8 +99,12 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
         "new" => new_project(&input)?,
         "session" => qorec::omega::serve(input, source, std::io::stdin().lock(), std::io::stdout().lock())?,
         "prove" => {
-            let report =
-                proof::prove(&input, &symbol.ok_or_else(usage)?, min.unwrap_or(proof::DEFAULT_MIN), max.unwrap_or(proof::DEFAULT_MAX))?;
+            let symbol = symbol.ok_or_else(usage)?;
+            let report = if all_bits {
+                proof::prove_all_bits(&input, &symbol)?
+            } else {
+                proof::prove(&input, &symbol, min.unwrap_or(proof::DEFAULT_MIN), max.unwrap_or(proof::DEFAULT_MAX))?
+            };
             println!("{report}");
             return Ok(match report["status"].as_str() {
                 Some("proved") => ExitCode::SUCCESS,
