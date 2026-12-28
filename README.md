@@ -41,7 +41,7 @@ is still needed to link executables. They are CI artifacts, not stable releases.
 Functions, recursion, constants, `let`/`var`, checked arithmetic, `if`, `while`,
 `loop`, `for`, exhaustive `match`, structs, enums with payloads, fixed arrays,
 string literals, modules, `?` error propagation, move checking, `&`/`&mut`
-parameters, and JSON diagnostics, AST, HIR, IR and a semantic function graph.
+parameters, explicit generic functions with native monomorphization, and JSON diagnostics, AST, HIR, IR and a semantic function graph.
 
 ## AI-assisted development (Synapse foundation)
 
@@ -72,8 +72,9 @@ For example, send `{"id":1,"op":"check"}`, followed by
 Unchanged source snapshots reuse the parsed program, checked HIR, function
 graph and, on `verify`, the emitted native object. Every request checks exact
 source contents and canonical file identities; an invalid edit cannot return
-a previously valid snapshot. This is a whole-project, process-local cache,
-not partial recompilation. The `qore_client` Rust crate provides a subprocess
+a previously valid snapshot. After a file edit, unchanged file ASTs can be reused while the entire program
+is checked again. This is process-local file-level incremental parsing, not
+function-level incremental type checking or code generation. The `qore_client` Rust crate provides a subprocess
 client for models and agents; it never executes model-generated shell commands.
 `qore verify` checks a program and emits a native object in memory, not a formal
 proof. See the [protocol](docs/spec/compiler-interface.md).
@@ -93,7 +94,8 @@ qore-ai bench toy-checkpoint.json 0,1,2,3,0
 The toy dataset uses integer token IDs, not natural language. Training reports
 separate training and validation loss, shuffles examples reproducibly each epoch,
 and accepts an optional learning rate after the step count (default 0.003); the benchmark compares cached and
-uncached logits and reports timings. No GPU acceleration, production language
+uncached logits and reports timings. The optional Q8 K/V cache stores signed int8 rows with per-row scales and
+performs direct quantized grouped-query attention. No GPU acceleration, production language
 model, Veyra checkpoint compatibility or model quality improvement is claimed.
 
 ## Bounded property verification and systems operators
@@ -117,7 +119,8 @@ checked-count shifts, compound bitwise assignments, and radix literals.
 The CPU grouped-query decode kernel supports realistic LLM layer dimensions
 and context lengths up to 16K, with an independent f64 correctness oracle.
 `qore-ai bench-attention 16384 5 4` measures a synthetic single-layer workload.
-The Python benchmark harness runs against an operator-selected real model
+`qore-ai bench-q8 16384 5 4` compares actual CPU f32 and Q8 storage, latency
+and numerical error against an f64 oracle on identical synthetic data. The Python benchmark harness runs against an operator-selected real model
 endpoint and reports measured latency, token usage when supplied, and
 compile-only/exact-task accuracy. See [benchmark documentation](docs/benchmarks.md).
 
@@ -127,6 +130,7 @@ compile-only/exact-task accuracy. See [benchmark documentation](docs/benchmarks.
 * [Grammar](docs/spec/grammar.ebnf)
 * [Compiler interfaces](docs/spec/compiler-interface.md)
 * [Development roadmap and release gates](docs/roadmap.md)
+* [Public release checklist](docs/public-release.md)
 
 ## Layout
 

@@ -45,6 +45,10 @@ impl Cache {
         Ok(Self { shape, keys, values })
     }
 
+    pub fn quantize(&self) -> crate::quantized::Cache {
+        crate::quantized::Cache::new(self.shape, &self.keys, &self.values)
+    }
+
     pub fn shape(&self) -> Shape {
         self.shape
     }

@@ -6,7 +6,7 @@
 
 program     = { item } ;
 item        = [ "pub" ] ( function | struct | enum | const | module ) ;
-function    = "fn" IDENT "(" [ field { "," field } [ "," ] ] ")" [ "->" type ] block ;
+function    = "fn" IDENT [ "[" IDENT { "," IDENT } [ "," ] "]" ] "(" [ field { "," field } [ "," ] ] ")" [ "->" type ] block ;
 struct      = "struct" IDENT "{" [ field { "," field } [ "," ] ] "}" ;
 enum        = "enum" IDENT "{" [ variant { "," variant } [ "," ] ] "}" ;
 variant     = IDENT [ "(" type { "," type } [ "," ] ")" ] ;
@@ -44,7 +44,7 @@ unary       = ( "-" | "!" | "~" | "&" [ "mut" ] ) unary | postfix ;
 postfix     = primary { "." IDENT | "[" expr "]" | "?" } ;
 primary     = INT | FLOAT | STRING | "true" | "false"
             | path
-            | path "(" [ expr { "," expr } [ "," ] ] ")"
+            | path [ "::" "[" type { "," type } [ "," ] "]" ] "(" [ expr { "," expr } [ "," ] ] ")"
             | path "{" [ IDENT ":" expr { "," IDENT ":" expr } [ "," ] ] "}"
             | "[" [ expr { "," expr } [ "," ] ] "]"
             | "[" expr ";" expr "]"

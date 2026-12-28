@@ -97,12 +97,16 @@ impl<'a> Items<'a> {
     /// Resolve `segments` as seen from `from`: the first segment is looked up in
     /// the current module, then in the root.
     pub fn resolve(&self, from: &str, segments: &[ast::Ident]) -> Result<Option<SymbolKind>, Diagnostic> {
+        // An empty first segment is compiler-internal: the specialization pass
+        // already resolved and checked access in the original call-site module.
+        let absolute = segments.first().is_some_and(|seg| seg.name.is_empty());
+        let segments = if absolute { &segments[1..] } else { segments };
         let Some(first) = segments.first() else { return Ok(None) };
-        let mut module = if self.symbols.contains_key(&qualify(from, &first.name)) { from.to_string() } else { String::new() };
+        let mut module = if !absolute && self.symbols.contains_key(&qualify(from, &first.name)) { from.to_string() } else { String::new() };
         for (i, seg) in segments.iter().enumerate() {
             let name = qualify(&module, &seg.name);
             let Some(sym) = self.symbols.get(&name) else { return Ok(None) };
-            if !sym.public && !within(from, &module) {
+            if !absolute && !sym.public && !within(from, &module) {
                 return Err(Diagnostic::new("E0204", seg.span, format!("`{}` is private", seg.name))
                     .with_note("mark the item `pub` to use it from another module"));
             }

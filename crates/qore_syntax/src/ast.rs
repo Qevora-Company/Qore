@@ -3,7 +3,7 @@
 use qore_diag::Span;
 use serde::Serialize;
 
-pub const AST_SCHEMA_VERSION: u32 = 1;
+pub const AST_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Ident {
@@ -19,7 +19,7 @@ pub struct Path {
 
 impl Path {
     pub fn text(&self) -> String {
-        self.segments.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join("::")
+        self.segments.iter().filter(|s| !s.name.is_empty()).map(|s| s.name.as_str()).collect::<Vec<_>>().join("::")
     }
 }
 
@@ -51,6 +51,7 @@ pub enum ItemKind {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Function {
+    pub type_params: Vec<Ident>,
     pub params: Vec<Field>,
     pub ret: Option<TypeExpr>,
     pub body: Block,
@@ -155,7 +156,7 @@ pub enum ExprKind {
     Path(Path),
     Unary(UnOp, Box<Expr>),
     Binary(BinOp, Box<Expr>, Box<Expr>),
-    Call { callee: Path, args: Vec<Expr> },
+    Call { callee: Path, type_args: Vec<TypeExpr>, args: Vec<Expr> },
     Struct { path: Path, fields: Vec<(Ident, Expr)> },
     Array(Vec<Expr>),
     Repeat { value: Box<Expr>, len: Box<Expr> },

@@ -517,7 +517,12 @@ impl<'a> Checker<'a> {
                 done(inner.ty.clone(), ExprKind::Unary(*op, Box::new(inner)))
             }
             ast::ExprKind::Binary(op, l, r) => self.binary(*op, l, r, span),
-            ast::ExprKind::Call { callee, args } => self.call(callee, args, expected, span),
+            ast::ExprKind::Call { callee, type_args, args } => {
+                if !type_args.is_empty() {
+                    return self.error("E0250", span, "type arguments require a generic function");
+                }
+                self.call(callee, args, expected, span)
+            }
             ast::ExprKind::Struct { path, fields } => self.struct_lit(path, fields, span),
             ast::ExprKind::Array(elems) => {
                 let mut elem_ty = match expected {

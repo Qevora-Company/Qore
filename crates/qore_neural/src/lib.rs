@@ -3,6 +3,7 @@
 //! This is an independent small research model, not a Veyra checkpoint loader.
 
 pub mod attention;
+pub mod quantized;
 
 use serde::{Deserialize, Serialize};
 use std::ops::Range;

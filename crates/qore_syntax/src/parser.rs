@@ -108,7 +108,8 @@ impl Parser {
 
     fn path(&mut self) -> PResult<Path> {
         let mut segments = vec![self.ident()?];
-        while self.eat("::") {
+        while self.is("::") && self.peek_at(1) != &TokenKind::Punct("[") {
+            self.bump();
             segments.push(self.ident()?);
         }
         let span = segments[0].span.to(self.prev_span());
@@ -137,11 +138,16 @@ impl Parser {
         let public = self.eat("pub");
         let item = if self.eat("fn") {
             let name = self.ident()?;
+            let type_params = if self.eat("[") {
+                let params = self.list("]", |p| p.ident())?;
+                if params.is_empty() { return Err(self.error("expected at least one type parameter")); }
+                params
+            } else { Vec::new() };
             self.expect("(")?;
             let params = self.list(")", |p| p.field())?;
             let ret = if self.eat("->") { Some(self.type_expr()?) } else { None };
             let body = self.block()?;
-            Item { public, name, kind: ItemKind::Function(Function { params, ret, body }) }
+            Item { public, name, kind: ItemKind::Function(Function { type_params, params, ret, body }) }
         } else if self.eat("struct") {
             let name = self.ident()?;
             self.expect("{")?;
@@ -496,10 +502,17 @@ impl Parser {
             }
             TokenKind::Ident(_) => {
                 let path = self.path()?;
+                let type_args = if self.eat("::") {
+                    self.expect("[")?;
+                    let args = self.list("]", |p| p.type_expr())?;
+                    if args.is_empty() { return Err(self.error("expected type arguments")); }
+                    if !self.is("(") || !self.continues() { return Err(self.error("expected a function call after type arguments")); }
+                    args
+                } else { Vec::new() };
                 if self.is("(") && self.continues() {
                     self.bump();
                     let args = self.list(")", |p| p.expr())?;
-                    ExprKind::Call { callee: path, args }
+                    ExprKind::Call { callee: path, type_args, args }
                 } else if self.is("{") && !self.no_struct && self.continues() {
                     self.bump();
                     let fields = self.list("}", |p| {

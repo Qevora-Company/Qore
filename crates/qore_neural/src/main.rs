@@ -6,7 +6,7 @@ use std::io::{Read, Write};
 use std::process::ExitCode;
 use std::time::Instant;
 
-const USAGE: &str = "qore-ai train <dataset.json> <new-checkpoint.json> [steps] [learning-rate]\nqore-ai infer <checkpoint.json> <comma-separated-token-ids> [steps]\nqore-ai bench <checkpoint.json> <comma-separated-token-ids>\nqore-ai bench-attention <context> [repetitions] [workers]";
+const USAGE: &str = "qore-ai train <dataset.json> <new-checkpoint.json> [steps] [learning-rate]\nqore-ai infer <checkpoint.json> <comma-separated-token-ids> [steps]\nqore-ai bench <checkpoint.json> <comma-separated-token-ids>\nqore-ai bench-attention <context> [repetitions] [workers]\nqore-ai bench-q8 <context> [repetitions] [workers]";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -185,6 +185,53 @@ fn bench_attention(args: &[String]) -> Result<()> {
     Ok(())
 }
 
+fn bench_q8(args: &[String]) -> Result<()> {
+    let context = steps(args.get(1), 4096, 16384)?;
+    let repetitions = steps(args.get(2), 5, 50)?;
+    let workers = steps(args.get(3), 1, 32)?;
+    let shape = attention::Shape { query_heads: 32, kv_heads: 8, context, head_dim: 128 };
+    let (cache, query) = attention::synthetic(shape, 42)?;
+    let start = Instant::now();
+    let quantized = cache.quantize();
+    let quantization_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let reference = cache.reference(&query)?;
+    let q8 = quantized.decode(&query, workers)?;
+    let fp = cache.decode(&query, workers)?;
+    let max_error = q8.iter().zip(&reference).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+    let fp_error = fp.iter().zip(&reference).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+    let rmse = (q8.iter().zip(&reference).map(|(a, b)| (f64::from(*a) - f64::from(*b)).powi(2)).sum::<f64>() / q8.len() as f64).sqrt();
+    if max_error > 0.02 || fp_error > 0.0005 {
+        return Err(format!("attention oracle mismatch: q8={max_error}, f32={fp_error}"));
+    }
+    let mut f32_ms = Vec::new();
+    let mut q8_ms = Vec::new();
+    for i in 0..repetitions {
+        // Alternate measurement order to reduce systematic cache bias.
+        for quant in [i % 2 == 0, i % 2 != 0] {
+            let start = Instant::now();
+            let output = if quant { quantized.decode(&query, workers)? } else { cache.decode(&query, workers)? };
+            std::hint::black_box(output);
+            let elapsed = start.elapsed().as_secs_f64() * 1000.0;
+            if quant { q8_ms.push(elapsed); } else { f32_ms.push(elapsed); }
+        }
+    }
+    let median = |values: &mut [f64]| {
+        values.sort_by(f64::total_cmp);
+        (values[(values.len() - 1) / 2] + values[values.len() / 2]) / 2.0
+    };
+    let f32_median = median(&mut f32_ms);
+    let q8_median = median(&mut q8_ms);
+    println!("{}", json!({"schema":1,"benchmark":"gqa_q8_vs_f32_synthetic","full_model":false,
+        "device":"cpu","os":std::env::consts::OS,"arch":std::env::consts::ARCH,"context":context,
+        "query_heads":shape.query_heads,"kv_heads":shape.kv_heads,"head_dim":shape.head_dim,"workers":workers,
+        "repetitions":repetitions,"f32_kv_bytes":cache.kv_bytes(),"q8_kv_bytes":quantized.kv_bytes(),
+        "storage_ratio":cache.kv_bytes() as f64 / quantized.kv_bytes() as f64,
+        "f32_median_ms":f32_median,"q8_median_ms":q8_median,"f32_samples_ms":f32_ms,"q8_samples_ms":q8_ms,
+        "quantization_ms":quantization_ms,"q8_max_absolute_error_vs_f64":max_error,"q8_rmse_vs_f64":rmse,
+        "f32_max_absolute_error_vs_f64":fp_error}));
+    Ok(())
+}
+
 fn run() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     match (args.first().map(String::as_str), args.len()) {
@@ -192,6 +239,7 @@ fn run() -> Result<()> {
         (Some("infer"), 3 | 4) => infer(&args),
         (Some("bench"), 3) => bench(&args),
         (Some("bench-attention"), 2..=4) => bench_attention(&args),
+        (Some("bench-q8"), 2..=4) => bench_q8(&args),
         (Some("--help" | "-h"), 1) => {
             println!("{USAGE}");
             Ok(())

@@ -1,7 +1,7 @@
 //! Process-local, exact-source compiler cache for an operator-selected project.
 //! No persistent executable cache and no model-controlled filesystem writes.
 
-use crate::{context, parse_program, proof, semantic::Graph, Error, Sources};
+use crate::{context, parse_program_cached, proof, semantic::Graph, Error, ParseCache, ParseStats, Sources};
 use qore_codegen::{Backend, CraneliftBackend};
 use qore_diag::SourceMap;
 use qore_sema::hir::Program;
@@ -17,6 +17,7 @@ struct Snapshot {
     program: Program,
     graph: Graph,
     object: Option<Vec<u8>>,
+    parse_stats: ParseStats,
 }
 
 impl Snapshot {
@@ -27,8 +28,8 @@ impl Snapshot {
         })
     }
 
-    fn load(root: &Path) -> Result<Self, Error> {
-        let sources = parse_program(root)?;
+    fn load(root: &Path, cache: &mut ParseCache) -> Result<Self, Error> {
+        let (sources, parse_stats) = parse_program_cached(root, cache)?;
         let identities = (0..)
             .map_while(|id| sources.map.file(id))
             .map(|f| Path::new(&f.name).canonicalize().map_err(|e| Error::Other(e.to_string())))
@@ -38,7 +39,7 @@ impl Snapshot {
             Err(d) => return Err(Error::Source(d, sources.map)),
         };
         let graph = Graph::from_program(&program, &sources.map);
-        Ok(Self { sources, identities, program, graph, object: None })
+        Ok(Self { sources, identities, program, graph, object: None, parse_stats })
     }
 }
 
@@ -46,12 +47,13 @@ pub struct Session {
     root: PathBuf,
     allow_source: bool,
     snapshot: Option<Snapshot>,
+    parse_cache: ParseCache,
     revision: u64,
 }
 
 impl Session {
     pub fn new(root: PathBuf, allow_source: bool) -> Self {
-        Self { root, allow_source, snapshot: None, revision: 0 }
+        Self { root, allow_source, snapshot: None, parse_cache: ParseCache::default(), revision: 0 }
     }
 
     fn refresh(&mut self) -> Result<bool, Error> {
@@ -60,7 +62,7 @@ impl Session {
         }
         // Invalidate before attempting a rebuild: invalid edits never serve stale results.
         self.snapshot = None;
-        let snapshot = Snapshot::load(&self.root)?;
+        let snapshot = Snapshot::load(&self.root, &mut self.parse_cache)?;
         self.revision += 1;
         self.snapshot = Some(snapshot);
         Ok(false)
@@ -89,7 +91,8 @@ impl Session {
         let hit = self.refresh()?;
         let s = self.snapshot.as_mut().ok_or_else(|| Error::Other("missing checked snapshot".into()))?;
         let result = match op {
-            "check" => json!({"functions":s.program.functions.len(),"files":s.identities.len()}),
+            "check" => json!({"functions":s.program.functions.len(),"files":s.identities.len(),
+                "last_refresh":{"parsed_files":s.parse_stats.parsed,"reused_parse_files":s.parse_stats.reused}}),
             "inspect" => json!({"schema":1,"graph":s.graph}),
             "impact" => {
                 let symbol = text(request, "symbol")?;

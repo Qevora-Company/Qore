@@ -27,7 +27,7 @@ The compiler recurses over the syntax tree. Run it through
 
 ## JSON
 
-`qorec <file> --emit ast|hir|ir` prints one object: `{"schema": 1, "items": [...]}`,
+`qorec <file> --emit ast|hir|ir` prints one object: `{"schema": 2, "items": [...]}`,
 `{"schema": 1, "program": {...}}` or `{"schema": 1, "module": {...}}`. Field
 names follow the Rust definitions in `qore_syntax::ast`, `qore_sema::hir` and
 `qore_ir`. Enums are externally tagged (serde's default).
@@ -65,6 +65,13 @@ A control-flow graph per function: typed virtual registers (`I64`, `F64`),
 stack slots measured in 8-byte words, basic blocks with one terminator. Each
 register is assigned once and its definition dominates its uses. Block 0 is the
 entry. See `crates/qore_ir/src/lib.rs`.
+
+AST schema 2 introduces `Function.type_params` and `Call.type_args` arrays.
+AST output shows the source templates; HIR/IR and function graph show concrete
+instances, with names such as `math::identity[int]`. Multiple instances share
+the original template source span; context source excerpts point to the template.
+Unused generic templates are not in checked HIR. Clients should use resolved
+instance names exactly rather than splitting on punctuation inside type arguments.
 
 ## Synapse: function graph and change impact (schema 1)
 
@@ -166,6 +173,13 @@ lines over stdin/stdout. Each request has an `id` and `op`. Supported read-only
 operations are `check`, `inspect`, `impact` (symbol), `search` (query, optional
 limit), `context` (symbol, optional budget_bytes and source), and `verify`.
 Success returns `schema`, `id`, `ok: true`, `revision`, `cache_hit` and `result`.
+The check result includes `last_refresh.parsed_files` and
+`last_refresh.reused_parse_files`, from the last successful refresh. Cache hits
+retain those revision metrics. Unchanged raw ASTs are reused only for exact
+text and matching SourceMap file IDs, under a 16 MiB source-text cache budget.
+Reordered modules with changed file IDs are reparsed. Full semantic checking
+and native object invalidation still occur on edited snapshots.
+
 Failure returns `schema`, `id`, `ok: false` and `errors`. Invalid JSON gets a null
 ID. Requests exceeding 65536 bytes terminate the session after an error.
 Context's byte budget applies to the result, not the response envelope.

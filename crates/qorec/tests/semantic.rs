@@ -97,3 +97,27 @@ fn invalid_programs_do_not_emit_graphs() {
         assert!(json.get("graph").is_none());
     }
 }
+
+
+#[test]
+fn generic_instances_are_deduplicated_and_have_resolved_call_edges() {
+    let source = r#"
+        mod lib {
+            pub fn id[T](x: T) -> T { x }
+            pub fn twice[T](x: T) -> T { id::[T](id::[T](x)) }
+        }
+        const N: int = 2
+        fn main() {
+            let a = lib::twice::[[int; N]]([1, 2])
+            let b = lib::twice::[[int; 1 + 1]]([3, 4])
+            print(a[0] + b[0])
+        }
+    "#;
+    let (program, map) = qorec::check_source("generic.qore", source).unwrap();
+    let g = qorec::semantic::Graph::from_program(&program, &map);
+    assert_eq!(g.functions.len(), 3);
+    let name = "lib::id[[int;2]]";
+    let impact = g.impact(name).unwrap();
+    assert_eq!(impact.direct_callers, ["lib::twice[[int;2]]"]);
+    assert_eq!(impact.affected, [name, "lib::twice[[int;2]]", "main"]);
+}

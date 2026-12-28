@@ -48,3 +48,23 @@ The test suite validates the harness against a local mock HTTP server; mock
 latency is not model latency. A full checkpoint/runtime must be supplied by
 the operator for genuine production model measurements. The reference Qore
 toy neural model is not compatible with Veyra/Burn checkpoints.
+
+
+## Quantized K/V decode (Q8)
+
+```sh
+qore-ai bench-q8 16384 5 4
+```
+
+The same seeded f32 cache and query are used for both implementations.
+Q8 stores one signed 8-bit value per component and one f32 scale per
+head/position row, separately for keys and values. At dimension 128 the
+logical payload is 33/128 of the f32 payload (about 3.88x smaller), excluding
+allocator overhead. It decodes directly without reconstructing a full f32
+cache. Quantization cost, alternating-order decode timings, median, absolute
+error and RMSE versus independent f64 attention are reported. The benchmark
+rejects excessive numerical error; its limits apply to this synthetic workload,
+not all models. The benchmark temporarily stores both representations for the
+comparison and does not measure process peak memory. Q8 may be slower than f32
+on a CPU; memory savings are not a latency guarantee. This is not model-weight
+quantization or a full-model benchmark.

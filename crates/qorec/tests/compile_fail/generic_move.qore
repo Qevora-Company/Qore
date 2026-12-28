@@ -1,0 +1,7 @@
+// expect: E0302
+fn id[T](x: T) -> T { x }
+fn main() {
+    let a = [1, 2]
+    let b = id::[[int; 2]](a)
+    print(a[0] + b[0])
+}

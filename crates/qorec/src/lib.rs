@@ -3,7 +3,7 @@
 use qore_codegen::{Backend, CraneliftBackend, RUNTIME_C};
 use qore_diag::{Diagnostic, SourceMap};
 use qore_syntax::ast::{Item, ItemKind};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -77,22 +77,69 @@ fn read(path: &Path) -> Result<String, String> {
     std::fs::read_to_string(path).map_err(|e| format!("cannot read `{}`: {e}", path.display()))
 }
 
+// Raw per-file ASTs (before module expansion). IDs are included in the key
+// because spans refer to the current SourceMap's file order.
+const PARSE_CACHE_BYTES: usize = 16 * 1024 * 1024;
+
+struct ParsedFile {
+    id: u32,
+    text: String,
+    items: Vec<Item>,
+}
+
+#[derive(Default)]
+pub(crate) struct ParseCache {
+    entries: HashMap<PathBuf, ParsedFile>,
+}
+
+#[derive(Default, Clone, Copy)]
+pub(crate) struct ParseStats {
+    pub parsed: usize,
+    pub reused: usize,
+}
+
+#[derive(Default)]
+struct ParsePass {
+    previous: ParseCache,
+    next: ParseCache,
+    bytes: usize,
+    stats: ParseStats,
+    enabled: bool,
+}
+
+impl ParsePass {
+    fn parse(&mut self, path: &Path, id: u32, text: &str) -> Result<Vec<Item>, Vec<Diagnostic>> {
+        let items = if let Some(entry) = self.previous.entries.remove(path).filter(|e| e.id == id && e.text == text) {
+            self.stats.reused += 1;
+            entry.items
+        } else {
+            self.stats.parsed += 1;
+            qore_syntax::parse(id, text)?
+        };
+        if self.enabled && self.bytes.saturating_add(text.len()) <= PARSE_CACHE_BYTES {
+            self.bytes += text.len();
+            self.next.entries.insert(path.to_path_buf(), ParsedFile { id, text: text.to_string(), items: items.clone() });
+        }
+        Ok(items)
+    }
+}
+
 /// Replace each `mod name;` with the contents of `name.qore` next to the file
 /// that declares it. Nested modules of `a.qore` live in the directory `a/`.
-fn load(map: &mut SourceMap, path: &Path, dir: PathBuf, text: String, seen: &mut HashSet<PathBuf>) -> Result<Vec<Item>, Vec<Diagnostic>> {
+fn load(map: &mut SourceMap, path: &Path, dir: PathBuf, text: String, seen: &mut HashSet<PathBuf>, pass: &mut ParsePass) -> Result<Vec<Item>, Vec<Diagnostic>> {
     let id = map.add(path.display().to_string(), text.clone());
-    let mut items = qore_syntax::parse(id, &text)?;
-    resolve(map, &mut items, &dir, seen)?;
+    let mut items = pass.parse(path, id, &text)?;
+    resolve(map, &mut items, &dir, seen, pass)?;
     Ok(items)
 }
 
-fn resolve(map: &mut SourceMap, items: &mut [Item], dir: &Path, seen: &mut HashSet<PathBuf>) -> Result<(), Vec<Diagnostic>> {
+fn resolve(map: &mut SourceMap, items: &mut [Item], dir: &Path, seen: &mut HashSet<PathBuf>, pass: &mut ParsePass) -> Result<(), Vec<Diagnostic>> {
     for item in items {
         let name = item.name.name.clone();
         let span = item.name.span;
         let ItemKind::Module { items: body } = &mut item.kind else { continue };
         match body {
-            Some(body) => resolve(map, body, &dir.join(&name), seen)?,
+            Some(body) => resolve(map, body, &dir.join(&name), seen, pass)?,
             None => {
                 let path = dir.join(format!("{name}.qore"));
                 let fail = |m: String| vec![Diagnostic::new("E0203", span, m)];
@@ -101,7 +148,7 @@ fn resolve(map: &mut SourceMap, items: &mut [Item], dir: &Path, seen: &mut HashS
                 if !seen.insert(identity) || seen.len() > 1000 {
                     return Err(fail(format!("`{}` is included more than once", path.display())));
                 }
-                *body = Some(load(map, &path, dir.join(&name), text, seen)?);
+                *body = Some(load(map, &path, dir.join(&name), text, seen, pass)?);
             }
         }
     }
@@ -109,12 +156,24 @@ fn resolve(map: &mut SourceMap, items: &mut [Item], dir: &Path, seen: &mut HashS
 }
 
 pub fn parse_program(root: &Path) -> Result<Sources, Error> {
+    parse_with(root, &mut ParsePass::default())
+}
+
+pub(crate) fn parse_program_cached(root: &Path, cache: &mut ParseCache) -> Result<(Sources, ParseStats), Error> {
+    let mut pass = ParsePass { previous: std::mem::take(cache), enabled: true, ..ParsePass::default() };
+    let result = parse_with(root, &mut pass);
+    // Store only raw ASTs visited in this refresh, even when an edit fails.
+    *cache = pass.next;
+    result.map(|sources| (sources, pass.stats))
+}
+
+fn parse_with(root: &Path, pass: &mut ParsePass) -> Result<Sources, Error> {
     let text = read(root).map_err(Error::Other)?;
     let mut map = SourceMap::default();
     let dir = root.parent().map(Path::to_path_buf).unwrap_or_default();
     let mut seen = HashSet::new();
     seen.extend(root.canonicalize());
-    match load(&mut map, root, dir, text, &mut seen) {
+    match load(&mut map, root, dir, text, &mut seen, pass) {
         Ok(items) => Ok(Sources { map, items }),
         Err(d) => Err(Error::Source(d, map)),
     }
