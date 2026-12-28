@@ -46,7 +46,10 @@ pub fn expand(root: &[Item]) -> Result<Option<Vec<Item>>, Vec<Diagnostic>> {
             continue;
         }
         if decl.name == "main" || f.type_params.len() > MAX_TYPE_PARAMS {
-            return Err(vec![error(decl.item.name.span, "main cannot be generic; generic functions support at most eight type parameters")]);
+            return Err(vec![error(
+                decl.item.name.span,
+                "main cannot be generic; generic functions support at most eight type parameters",
+            )]);
         }
         let mut seen = HashSet::new();
         for param in &f.type_params {
@@ -194,9 +197,7 @@ impl Expander<'_> {
             if self.seen.len() > MAX_INSTANCES {
                 return Err(error(callee.span, "generic specialization limit exceeded"));
             }
-            self.generated_bytes = self.generated_bytes.saturating_add(
-                f.body.span.end.saturating_sub(template.name.span.start) as usize,
-            );
+            self.generated_bytes = self.generated_bytes.saturating_add(f.body.span.end.saturating_sub(template.name.span.start) as usize);
             if self.generated_bytes > MAX_GENERATED_BYTES {
                 return Err(error(callee.span, "generic expansion exceeds source-size budget"));
             }

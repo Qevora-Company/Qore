@@ -176,7 +176,7 @@ fn bench_attention(args: &[String]) -> Result<()> {
     let p95_ms = timings[(95 * timings.len()).div_ceil(100) - 1];
     println!(
         "{}",
-        json!({"schema":1,"benchmark":"gqa_decode_single_layer_synthetic","device":"cpu","dtype":"f32",
+        json!({"schema":1,"benchmark":"gqa_decode_single_layer_synthetic","device":"cpu","dtype":"f32","kernel":qore_neural::attention_kernel(),
         "os":std::env::consts::OS,"arch":std::env::consts::ARCH,"query_heads":shape.query_heads,
         "kv_heads":shape.kv_heads,"head_dim":shape.head_dim,"context":context,"kv_bytes":cache.kv_bytes(),
         "workers":workers,"repetitions":repetitions,"warmup":1,"samples_ms":timings,"median_ms":median_ms,
@@ -212,7 +212,11 @@ fn bench_q8(args: &[String]) -> Result<()> {
             let output = if quant { quantized.decode(&query, workers)? } else { cache.decode(&query, workers)? };
             std::hint::black_box(output);
             let elapsed = start.elapsed().as_secs_f64() * 1000.0;
-            if quant { q8_ms.push(elapsed); } else { f32_ms.push(elapsed); }
+            if quant {
+                q8_ms.push(elapsed);
+            } else {
+                f32_ms.push(elapsed);
+            }
         }
     }
     let median = |values: &mut [f64]| {
@@ -221,14 +225,17 @@ fn bench_q8(args: &[String]) -> Result<()> {
     };
     let f32_median = median(&mut f32_ms);
     let q8_median = median(&mut q8_ms);
-    println!("{}", json!({"schema":1,"benchmark":"gqa_q8_vs_f32_synthetic","full_model":false,
-        "device":"cpu","os":std::env::consts::OS,"arch":std::env::consts::ARCH,"context":context,
+    println!(
+        "{}",
+        json!({"schema":1,"benchmark":"gqa_q8_vs_f32_synthetic","full_model":false,
+        "device":"cpu","kernel":qore_neural::attention_kernel(),"os":std::env::consts::OS,"arch":std::env::consts::ARCH,"context":context,
         "query_heads":shape.query_heads,"kv_heads":shape.kv_heads,"head_dim":shape.head_dim,"workers":workers,
         "repetitions":repetitions,"f32_kv_bytes":cache.kv_bytes(),"q8_kv_bytes":quantized.kv_bytes(),
         "storage_ratio":cache.kv_bytes() as f64 / quantized.kv_bytes() as f64,
         "f32_median_ms":f32_median,"q8_median_ms":q8_median,"f32_samples_ms":f32_ms,"q8_samples_ms":q8_ms,
         "quantization_ms":quantization_ms,"q8_max_absolute_error_vs_f64":max_error,"q8_rmse_vs_f64":rmse,
-        "f32_max_absolute_error_vs_f64":fp_error}));
+        "f32_max_absolute_error_vs_f64":fp_error})
+    );
     Ok(())
 }
 

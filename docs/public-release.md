@@ -19,6 +19,12 @@ after the following release checklist is satisfied and the maintainer approves.
   contribution instructions and a security-reporting channel.
 - [ ] Maintainer reviews branch diff and explicitly approves merge/tag/publication.
 
+The CI package contains `manifest.json` with SHA-256 hashes and lengths for
+all package files, and a verification script. Run
+`python package_manifest.py verify .` in the extracted package. This detects
+modifications or missing/extra files relative to the manifest; it is not a
+signature and does not establish provenance if the manifest itself is replaced.
+
 Previews may ship with the documented limitations below; production/stable
 1.0 must not ship until acceptance criteria are met.
 

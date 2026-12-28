@@ -95,7 +95,8 @@ The toy dataset uses integer token IDs, not natural language. Training reports
 separate training and validation loss, shuffles examples reproducibly each epoch,
 and accepts an optional learning rate after the step count (default 0.003); the benchmark compares cached and
 uncached logits and reports timings. The optional Q8 K/V cache stores signed int8 rows with per-row scales and
-performs direct quantized grouped-query attention. No GPU acceleration, production language
+performs direct quantized grouped-query attention with runtime-detected AVX2
+and portable scalar fallback. No GPU acceleration, production language
 model, Veyra checkpoint compatibility or model quality improvement is claimed.
 
 ## Bounded property verification and systems operators

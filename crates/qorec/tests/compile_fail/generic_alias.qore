@@ -1,0 +1,6 @@
+// expect: E0303
+fn use_both[T](a: &mut T, b: &T) {}
+fn main() {
+    var a = [1, 2]
+    use_both::[[int; 2]](&mut a, &a)
+}

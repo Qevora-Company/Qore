@@ -1,0 +1,4 @@
+// expect: E0204
+mod a { struct Secret { n: int } }
+fn id[T](x: T) -> T { x }
+fn main() { id::[a::Secret](a::Secret { n: 1 }) }

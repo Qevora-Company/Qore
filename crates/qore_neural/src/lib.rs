@@ -4,6 +4,10 @@
 
 pub mod attention;
 pub mod quantized;
+mod kernels;
+
+/// CPU kernel selected at runtime for both f32 and Q8 attention.
+pub fn attention_kernel() -> &'static str { kernels::Kernel::detect().name() }
 
 use serde::{Deserialize, Serialize};
 use std::ops::Range;

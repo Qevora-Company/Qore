@@ -58,7 +58,6 @@ fn jsonl_handles_bad_requests_and_source_permission() {
     assert!(String::from_utf8(output).unwrap().contains("request exceeds"));
 }
 
-
 #[test]
 fn reordered_modules_reparse_to_keep_span_file_ids_correct() {
     let dir = TempDir::new().unwrap();

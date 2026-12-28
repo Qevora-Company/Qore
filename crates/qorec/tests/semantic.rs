@@ -98,7 +98,6 @@ fn invalid_programs_do_not_emit_graphs() {
     }
 }
 
-
 #[test]
 fn generic_instances_are_deduplicated_and_have_resolved_call_edges() {
     let source = r#"

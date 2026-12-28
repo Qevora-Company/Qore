@@ -1,7 +1,7 @@
 //! Symmetric signed 8-bit K/V storage with one scale per head/position row.
 //! No training-weight format or model compatibility is implied.
 
-use crate::{attention::Shape, Result};
+use crate::{attention::Shape, kernels::Kernel, Result};
 
 struct Rows {
     values: Vec<i8>,
@@ -15,7 +15,13 @@ impl Rows {
             let max = row.iter().map(|x| x.abs()).fold(0.0, f32::max);
             // A zero or subnormal scale cannot be used to divide a row.
             let candidate = max / 127.0;
-            let scale = if max == 0.0 { 1.0 } else if candidate == 0.0 { max } else { candidate };
+            let scale = if max == 0.0 {
+                1.0
+            } else if candidate == 0.0 {
+                max
+            } else {
+                candidate
+            };
             out.scales.push(scale);
             out.values.extend(row.iter().map(|&x| (x / scale).round().clamp(-127.0, 127.0) as i8));
         }
@@ -51,9 +57,10 @@ impl Cache {
         let offset = (head / (s.query_heads / s.kv_heads)) * s.context;
         let mut scores = Vec::with_capacity(s.context);
         let inv_sqrt = (s.head_dim as f32).sqrt().recip();
+        let kernel = Kernel::detect();
         for pos in 0..s.context {
             let (key, scale) = self.keys.row(offset + pos, s.head_dim);
-            let dot = query.iter().zip(key).map(|(&q, &k)| q * (f32::from(k) * scale)).sum::<f32>();
+            let dot = kernel.dot_q8(query, key, scale);
             let score = dot * inv_sqrt;
             if !score.is_finite() {
                 return Err("nonfinite quantized attention score".into());
@@ -69,9 +76,7 @@ impl Cache {
         for (pos, score) in scores.into_iter().enumerate() {
             let (value, scale) = self.values.row(offset + pos, s.head_dim);
             let weight = score / denom;
-            for (out, &v) in output.iter_mut().zip(value) {
-                *out += weight * (f32::from(v) * scale);
-            }
+            kernel.add_q8(output, value, scale, weight);
         }
         if output.iter().any(|x| !x.is_finite()) {
             return Err("nonfinite quantized attention output".into());

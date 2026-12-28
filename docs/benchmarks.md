@@ -68,3 +68,8 @@ not all models. The benchmark temporarily stores both representations for the
 comparison and does not measure process peak memory. Q8 may be slower than f32
 on a CPU; memory savings are not a latency guarantee. This is not model-weight
 quantization or a full-model benchmark.
+
+Both attention formats dispatch to explicit AVX2 kernels when supported on
+x86-64, otherwise use the scalar implementation. The selected kernel is
+reported in JSON; scalar/AVX2 differential tests exercise non-multiple-of-eight
+lengths and the end-to-end f64 oracle checks numerical error.

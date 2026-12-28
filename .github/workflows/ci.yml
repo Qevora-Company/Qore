@@ -32,6 +32,7 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
       - run: python -m unittest discover -s benchmarks
+      - run: python -m unittest discover -s tools
       - name: Compile and run a native executable
         shell: bash
         run: |
@@ -68,6 +69,10 @@ jobs:
           ./qore-ai$ext bench-attention 4096 3 2 > attention-4096.json
           ./qore-ai$ext bench-attention 16384 3 4 > attention-16384.json
           ./qore-ai$ext bench-q8 16384 3 4 > attention-q8-16384.json
+          cd ..
+          cp tools/package_manifest.py dist/
+          python tools/package_manifest.py create dist
+          python tools/package_manifest.py verify dist
       - uses: actions/upload-artifact@v4
         with:
           name: qore-${{ runner.os }}-${{ runner.arch }}

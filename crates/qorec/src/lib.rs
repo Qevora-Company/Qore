@@ -126,14 +126,27 @@ impl ParsePass {
 
 /// Replace each `mod name;` with the contents of `name.qore` next to the file
 /// that declares it. Nested modules of `a.qore` live in the directory `a/`.
-fn load(map: &mut SourceMap, path: &Path, dir: PathBuf, text: String, seen: &mut HashSet<PathBuf>, pass: &mut ParsePass) -> Result<Vec<Item>, Vec<Diagnostic>> {
+fn load(
+    map: &mut SourceMap,
+    path: &Path,
+    dir: PathBuf,
+    text: String,
+    seen: &mut HashSet<PathBuf>,
+    pass: &mut ParsePass,
+) -> Result<Vec<Item>, Vec<Diagnostic>> {
     let id = map.add(path.display().to_string(), text.clone());
     let mut items = pass.parse(path, id, &text)?;
     resolve(map, &mut items, &dir, seen, pass)?;
     Ok(items)
 }
 
-fn resolve(map: &mut SourceMap, items: &mut [Item], dir: &Path, seen: &mut HashSet<PathBuf>, pass: &mut ParsePass) -> Result<(), Vec<Diagnostic>> {
+fn resolve(
+    map: &mut SourceMap,
+    items: &mut [Item],
+    dir: &Path,
+    seen: &mut HashSet<PathBuf>,
+    pass: &mut ParsePass,
+) -> Result<(), Vec<Diagnostic>> {
     for item in items {
         let name = item.name.name.clone();
         let span = item.name.span;

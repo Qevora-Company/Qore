@@ -2,7 +2,7 @@
 //! Layout is [kv head][position][head dimension]. One query per query head.
 //! This is a real decoder-layer kernel, not an end-to-end language model.
 
-use crate::Result;
+use crate::{kernels::Kernel, Result};
 
 #[derive(Debug, Clone, Copy)]
 pub struct Shape {
@@ -74,8 +74,9 @@ impl Cache {
     fn head(&self, head: usize, query: &[f32], output: &mut [f32]) -> Result<()> {
         let d = self.shape.head_dim;
         let scale = (d as f32).sqrt().recip();
+        let kernel = Kernel::detect();
         let (keys, values) = self.kv(head);
-        let mut scores: Vec<f32> = keys.chunks_exact(d).map(|k| query.iter().zip(k).map(|(q, k)| q * k).sum::<f32>() * scale).collect();
+        let mut scores: Vec<f32> = keys.chunks_exact(d).map(|k| kernel.dot(query, k) * scale).collect();
         if scores.iter().any(|x| !x.is_finite()) {
             return Err("nonfinite attention score".into());
         }
@@ -87,9 +88,7 @@ impl Cache {
         }
         for (v, score) in values.chunks_exact(d).zip(scores) {
             let weight = score / denom;
-            for (out, &x) in output.iter_mut().zip(v) {
-                *out += weight * x;
-            }
+            kernel.add(output, v, weight);
         }
         if output.iter().any(|x| !x.is_finite()) {
             return Err("nonfinite attention output".into());

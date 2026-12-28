@@ -140,9 +140,13 @@ impl Parser {
             let name = self.ident()?;
             let type_params = if self.eat("[") {
                 let params = self.list("]", |p| p.ident())?;
-                if params.is_empty() { return Err(self.error("expected at least one type parameter")); }
+                if params.is_empty() {
+                    return Err(self.error("expected at least one type parameter"));
+                }
                 params
-            } else { Vec::new() };
+            } else {
+                Vec::new()
+            };
             self.expect("(")?;
             let params = self.list(")", |p| p.field())?;
             let ret = if self.eat("->") { Some(self.type_expr()?) } else { None };
@@ -505,10 +509,16 @@ impl Parser {
                 let type_args = if self.eat("::") {
                     self.expect("[")?;
                     let args = self.list("]", |p| p.type_expr())?;
-                    if args.is_empty() { return Err(self.error("expected type arguments")); }
-                    if !self.is("(") || !self.continues() { return Err(self.error("expected a function call after type arguments")); }
+                    if args.is_empty() {
+                        return Err(self.error("expected type arguments"));
+                    }
+                    if !self.is("(") || !self.continues() {
+                        return Err(self.error("expected a function call after type arguments"));
+                    }
                     args
-                } else { Vec::new() };
+                } else {
+                    Vec::new()
+                };
                 if self.is("(") && self.continues() {
                     self.bump();
                     let args = self.list(")", |p| p.expr())?;

@@ -3,8 +3,12 @@
 
 use qore_codegen::{Backend, CraneliftBackend};
 
-const SEEDS: &[&str] =
-    &[include_str!("programs/tour.qore"), include_str!("programs/semantics.qore"), include_str!("programs/modules.qore"), include_str!("programs/generics.qore")];
+const SEEDS: &[&str] = &[
+    include_str!("programs/tour.qore"),
+    include_str!("programs/semantics.qore"),
+    include_str!("programs/modules.qore"),
+    include_str!("programs/generics.qore"),
+];
 
 const FRAGMENTS: &[&str] = &[
     "(",
