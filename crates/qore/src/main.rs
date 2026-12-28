@@ -1,6 +1,6 @@
 //! The qore command: compile, inspect and profile native Qore programs.
 
-use qorec::{context, profile, Error, MessageFormat, TempDir};
+use qorec::{context, profile, proof, Error, MessageFormat, TempDir};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -15,6 +15,7 @@ const USAGE: &str = "usage:
   qore profile <file.qore> [--iterations <n>]
   qore session <file.qore> [--source]
   qore verify <file.qore>
+  qore prove <file.qore> --symbol <bool-property> [--min <int>] [--max <int>]
   options: --message-format human|json, --help, --version";
 
 fn usage() -> Error {
@@ -43,11 +44,12 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
             println!("{USAGE}");
             return Ok(ExitCode::SUCCESS);
         }
-        "new" | "build" | "run" | "check" | "inspect" | "impact" | "search" | "context" | "profile" | "session" | "verify" => {}
+        "new" | "build" | "run" | "check" | "inspect" | "impact" | "search" | "context" | "profile" | "session" | "verify" | "prove" => {}
         _ => return Err(usage()),
     }
     let (mut input, mut output, mut symbol, mut query) = (None, None, None, None);
     let (mut budget, mut limit, mut iterations) = (None, None, None);
+    let (mut min, mut max) = (None, None);
     let mut source = false;
     while let Some(a) = args.next() {
         let string = |args: &mut std::iter::Skip<std::env::ArgsOs>| args.next().and_then(|s| s.into_string().ok()).ok_or_else(usage);
@@ -63,6 +65,8 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
             Some("--budget-bytes") if budget.is_none() => budget = Some(number(&mut args)?),
             Some("--limit") if limit.is_none() => limit = Some(number(&mut args)?),
             Some("--iterations") if iterations.is_none() => iterations = Some(number(&mut args)?),
+            Some("--min") if min.is_none() => min = Some(string(&mut args)?.parse::<i64>().map_err(|_| usage())?),
+            Some("--max") if max.is_none() => max = Some(string(&mut args)?.parse::<i64>().map_err(|_| usage())?),
             Some("--source") if !source => source = true,
             Some("--message-format") => {
                 *format = match args.next().as_ref().and_then(|v| v.to_str()) {
@@ -77,19 +81,29 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
         }
     }
     let input = input.ok_or_else(usage)?;
-    if (matches!(command.as_str(), "impact" | "context") != symbol.is_some())
+    if (matches!(command.as_str(), "impact" | "context" | "prove") != symbol.is_some())
         || ((command == "search") != query.is_some())
         || (output.is_some() && command != "build")
         || (budget.is_some() && command != "context")
         || (source && !matches!(command.as_str(), "context" | "session"))
         || (limit.is_some() && command != "search")
         || (iterations.is_some() && command != "profile")
+        || ((min.is_some() || max.is_some()) && command != "prove")
     {
         return Err(usage());
     }
     match command.as_str() {
         "new" => new_project(&input)?,
         "session" => qorec::omega::serve(input, source, std::io::stdin().lock(), std::io::stdout().lock())?,
+        "prove" => {
+            let report = proof::prove(&input, &symbol.ok_or_else(usage)?, min.unwrap_or(proof::DEFAULT_MIN), max.unwrap_or(proof::DEFAULT_MAX))?;
+            println!("{report}");
+            return Ok(match report["status"].as_str() {
+                Some("proved") => ExitCode::SUCCESS,
+                Some("disproved") => ExitCode::FAILURE,
+                _ => ExitCode::from(2),
+            });
+        }
         "verify" => {
             let bytes = qorec::object(&input)?;
             println!("Verified type/ownership checking and native code generation ({} object bytes); not a formal proof.", bytes.len());

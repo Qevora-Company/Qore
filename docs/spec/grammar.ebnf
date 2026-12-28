@@ -24,7 +24,7 @@ statement   = ( "let" | "var" ) IDENT [ ":" type ] "=" expr end
             | "break" end
             | "continue" end
             | "return" [ expr ] end
-            | expr ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" ) expr end
+            | expr ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" ) expr end
             | if | match | block
             | expr end ;
 end         = ";" | NEWLINE ;              (* or before "}" *)
@@ -33,10 +33,14 @@ expr        = or ;
 or          = and { "||" and } ;
 and         = equality { "&&" equality } ;
 equality    = comparison { ( "==" | "!=" ) comparison } ;
-comparison  = sum { ( "<" | "<=" | ">" | ">=" ) sum } ;
+comparison  = bit_or { ( "<" | "<=" | ">" | ">=" ) bit_or } ;
+bit_or      = bit_xor { "|" bit_xor } ;
+bit_xor     = bit_and { "^" bit_and } ;
+bit_and     = shift { "&" shift } ;
+shift       = sum { ( "<<" | ">>" ) sum } ;
 sum         = product { ( "+" | "-" ) product } ;
 product     = unary { ( "*" | "/" | "%" ) unary } ;
-unary       = ( "-" | "!" | "&" [ "mut" ] ) unary | postfix ;
+unary       = ( "-" | "!" | "~" | "&" [ "mut" ] ) unary | postfix ;
 postfix     = primary { "." IDENT | "[" expr "]" | "?" } ;
 primary     = INT | FLOAT | STRING | "true" | "false"
             | path
@@ -54,6 +58,8 @@ pattern     = "_" | IDENT | [ "-" ] INT | STRING | "true" | "false"
             | path [ "(" pattern { "," pattern } ")" ] ;
 
 IDENT       = ( letter | "_" ) { letter | digit | "_" } ;      (* ASCII *)
-INT         = digit { digit | "_" } ;
+INT         = digit { digit | "_" } | "0x" hex-digit { hex-digit | "_" }
+            | "0b" ( "0" | "1" ) { "0" | "1" | "_" }
+            | "0o" octal-digit { octal-digit | "_" } ;
 FLOAT       = INT "." INT [ exponent ] | INT exponent ;
 STRING      = '"' { character | "\" ( "n" | "t" | "r" | "0" | "\" | '"' ) } '"' ;

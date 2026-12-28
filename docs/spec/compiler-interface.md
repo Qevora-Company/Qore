@@ -187,6 +187,40 @@ For Veyra, supply the actual installed compiler and operator-selected root;
 adapt the returned structured result to the model's context and evaluation
 pipeline. This does not change Veyra's neural weights or inference backend.
 
+## Bounded property verification (schema 1)
+
+```sh
+qore prove examples/properties.qore --symbol parity --min -128 --max 127
+qore prove examples/properties.qore --symbol triangular --min 0 --max 32
+```
+
+A property is a checked Qore function returning `bool` with by-value int or
+bool parameters. Each int ranges over the same inclusive signed bounds
+(default -8 through 8); each bool ranges over both values. The verifier
+enumerates the full Cartesian product and interprets the actual lowered IR,
+including checked integer arithmetic, bit operations, scalar locals, calls,
+conditionals, loops, and traps. It never runs native generated code.
+
+JSON reports `status` (`proved`, `disproved`, or `unknown`), bounds,
+`domain_cases`, `checked_cases` (attempted cases), `execution_steps`, reason,
+and a counterexample assignment or incomplete input when applicable. Status
+`proved` means every input in that explicit domain terminated with true.
+A false result or reachable arithmetic/assertion/panic trap is a
+counterexample. Unsupported IR, external effects, float/aggregate/borrowed
+locals, depth or fuel exhaustion produce unknown, never a proof.
+
+Limits: 10,000 cases, 10,000 IR instructions/terminators per case, 2,000,000
+total, 64 nested calls, 8192 scalar slots/registers per frame. Out-of-bounds
+domain size and invalid signature are errors. CLI exit codes: 0 proved,
+1 disproved or invalid request, 2 unknown. Session operation `prove` accepts
+`symbol`, optional signed `min` and `max`; inspect the result status even
+when the protocol envelope says ok. No source excerpts are needed.
+
+This is finite exhaustive model checking relative to the lowered IR and
+its interpreter. It is not an unbounded theorem prover, verification of
+compiler/backend equivalence, or a proof of all memory safety. Native
+codegen checking remains a separate operation (`qore verify`).
+
 ## Not yet provided
 
 Type and constant dependency tracking, incremental or partial checking,

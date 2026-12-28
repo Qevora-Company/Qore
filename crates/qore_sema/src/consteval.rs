@@ -39,6 +39,7 @@ impl Consts {
                     (UnOp::Neg, Value::Int(v)) => Value::Int(v.checked_neg().ok_or_else(|| fail("overflow in constant"))?),
                     (UnOp::Neg, Value::Float(v)) => Value::Float(-v),
                     (UnOp::Not, Value::Bool(v)) => Value::Bool(!v),
+                    (UnOp::BitNot, Value::Int(v)) => Value::Int(!v),
                     _ => return Err(fail("invalid operand in constant")),
                 }
             }
@@ -54,6 +55,13 @@ impl Consts {
                             BinOp::Mul => arith(a.checked_mul(b))?,
                             BinOp::Div => arith(a.checked_div(b))?,
                             BinOp::Rem => arith(a.checked_rem(b))?,
+                            BinOp::BitAnd => Value::Int(a & b),
+                            BinOp::BitOr => Value::Int(a | b),
+                            BinOp::BitXor => Value::Int(a ^ b),
+                            BinOp::Shl | BinOp::Shr => {
+                                let count = u32::try_from(b).ok().filter(|&n| n < 64).ok_or_else(|| fail("shift count must be 0..63"))?;
+                                Value::Int(if *op == BinOp::Shl { a << count } else { a >> count })
+                            }
                             BinOp::Eq => Value::Bool(a == b),
                             BinOp::Ne => Value::Bool(a != b),
                             BinOp::Lt => Value::Bool(a < b),

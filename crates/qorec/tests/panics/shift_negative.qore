@@ -1,0 +1,2 @@
+// expect: shift count must be 0..63
+fn main() { print(1 << -1) }

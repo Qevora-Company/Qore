@@ -1,4 +1,4 @@
-use qore_neural::{greedy, Config, Model, Result};
+use qore_neural::{attention, greedy, Config, Model, Result};
 use serde::Deserialize;
 use serde_json::json;
 use std::fs::{File, OpenOptions};
@@ -6,7 +6,7 @@ use std::io::{Read, Write};
 use std::process::ExitCode;
 use std::time::Instant;
 
-const USAGE: &str = "qore-ai train <dataset.json> <new-checkpoint.json> [steps] [learning-rate]\nqore-ai infer <checkpoint.json> <comma-separated-token-ids> [steps]\nqore-ai bench <checkpoint.json> <comma-separated-token-ids>";
+const USAGE: &str = "qore-ai train <dataset.json> <new-checkpoint.json> [steps] [learning-rate]\nqore-ai infer <checkpoint.json> <comma-separated-token-ids> [steps]\nqore-ai bench <checkpoint.json> <comma-separated-token-ids>\nqore-ai bench-attention <context> [repetitions] [workers]";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -152,12 +152,46 @@ fn bench(args: &[String]) -> Result<()> {
     Ok(())
 }
 
+fn bench_attention(args: &[String]) -> Result<()> {
+    let context = steps(args.get(1), 4096, 16384)?;
+    let repetitions = steps(args.get(2), 5, 50)?;
+    let workers = steps(args.get(3), 1, 32)?;
+    let shape = attention::Shape { query_heads: 32, kv_heads: 8, context, head_dim: 128 };
+    let (cache, query) = attention::synthetic(shape, 42)?;
+    let reference = cache.reference(&query)?;
+    let warm = cache.decode(&query, workers)?;
+    let error = warm.iter().zip(reference).map(|(a,b)| (a-b).abs()).fold(0.0, f32::max);
+    if error > 0.0005 {
+        return Err(format!("attention reference mismatch: {error}"));
+    }
+    let mut timings = Vec::new();
+    for _ in 0..repetitions {
+        let start = Instant::now();
+        let result = cache.decode(std::hint::black_box(&query), workers)?;
+        std::hint::black_box(result);
+        timings.push(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    timings.sort_by(f64::total_cmp);
+    let median_ms = timings[timings.len()/2];
+    let p95_ms = timings[(95 * timings.len()).div_ceil(100) - 1];
+    println!(
+        "{}",
+        json!({"schema":1,"benchmark":"gqa_decode_single_layer_synthetic","device":"cpu","dtype":"f32",
+        "os":std::env::consts::OS,"arch":std::env::consts::ARCH,"query_heads":shape.query_heads,
+        "kv_heads":shape.kv_heads,"head_dim":shape.head_dim,"context":context,"kv_bytes":cache.kv_bytes(),
+        "workers":workers,"repetitions":repetitions,"warmup":1,"samples_ms":timings,"median_ms":median_ms,
+        "p95_ms":p95_ms,"max_absolute_error_vs_f64":error,"full_model":false})
+    );
+    Ok(())
+}
+
 fn run() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     match (args.first().map(String::as_str), args.len()) {
         (Some("train"), 3..=5) => train(&args),
         (Some("infer"), 3 | 4) => infer(&args),
         (Some("bench"), 3) => bench(&args),
+        (Some("bench-attention"), 2..=4) => bench_attention(&args),
         (Some("--help" | "-h"), 1) => {
             println!("{USAGE}");
             Ok(())

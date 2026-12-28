@@ -281,6 +281,11 @@ impl Parser {
                     ("*=", Some(BinOp::Mul)),
                     ("/=", Some(BinOp::Div)),
                     ("%=", Some(BinOp::Rem)),
+                    ("&=", Some(BinOp::BitAnd)),
+                    ("|=", Some(BinOp::BitOr)),
+                    ("^=", Some(BinOp::BitXor)),
+                    ("<<=", Some(BinOp::Shl)),
+                    (">>=", Some(BinOp::Shr)),
                 ]
                 .into_iter()
                 .find(|(p, _)| self.is(p));
@@ -342,11 +347,16 @@ impl Parser {
                 "<=" => (BinOp::Le, 4),
                 ">" => (BinOp::Gt, 4),
                 ">=" => (BinOp::Ge, 4),
-                "+" => (BinOp::Add, 5),
-                "-" => (BinOp::Sub, 5),
-                "*" => (BinOp::Mul, 6),
-                "/" => (BinOp::Div, 6),
-                "%" => (BinOp::Rem, 6),
+                "|" => (BinOp::BitOr, 5),
+                "^" => (BinOp::BitXor, 6),
+                "&" => (BinOp::BitAnd, 7),
+                "<<" => (BinOp::Shl, 8),
+                ">>" => (BinOp::Shr, 8),
+                "+" => (BinOp::Add, 9),
+                "-" => (BinOp::Sub, 9),
+                "*" => (BinOp::Mul, 10),
+                "/" => (BinOp::Div, 10),
+                "%" => (BinOp::Rem, 10),
                 _ => break,
             };
             if prec <= min || !self.continues() {
@@ -368,6 +378,7 @@ impl Parser {
         let op = match self.peek() {
             TokenKind::Punct("-") => Some(UnOp::Neg),
             TokenKind::Punct("!") => Some(UnOp::Not),
+            TokenKind::Punct("~") => Some(UnOp::BitNot),
             _ => None,
         };
         if op.is_some() || self.is("&") {

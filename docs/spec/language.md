@@ -18,6 +18,21 @@ There are no implicit conversions; use `float(i)` and `int(f)`. Types of `let`
 and `var` bindings are inferred from the initializer. Parameter, field, return
 and `const` types are written out. A single value is at most 512 KiB.
 
+## Integer bits and radix literals
+
+Integer literals can use decimal, hexadecimal (`0xFF`), binary (`0b1010`)
+or octal (`0o755`), with underscores as digit separators. Positive integer
+values must fit signed 64 bits; `-0x8000000000000000` is the minimum int.
+
+`&`, `|`, `^` and `~` operate on the signed integer's two's-complement
+bit pattern. `<<` discards bits beyond 64 (it is not checked multiplication);
+`>>` is arithmetic right shift with sign extension. Both shifts trap when
+the count is negative or >=64. Constant expressions reject invalid counts
+at compile time. Compound assignments `&=`, `|=`, `^=`, `<<=`, `>>=`
+require a mutable int place. Binary precedence (high to low): multiplication,
+addition, shifts, bitwise AND, XOR, OR, comparisons, equality, logical AND,
+logical OR. Binary operators associate left; unary `&` remains a borrow.
+
 ## Bindings and control flow
 
 `let` is immutable and `var` is mutable. `if`, `match` and blocks are
@@ -52,7 +67,7 @@ yet, so each combination is declared separately.
 ## Runtime checks
 
 These stop the program with a message and source location, exit status 101, in
-every build: integer overflow, division or remainder by zero, out-of-bounds
+every build: integer overflow, division or remainder by zero, invalid shift counts, out-of-bounds
 indexing, `int(f)` of NaN or an out-of-range value, `panic(msg)` and
 `assert(cond)`.
 
@@ -76,7 +91,9 @@ looked up in the current module, then in the root. There is no `use` yet.
 
 The checks above are intended to rule out use of uninitialized or moved values,
 mutable aliasing through references, dangling references and out-of-bounds
-access. This has been tested but **not formally verified**.
+access. The entire compiler and ownership model are **not formally verified**.
+The separate bounded property checker can prove properties of the supported
+lowered integer/boolean subset over a stated finite input domain.
 
 * Deep recursion overflows the stack. Stack probes make this a process crash
   instead of silent memory corruption, but there is no Qore panic message.

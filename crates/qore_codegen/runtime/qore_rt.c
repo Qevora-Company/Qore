@@ -80,6 +80,7 @@ void qore_trap(int64_t code, const qore_str *at) {
         "division by zero",
         "array index out of bounds",
         "float cannot be converted to int",
+        "shift count must be 0..63",
     };
     const char *m = messages[code];
     fail(m, strlen(m), at);

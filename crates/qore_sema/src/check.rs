@@ -382,8 +382,8 @@ impl<'a> Checker<'a> {
                 let value = self.value(value, Some(&target.ty));
                 self.expect_type(&target.ty, &value.ty, value.span);
                 if let Some(op) = op {
-                    let numeric =
-                        matches!(target.ty, Type::Float | Type::Int | Type::Error) && !(*op == BinOp::Rem && target.ty == Type::Float);
+                    let int_only = matches!(op, BinOp::Rem | BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr);
+                    let numeric = matches!(target.ty, Type::Int | Type::Error) || (!int_only && target.ty == Type::Float);
                     if !numeric {
                         self.error("E0217", s.span, "this compound assignment needs numeric operands");
                     }
@@ -508,6 +508,7 @@ impl<'a> Checker<'a> {
                 let ok = match op {
                     UnOp::Neg => matches!(inner.ty, Type::Int | Type::Float),
                     UnOp::Not => inner.ty == Type::Bool,
+                    UnOp::BitNot => inner.ty == Type::Int,
                 };
                 if !ok && !matches!(inner.ty, Type::Error | Type::Never) {
                     let m = format!("invalid operand of type `{}`", self.name(&inner.ty));
@@ -693,7 +694,7 @@ impl<'a> Checker<'a> {
         let numeric = matches!(operand, Type::Int | Type::Float);
         let (ok, result) = match op {
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div => (numeric, operand.clone()),
-            BinOp::Rem => (operand == Type::Int, Type::Int),
+            BinOp::Rem | BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr => (operand == Type::Int, Type::Int),
             BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => (numeric, Type::Bool),
             BinOp::Eq | BinOp::Ne => {
                 let fieldless = matches!(operand, Type::Enum(id) if self.program.is_fieldless(id));

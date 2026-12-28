@@ -2,6 +2,8 @@
 //! learned positions, residual tanh FFN and a next-token vocabulary head.
 //! This is an independent small research model, not a Veyra checkpoint loader.
 
+pub mod attention;
+
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 

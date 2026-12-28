@@ -1,7 +1,7 @@
 //! Process-local, exact-source compiler cache for an operator-selected project.
 //! No persistent executable cache and no model-controlled filesystem writes.
 
-use crate::{context, parse_program, semantic::Graph, Error, Sources};
+use crate::{context, parse_program, proof, semantic::Graph, Error, Sources};
 use qore_codegen::{Backend, CraneliftBackend};
 use qore_diag::SourceMap;
 use qore_sema::hir::Program;
@@ -79,7 +79,7 @@ impl Session {
 
     fn dispatch(&mut self, request: &Value) -> Result<(bool, Value), Error> {
         let op = text(request, "op")?;
-        if !matches!(op, "check" | "inspect" | "impact" | "search" | "context" | "verify") {
+        if !matches!(op, "check" | "inspect" | "impact" | "search" | "context" | "verify" | "prove") {
             return Err(Error::Other("unsupported session operation".into()));
         }
         let include = request.get("source").and_then(Value::as_bool).unwrap_or(false);
@@ -105,6 +105,13 @@ impl Session {
                 number(request, "budget_bytes", context::DEFAULT_BUDGET_BYTES)?,
                 include,
             )?)?,
+            "prove" => proof::prove_program(
+                &s.program,
+                &s.sources.map,
+                text(request, "symbol")?,
+                signed(request, "min", proof::DEFAULT_MIN)?,
+                signed(request, "max", proof::DEFAULT_MAX)?,
+            )?,
             "verify" => {
                 let object_hit = s.object.is_some();
                 if !object_hit {
@@ -128,6 +135,13 @@ fn number(request: &Value, key: &str, default: usize) -> Result<usize, Error> {
     match request.get(key) {
         None => Ok(default),
         Some(value) => value.as_u64().and_then(|n| usize::try_from(n).ok()).ok_or_else(|| Error::Other(format!("invalid number `{key}`"))),
+    }
+}
+
+fn signed(request: &Value, key: &str, default: i64) -> Result<i64, Error> {
+    match request.get(key) {
+        None => Ok(default),
+        Some(value) => value.as_i64().ok_or_else(|| Error::Other(format!("invalid signed integer `{key}`"))),
     }
 }
 

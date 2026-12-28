@@ -96,6 +96,28 @@ and accepts an optional learning rate after the step count (default 0.003); the 
 uncached logits and reports timings. No GPU acceleration, production language
 model, Veyra checkpoint compatibility or model quality improvement is claimed.
 
+## Bounded property verification and systems operators
+
+```sh
+qore prove examples/properties.qore --symbol parity --min -128 --max 127
+qore prove examples/properties.qore --symbol triangular --min 0 --max 32
+```
+
+The verifier exhaustively checks a finite domain of int/bool arguments using
+the checked lowered IR. It returns a proof, counterexample, or an explicit
+unknown if a safety/resource/feature limit is reached. This is not a proof
+of the whole compiler. Qore now supports native bitwise operations, signed
+checked-count shifts, compound bitwise assignments, and radix literals.
+
+## Model benchmarking
+
+The CPU grouped-query decode kernel supports realistic LLM layer dimensions
+and context lengths up to 16K, with an independent f64 correctness oracle.
+`qore-ai bench-attention 16384 5 4` measures a synthetic single-layer workload.
+The Python benchmark harness runs against an operator-selected real model
+endpoint and reports measured latency, token usage when supplied, and
+compile-only/exact-task accuracy. See [benchmark documentation](docs/benchmarks.md).
+
 ## Documentation
 
 * [Language specification](docs/spec/language.md), including current limits

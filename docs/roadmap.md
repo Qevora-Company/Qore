@@ -27,6 +27,10 @@ owner must approve any stable release or merge once the checks are green.
 - Model integration: local Rust JSONL client, no shell execution or network dependency.
 - Genesis/HyperEngine: independent one-block CPU next-token model, AdamW training, KV cache and numerical tests. No GPU or Veyra compatibility yet.
 
+- Bounded verification: exhaustive finite-domain IR property checking; counterexamples and unknown results.
+- Systems operators: bitwise operations, checked shift counts, radix literals.
+- Neural benchmarking: real CPU GQA kernel with up to 16K cached positions and f64 oracle; full-model endpoint benchmark harness (requires actual model).
+
 ## Subsequent milestones
 
 | Milestone | Deliverable and acceptance |

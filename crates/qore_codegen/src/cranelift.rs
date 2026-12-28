@@ -23,6 +23,7 @@ enum Check {
     DivideByZero = 1,
     Bounds = 2,
     FloatRange = 3,
+    ShiftRange = 4,
 }
 
 fn clif_type(t: RegType) -> types::Type {
@@ -369,6 +370,10 @@ impl Translator<'_, '_> {
                         let one = self.int(1);
                         self.builder.ins().bxor(v, one)
                     }
+                    UnaryOp::BitNot => {
+                        let mask = self.int(-1);
+                        self.builder.ins().bxor(v, mask)
+                    }
                     UnaryOp::IntToFloat => self.builder.ins().fcvt_from_sint(types::F64, v),
                     UnaryOp::FloatToInt => {
                         let low = self.builder.ins().f64const(-9_223_372_036_854_775_808.0);
@@ -461,6 +466,19 @@ impl Translator<'_, '_> {
                     self.builder.ins().sdiv(a, b)
                 } else {
                     self.builder.ins().srem(a, b)
+                }
+            }
+            BitAndI => self.builder.ins().band(a, b),
+            BitOrI => self.builder.ins().bor(a, b),
+            BitXorI => self.builder.ins().bxor(a, b),
+            ShlI | ShrI => {
+                let bound = self.int(64);
+                let invalid = self.builder.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, b, bound);
+                self.check(invalid, Check::ShiftRange, site);
+                if op == ShlI {
+                    self.builder.ins().ishl(a, b)
+                } else {
+                    self.builder.ins().sshr(a, b)
                 }
             }
             AddF => self.builder.ins().fadd(a, b),

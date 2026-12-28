@@ -26,8 +26,8 @@ const KEYWORDS: &[&str] = &[
 
 // Longest first, so that maximal munch works.
 const PUNCTS: &[&str] = &[
-    "..=", "->", "=>", "::", "..", "==", "!=", "<=", ">=", "&&", "||", "+=", "-=", "*=", "/=", "%=", "+", "-", "*", "/", "%", "=", "<",
-    ">", "!", "&", "(", ")", "{", "}", "[", "]", ",", ";", ":", ".", "?",
+    "..=", "<<=", ">>=", "->", "=>", "::", "..", "==", "!=", "<=", ">=", "&&", "||", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=",
+    "<<", ">>", "+", "-", "*", "/", "%", "=", "<", ">", "!", "&", "|", "^", "~", "(", ")", "{", "}", "[", "]", ",", ";", ":", ".", "?",
 ];
 
 pub fn lex(file: u32, src: &str) -> Result<Vec<Token>, Vec<Diagnostic>> {
@@ -66,6 +66,25 @@ pub fn lex(file: u32, src: &str) -> Result<Vec<Token>, Vec<Diagnostic>> {
             match KEYWORDS.iter().find(|k| **k == word) {
                 Some(k) => TokenKind::Keyword(k),
                 None => TokenKind::Ident(word.to_string()),
+            }
+        } else if bytes[i..].starts_with(b"0x") || bytes[i..].starts_with(b"0b") || bytes[i..].starts_with(b"0o") {
+            let radix = match bytes[i + 1] {
+                b'x' => 16,
+                b'b' => 2,
+                _ => 8,
+            };
+            i += 2;
+            let digits = i;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            let value: String = src[digits..i].chars().filter(|&c| c != '_').collect();
+            match u64::from_str_radix(&value, radix) {
+                Ok(n) => TokenKind::Int(n),
+                Err(_) => {
+                    errors.push(Diagnostic::new("E0002", span(start, i), "invalid or out-of-range radix literal"));
+                    TokenKind::Int(0)
+                }
             }
         } else if c.is_ascii_digit() {
             let digits = |i: &mut usize| {

@@ -415,6 +415,7 @@ impl<'a> Builder<'a> {
                 let src = self.eval(inner)?;
                 let op = match (op, &inner.ty) {
                     (UnOp::Not, _) => UnaryOp::Not,
+                    (UnOp::BitNot, _) => UnaryOp::BitNot,
                     (UnOp::Neg, Type::Float) => UnaryOp::NegF,
                     (UnOp::Neg, _) => UnaryOp::NegI,
                 };
@@ -751,6 +752,11 @@ fn arithmetic(op: BinOp, ty: RegType) -> BinaryOp {
         BinOp::Mul => BinaryOp::MulI,
         BinOp::Div if float => BinaryOp::DivF,
         BinOp::Div => BinaryOp::DivI,
+        BinOp::BitAnd => BinaryOp::BitAndI,
+        BinOp::BitOr => BinaryOp::BitOrI,
+        BinOp::BitXor => BinaryOp::BitXorI,
+        BinOp::Shl => BinaryOp::ShlI,
+        BinOp::Shr => BinaryOp::ShrI,
         _ => BinaryOp::RemI,
     }
 }

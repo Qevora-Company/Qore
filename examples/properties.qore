@@ -1,0 +1,27 @@
+// The verifier checks every int in the requested range, both bool values.
+fn parity(x: int, flip: bool) -> bool {
+    let bit = x & 1
+    if flip { (~x & 1) == (bit ^ 1) } else { (x >> 1 << 1 | bit) == x }
+}
+
+fn sum(n: int) -> int {
+    var result = 0
+    for i in 0..=n {
+        result += i
+    }
+    result
+}
+
+fn triangular(n: int) -> bool {
+    if n < 0 { true } else { sum(n) == n * (n + 1) / 2 }
+}
+
+fn false_property(x: int) -> bool {
+    x * x == x
+}
+
+fn main() {
+    assert(parity(42, true))
+    assert(triangular(10))
+    print("Qore checked properties")
+}

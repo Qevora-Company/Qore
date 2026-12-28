@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 pub mod context;
 pub mod omega;
 pub mod profile;
+pub mod proof;
 pub mod semantic;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
