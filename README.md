@@ -31,7 +31,24 @@ The compiler needs no network or AI service.
 Functions, recursion, constants, `let`/`var`, checked arithmetic, `if`, `while`,
 `loop`, `for`, exhaustive `match`, structs, enums with payloads, fixed arrays,
 string literals, modules, `?` error propagation, move checking, `&`/`&mut`
-parameters, and JSON diagnostics, AST, HIR and IR.
+parameters, and JSON diagnostics, AST, HIR, IR and a semantic function graph.
+
+## AI-assisted development (Synapse foundation)
+
+Qore can expose resolved function signatures and call dependencies directly
+from the compiler, without sending function bodies to an AI model:
+
+```sh
+qore inspect examples/tour.qore
+qore impact examples/tour.qore --symbol digit
+qorec examples/tour.qore --emit graph
+```
+
+Use the JSON for focused code context and conservative call-based change
+analysis. The tools work offline with any model or without AI. This is an
+initial foundation for Veyra and agent tooling; token and latency improvements
+have not been measured. Incremental compilation, full dependency analysis
+and AI inference acceleration remain future work.
 
 ## Documentation
 

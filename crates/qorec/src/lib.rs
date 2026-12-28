@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+pub mod semantic;
+
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Stack needed to compile the most deeply nested program the parser accepts.

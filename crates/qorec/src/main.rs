@@ -2,7 +2,7 @@ use qorec::{Error, MessageFormat};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: qorec <file.qore> [-o <path>] [--emit exe|obj|ast|hir|ir|check] [--message-format human|json]";
+const USAGE: &str = "usage: qorec <file.qore> [-o <path>] [--emit exe|obj|ast|hir|ir|graph|check] [--message-format human|json]";
 
 struct Options {
     input: PathBuf,
@@ -64,6 +64,10 @@ fn run(options: Options) -> Result<(), Error> {
         }
         "hir" => json(1, "program", &qorec::check(input)?.0),
         "ir" => json(qore_ir::IR_SCHEMA_VERSION, "module", &qorec::lower(input)?),
+        "graph" => {
+            println!("{}", qorec::semantic::graph_json(input)?);
+            Ok(())
+        }
         "check" => qorec::check(input).map(|_| ()),
         other => Err(Error::Other(format!("unknown --emit kind `{other}`\n{USAGE}"))),
     }

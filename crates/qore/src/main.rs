@@ -1,10 +1,10 @@
-//! The `qore` command: build, run and check programs.
+//! The `qore` command: build, run, check and inspect programs.
 
 use qorec::{Error, MessageFormat, TempDir};
 use std::path::PathBuf;
 use std::process::{Command, ExitCode};
 
-const USAGE: &str = "usage: qore <build|run|check> <file.qore> [-o <path>] [--message-format human|json]";
+const USAGE: &str = "usage: qore <build|run|check|inspect|impact> <file.qore> [-o <path>] [--symbol <name>] [--message-format human|json]";
 
 fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
     let usage = || Error::Other(USAGE.into());
@@ -19,13 +19,16 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
             println!("{USAGE}");
             return Ok(ExitCode::SUCCESS);
         }
-        "build" | "run" | "check" => {}
+        "build" | "run" | "check" | "inspect" | "impact" => {}
         _ => return Err(usage()),
     }
-    let (mut input, mut output) = (None, None);
+    let (mut input, mut output, mut symbol) = (None, None, None);
     while let Some(a) = args.next() {
         match a.to_str() {
             Some("-o") => output = Some(PathBuf::from(args.next().ok_or_else(usage)?)),
+            Some("--symbol") if symbol.is_none() => {
+                symbol = Some(args.next().and_then(|s| s.into_string().ok()).ok_or_else(usage)?);
+            }
             Some("--message-format") => {
                 *format = match args.next().as_ref().and_then(|v| v.to_str()) {
                     Some("human") => MessageFormat::Human,
@@ -39,7 +42,12 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
         }
     }
     let input = input.ok_or_else(usage)?;
+    if (command == "impact") != symbol.is_some() || (matches!(command.as_str(), "inspect" | "impact") && output.is_some()) {
+        return Err(usage());
+    }
     match command.as_str() {
+        "inspect" => println!("{}", qorec::semantic::graph_json(&input)?),
+        "impact" => println!("{}", qorec::semantic::impact_json(&input, &symbol.ok_or_else(usage)?)?),
         "check" => {
             qorec::check(&input)?;
         }

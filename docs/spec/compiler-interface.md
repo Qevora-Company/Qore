@@ -66,8 +66,47 @@ stack slots measured in 8-byte words, basic blocks with one terminator. Each
 register is assigned once and its definition dominates its uses. Block 0 is the
 entry. See `crates/qore_ir/src/lib.rs`.
 
+## Synapse: function graph and change impact (schema 1)
+
+For a successfully checked project:
+
+```sh
+qorec examples/tour.qore --emit graph
+qore inspect examples/tour.qore
+qore impact examples/tour.qore --symbol digit
+```
+
+Both graph commands emit a single compact JSON object with `schema: 1` and a
+`graph` field. It includes:
+
+- `files`: source paths indexed by span file ID.
+- `entry`: the function index of `main`.
+- `functions`: function declarations with fully qualified names, name spans
+  (half-open UTF-8 byte offsets), named parameter types and passing modes
+  (`value`, `shared`, `mutable`), return types, and sorted distinct
+  `calls` indices into the same array.
+
+Edges are extracted from checked HIR, including calls nested in expressions,
+branches, loops, argument places and recursive functions. Built-ins are not
+function nodes. There are no function bodies or literal contents in the graph.
+Indices are valid for a single graph snapshot only; use fully qualified names
+to identify functions between snapshots.
+
+`qore impact` emits `{"schema":1,"impact":{...}}` with `changed`,
+`direct_callers` and `affected`. The latter contains the changed function
+itself and its transitive callers; lists are sorted by name. Recursive cycles
+terminate without duplicates. Unknown function names are errors. The Rust
+interfaces are `qorec::semantic::graph` and `Graph::impact`.
+
+This is a conservative **function-call** dependency index, not a full
+dependency graph. Changes to types, constants, modules or public interfaces
+may affect other functions not listed. It does not establish reachability or
+prove that a test can safely be skipped. These commands run the full checker
+and require a valid program; they do not yet support incremental checking.
+Use `--message-format json` for structured errors.
+
 ## Not yet provided
 
-Semantic code graph, incremental or partial checking, parse-error recovery,
-grammar export for constrained decoding, and a language server. Request these
-here before building around their absence.
+Type and constant dependency tracking, incremental or partial checking,
+parse-error recovery, grammar export for constrained decoding, and a language
+server. Request these here before building around their absence.
