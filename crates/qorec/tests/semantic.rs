@@ -86,11 +86,8 @@ fn loads_external_modules_and_emits_versioned_json() {
 #[test]
 fn invalid_programs_do_not_emit_graphs() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/compile_fail/unknown_name.qore");
-    let output = Command::new(env!("CARGO_BIN_EXE_qorec"))
-        .arg(root)
-        .args(["--emit", "graph", "--message-format", "json"])
-        .output()
-        .unwrap();
+    let output =
+        Command::new(env!("CARGO_BIN_EXE_qorec")).arg(root).args(["--emit", "graph", "--message-format", "json"]).output().unwrap();
     assert!(!output.status.success());
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(!stdout.trim().is_empty());
