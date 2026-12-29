@@ -48,6 +48,19 @@ impl Cache {
         Self { shape, keys: Rows::new(keys, shape.head_dim), values: Rows::new(values, shape.head_dim) }
     }
 
+    /// Upload a prequantized cache without reconstructing its full FP32 rows.
+    ///
+    /// # Safety
+    /// The shared library must be trusted native code implementing Titan ABI 1.
+    #[cfg(target_os = "linux")]
+    pub unsafe fn cuda(&self, library: &std::path::Path, device: i32) -> Result<crate::cuda::CudaCache> {
+        unsafe {
+            crate::cuda::CudaCache::upload(library, self.shape, crate::cuda::Storage::Q8 {
+                keys: &self.keys.values, values: &self.values.values, key_scales: &self.keys.scales, value_scales: &self.values.scales,
+            }, device)
+        }
+    }
+
     pub fn kv_bytes(&self) -> usize {
         self.keys.bytes() + self.values.bytes()
     }

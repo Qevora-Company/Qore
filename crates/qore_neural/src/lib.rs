@@ -3,6 +3,8 @@
 //! This is an independent small research model, not a Veyra checkpoint loader.
 
 pub mod attention;
+#[cfg(target_os = "linux")]
+pub mod cuda;
 mod kernels;
 pub mod quantized;
 

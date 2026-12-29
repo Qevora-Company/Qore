@@ -101,8 +101,9 @@ separate training and validation loss, shuffles examples reproducibly each epoch
 and accepts an optional learning rate after the step count (default 0.003); the benchmark compares cached and
 uncached logits and reports timings. The optional Q8 K/V cache stores signed int8 rows with per-row scales and
 performs direct quantized grouped-query attention with runtime-detected AVX2
-and portable scalar fallback. No GPU acceleration, production language
-model, Veyra checkpoint compatibility or model quality improvement is claimed.
+and portable scalar fallback. Titan also supports an opt-in native CUDA
+grouped-query decode kernel. The toy model itself remains CPU-only; no
+production language model or Veyra checkpoint compatibility is claimed.
 
 ## Bounded property verification and systems operators
 
@@ -119,6 +120,24 @@ of the whole compiler. The all-bits mode also proves supported bitwise
 equalities over every 64-bit input using independent bit-position truth tables.
 Qore now supports native bitwise operations, signed
 checked-count shifts, compound bitwise assignments, and radix literals.
+
+## Titan CUDA accelerator preview
+
+Linux with an NVIDIA GPU and CUDA toolkit can build the native accelerator
+and invoke it through the ordinary Qore Rust CLI, without making CUDA a
+dependency of the default compiler or CPU runtime:
+
+```sh
+nvcc -O3 -std=c++17 -shared -Xcompiler -fPIC crates/qore_neural/cuda/titan.cu -o libqore_titan.so
+cargo build --locked --release -p qore_neural
+./target/release/qore-ai bench-cuda ./libqore_titan.so 16384 15 0
+```
+
+Load only a trusted library built from the supplied source. Cache upload,
+host round-trip and CUDA-event kernel timings are separate. Qore's first
+[Kaggle GPU run](https://www.kaggle.com/code/qevora/qore-titan-cuda-validation)
+validated six shapes on a Tesla T4; see the [raw measured results](benchmarks/results/titan-t4-20261229.json).
+This is a single decode-layer experiment, not a complete model backend.
 
 ## Model benchmarking
 
@@ -149,7 +168,7 @@ compile-only/exact-task accuracy. See [benchmark documentation](docs/benchmarks.
 | `qore_codegen` | backend trait, Cranelift, C runtime |
 | `qorec`, `qore` | compiler driver and CLI |
 | `qore_client` | local persistent compiler protocol client |
-| `qore_neural` | experimental CPU neural engine and `qore-ai` CLI |
+| `qore_neural` | experimental CPU neural engine, optional CUDA attention and `qore-ai` CLI |
 
 ## Testing
 

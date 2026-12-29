@@ -73,3 +73,46 @@ Both attention formats dispatch to explicit AVX2 kernels when supported on
 x86-64, otherwise use the scalar implementation. The selected kernel is
 reported in JSON; scalar/AVX2 differential tests exercise non-multiple-of-eight
 lengths and the end-to-end f64 oracle checks numerical error.
+
+## Titan CUDA preview
+
+Build the Linux shared library with NVIDIA's installed CUDA toolkit:
+
+```sh
+nvcc -O3 -std=c++17 -shared -Xcompiler -fPIC crates/qore_neural/cuda/titan.cu -o libqore_titan.so
+qore-ai bench-cuda ./libqore_titan.so 16384 15 0
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python benchmarks/titan_cuda.py --library ./libqore_titan.so
+QORE_TITAN_TEST_LIBRARY="$PWD/libqore_titan.so" cargo test --locked -p qore_neural actual_gpu_oracle_if_configured
+```
+
+The Rust CLI loads an explicitly selected trusted native shared library on
+Linux (ABI 1); no silent CPU fallback. CUDA owns the uploaded immutable
+K/V buffers and reusable scratch allocations. Two kernels compute stable
+per-tile softmax numerators and merge partials across positions. FP32 and
+Q8 use the same layout as the CPU kernels. The Python wrapper provides an
+independent NumPy f64 oracle, tests odd dimensions, partial tiles, one-token
+contexts and extreme scores, and reports both quantization error and
+CUDA numerical error. Kernel event timing excludes host transfers; host
+round-trip includes query upload, execution, result download and wrapper
+overhead. Creation time includes setup/allocation/upload and Q8 preprocessing.
+
+Verified run: [Kaggle notebook, version 1](https://www.kaggle.com/code/qevora/qore-titan-cuda-validation),
+NVIDIA Tesla T4 device 0, CUDA 13.0.88, 15 samples per shape, single-threaded
+NumPy f32 baseline. [Raw results](../benchmarks/results/titan-t4-20261229.json)
+include all six cases, SHA-256 of source files, latencies, KV bytes and errors.
+
+| Context | NumPy CPU f32 median | GPU f32 host round-trip | GPU Q8 host round-trip |
+|---:|---:|---:|---:|
+| 512 | 0.864 ms | 0.114 ms | 0.115 ms |
+| 4096 | 9.055 ms | 0.409 ms | 0.475 ms |
+| 16384 | 36.945 ms | 1.437 ms | 1.640 ms |
+
+At 16K, the GPU fp32 round-trip was 25.7x faster than that specific NumPy
+CPU baseline; Q8 used 33 MiB instead of 128 MiB for the KV payload, excluding
+scratch, CUDA context and allocator overhead. The longest-context Q8
+quantization error against the original f64 attention was about 0.0000774.
+The extreme-score stress case showed much larger Q8 quantization error
+(~0.169), despite correct CUDA math against the dequantized f64 oracle.
+Q8 is not universally faster or accurate enough for all models.
+This is not a comparison with optimized Rust or PyTorch and does not establish
+end-to-end model throughput, model quality, GPU training, or multi-GPU scaling.

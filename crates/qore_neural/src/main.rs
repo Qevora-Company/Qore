@@ -6,7 +6,7 @@ use std::io::{Read, Write};
 use std::process::ExitCode;
 use std::time::Instant;
 
-const USAGE: &str = "qore-ai train <dataset.json> <new-checkpoint.json> [steps] [learning-rate]\nqore-ai infer <checkpoint.json> <comma-separated-token-ids> [steps]\nqore-ai bench <checkpoint.json> <comma-separated-token-ids>\nqore-ai bench-attention <context> [repetitions] [workers]\nqore-ai bench-q8 <context> [repetitions] [workers]";
+const USAGE: &str = "qore-ai train <dataset.json> <new-checkpoint.json> [steps] [learning-rate]\nqore-ai infer <checkpoint.json> <comma-separated-token-ids> [steps]\nqore-ai bench <checkpoint.json> <comma-separated-token-ids>\nqore-ai bench-attention <context> [repetitions] [workers]\nqore-ai bench-q8 <context> [repetitions] [workers]\nqore-ai bench-cuda <trusted-libqore_titan.so> <context> [repetitions] [device]";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -239,6 +239,61 @@ fn bench_q8(args: &[String]) -> Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+fn bench_cuda(args: &[String]) -> Result<()> {
+    let library = std::path::Path::new(&args[1]);
+    let context = steps(args.get(2), 4096, 16384)?;
+    let repetitions = steps(args.get(3), 10, 50)?;
+    let device = args.get(4).map_or(Ok(0), |v| v.parse::<i32>().map_err(|e| e.to_string()))?;
+    if device < 0 {
+        return Err("device index must be nonnegative".into());
+    }
+    let shape = attention::Shape { query_heads: 32, kv_heads: 8, context, head_dim: 128 };
+    let (cpu, query) = attention::synthetic(shape, 42)?;
+    let oracle = cpu.reference(&query)?;
+    let mut results = Vec::new();
+    for q8 in [false, true] {
+        let start = Instant::now();
+        // The command is explicit operator opt-in: never load a path from model output.
+        let mut cache = unsafe { cpu.cuda(library, device, q8)? };
+        let creation_ms = start.elapsed().as_secs_f64() * 1000.0;
+        let mut error = 0.0_f32;
+        for _ in 0..4 {
+            let (out, _) = cache.decode(&query)?;
+            error = error.max(out.iter().zip(&oracle).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max));
+        }
+        let mut kernel = Vec::new();
+        let mut roundtrip = Vec::new();
+        for _ in 0..repetitions {
+            let start = Instant::now();
+            let (out, ms) = cache.decode(&query)?;
+            roundtrip.push(start.elapsed().as_secs_f64() * 1000.0);
+            kernel.push(f64::from(ms));
+            error = error.max(out.iter().zip(&oracle).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max));
+        }
+        if error > if q8 { 0.02 } else { 0.0005 } {
+            return Err(format!("CUDA attention oracle mismatch: {error}"));
+        }
+        let stats = |mut samples: Vec<f64>| {
+            samples.sort_by(f64::total_cmp);
+            let median = (samples[(samples.len() - 1) / 2] + samples[samples.len() / 2]) / 2.0;
+            let p95 = samples[(95 * samples.len()).div_ceil(100) - 1];
+            json!({"median_ms":median,"p95_ms":p95,"samples_ms":samples})
+        };
+        results.push(json!({"dtype":if q8 {"q8"} else {"f32"},"kv_bytes":cache.kv_bytes(),"creation_ms":creation_ms,
+            "max_absolute_error_vs_f64":error,"kernel":stats(kernel),"host_roundtrip":stats(roundtrip)}));
+    }
+    println!("{}", json!({"schema":1,"benchmark":"qore_titan_cuda_split_gqa","device_index":device,
+        "query_heads":shape.query_heads,"kv_heads":shape.kv_heads,"head_dim":shape.head_dim,"context":context,
+        "repetitions":repetitions,"warmup":4,"results":results,"full_model":false}));
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn bench_cuda(_args: &[String]) -> Result<()> {
+    Err("Titan CUDA dynamic loading is currently supported on Linux only".into())
+}
+
 fn run() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     match (args.first().map(String::as_str), args.len()) {
@@ -247,6 +302,7 @@ fn run() -> Result<()> {
         (Some("bench"), 3) => bench(&args),
         (Some("bench-attention"), 2..=4) => bench_attention(&args),
         (Some("bench-q8"), 2..=4) => bench_q8(&args),
+        (Some("bench-cuda"), 3..=5) => bench_cuda(&args),
         (Some("--help" | "-h"), 1) => {
             println!("{USAGE}");
             Ok(())

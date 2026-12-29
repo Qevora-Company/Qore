@@ -25,12 +25,12 @@ owner must approve any stable release or merge once the checks are green.
 
 - Omega: exact-source whole-project in-memory session cache with native object reuse and file-level parse reuse on edited snapshots.
 - Model integration: local Rust JSONL client, no shell execution or network dependency.
-- Genesis/HyperEngine: independent one-block CPU next-token model, AdamW training, KV cache and numerical tests. No GPU or Veyra compatibility yet.
+- Genesis/HyperEngine: independent one-block CPU next-token model, AdamW training, KV cache and numerical tests. Toy model stays CPU-only; no Veyra checkpoint compatibility yet.
 
 - Bounded verification: exhaustive finite-domain IR property checking; counterexamples and unknown results.
 - Native monomorphization of explicit generic functions and aggregate types (primitive/nominal/fixed-array arguments), with per-instance ownership checks.
 - Systems operators: bitwise operations, checked shift counts, radix literals.
-- Neural benchmarking: real CPU GQA kernel with up to 16K cached positions and f64 oracle; full-model endpoint benchmark harness (requires actual model). Q8 per-row quantized K/V storage with direct CPU decode and paired numerical/latency measurement.
+- Neural benchmarking: real CPU GQA kernel with up to 16K cached positions and f64 oracle; full-model endpoint benchmark harness (requires actual model). Q8 per-row quantized K/V storage with direct CPU decode and paired numerical/latency measurement. Titan CUDA preview adds resident FP32/Q8 split-position decode, a Linux C ABI and a measured T4 benchmark.
 
 ## Subsequent milestones
 
@@ -60,6 +60,6 @@ features until the integration is validated.
 
 The current compiler does not yet provide general memory management (scoped vectors and owned text are implemented),
 trait bounds, traits, concurrency, a full dependency graph,
-package management, whole-language/compiler formal verification or GPU acceleration kernels.
+package management, whole-language/compiler formal verification or full-model GPU training/inference.
 The finite-domain and full-width bitwise property provers cover only their documented subsets. See the language and interface
 specifications for what is supported today.

@@ -49,6 +49,19 @@ impl Cache {
         crate::quantized::Cache::new(self.shape, &self.keys, &self.values)
     }
 
+    /// Upload this validated cache to an explicitly selected Titan CUDA backend.
+    ///
+    /// # Safety
+    /// The shared library must be trusted native code implementing Titan ABI 1.
+    #[cfg(target_os = "linux")]
+    pub unsafe fn cuda(&self, library: &std::path::Path, device: i32, q8: bool) -> Result<crate::cuda::CudaCache> {
+        if q8 {
+            unsafe { self.quantize().cuda(library, device) }
+        } else {
+            unsafe { crate::cuda::CudaCache::upload(library, self.shape, crate::cuda::Storage::F32(&self.keys, &self.values), device) }
+        }
+    }
+
     pub fn shape(&self) -> Shape {
         self.shape
     }
