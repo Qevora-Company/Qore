@@ -380,8 +380,12 @@ impl Decoder<'_> {
     /// Generate tokens and retain every generated token in the KV cache.
     /// A failed generation restores the original cache position.
     pub fn generate_greedy(&mut self, next_logits: &[f32], count: usize) -> Result<(Vec<usize>, Vec<f32>)> {
-        if count == 0 || count > 128 || count > self.context-self.position
-            || next_logits.len() != self.model.vocab_size() || next_logits.iter().any(|x| !x.is_finite()) {
+        if count == 0
+            || count > 128
+            || count > self.context - self.position
+            || next_logits.len() != self.model.vocab_size()
+            || next_logits.iter().any(|x| !x.is_finite())
+        {
             return Err("generation count, context, or logits invalid".into());
         }
         let initial = self.position;
@@ -396,7 +400,9 @@ impl Decoder<'_> {
             }
             Ok((generated, next))
         })();
-        if result.is_err() { self.truncate(initial); }
+        if result.is_err() {
+            self.truncate(initial);
+        }
         result
     }
 
@@ -592,8 +598,8 @@ not JSON
 "#;
         let mut responses = Vec::new();
         crate::qwen_session::serve(&native, 2, 4, requests.as_bytes(), &mut responses).unwrap();
-        let replies: Vec<serde_json::Value> = std::str::from_utf8(&responses).unwrap().lines()
-            .map(|line| serde_json::from_str(line).unwrap()).collect();
+        let replies: Vec<serde_json::Value> =
+            std::str::from_utf8(&responses).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
         assert_eq!(replies.len(), 11);
         assert_eq!(replies[0]["position"], 0);
         assert_eq!(replies[1]["ok"], false);

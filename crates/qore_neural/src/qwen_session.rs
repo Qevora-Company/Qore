@@ -18,8 +18,7 @@ struct Request {
 }
 
 fn valid_id(id: &Value) -> bool {
-    id.is_null() || id.as_str().is_some_and(|s| s.len() <= 128)
-        || id.as_i64().is_some() || id.as_u64().is_some()
+    id.is_null() || id.as_str().is_some_and(|s| s.len() <= 128) || id.as_i64().is_some() || id.as_u64().is_some()
 }
 
 /// Reads one physical line, discarding oversized lines without retaining
@@ -30,12 +29,14 @@ fn read_line(input: &mut impl BufRead, line: &mut Vec<u8>) -> std::io::Result<Op
     let mut oversized = false;
     loop {
         let available = input.fill_buf()?;
-        if available.is_empty() { return Ok(seen.then_some(!oversized)); }
+        if available.is_empty() {
+            return Ok(seen.then_some(!oversized));
+        }
         seen = true;
         let newline = available.iter().position(|&b| b == b'\n');
-        let take = newline.map_or(available.len(), |n| n+1);
+        let take = newline.map_or(available.len(), |n| n + 1);
         if !oversized {
-            if take > MAX_REQUEST_BYTES-line.len() {
+            if take > MAX_REQUEST_BYTES - line.len() {
                 oversized = true;
                 line.clear();
             } else {
@@ -43,17 +44,16 @@ fn read_line(input: &mut impl BufRead, line: &mut Vec<u8>) -> std::io::Result<Op
             }
         }
         input.consume(take);
-        if newline.is_some() { return Ok(Some(!oversized)); }
+        if newline.is_some() {
+            return Ok(Some(!oversized));
+        }
     }
 }
 
 /// Serve requests from a reader, flushing one JSON response per request.
 /// The caller supplies the already-loaded model and is responsible for
 /// isolating separate conversations into separate sessions.
-pub fn serve(
-    model: &Model, workers: usize, context: usize,
-    mut input: impl BufRead, mut output: impl Write,
-) -> Result<()> {
+pub fn serve(model: &Model, workers: usize, context: usize, mut input: impl BufRead, mut output: impl Write) -> Result<()> {
     let mut decoder = model.decoder(workers, context)?;
     let mut logits: Option<Vec<f32>> = None;
     let mut line = Vec::with_capacity(MAX_REQUEST_BYTES);
@@ -108,7 +108,9 @@ pub fn serve(
         serde_json::to_writer(&mut output, &response).map_err(|e| e.to_string())?;
         output.write_all(b"\n").map_err(|e| e.to_string())?;
         output.flush().map_err(|e| e.to_string())?;
-        if close { break; }
+        if close {
+            break;
+        }
     }
     Ok(())
 }
@@ -118,16 +120,16 @@ mod tests {
     use super::*;
     #[test]
     fn bounded_reader_recovers_after_oversize_and_partial_final_line() {
-        let mut data = vec![b'a'; MAX_REQUEST_BYTES+1];
+        let mut data = vec![b'a'; MAX_REQUEST_BYTES + 1];
         data.extend_from_slice(b"\n{}\nlast");
         let mut input = std::io::BufReader::with_capacity(31, &data[..]);
         let mut line = Vec::new();
         assert_eq!(read_line(&mut input, &mut line).unwrap(), Some(false));
         assert!(line.is_empty());
         assert_eq!(read_line(&mut input, &mut line).unwrap(), Some(true));
-        assert_eq!(line,b"{}\n");
+        assert_eq!(line, b"{}\n");
         assert_eq!(read_line(&mut input, &mut line).unwrap(), Some(true));
-        assert_eq!(line,b"last");
+        assert_eq!(line, b"last");
         assert_eq!(read_line(&mut input, &mut line).unwrap(), None);
     }
 }

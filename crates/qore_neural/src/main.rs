@@ -534,7 +534,7 @@ fn qwen_session(args: &[String]) -> Result<()> {
     let workers = steps(args.get(3), 4, 32)?;
     let storage = qwen_storage(args.get(4))?;
     let model = qore_neural::qwen::Model::load_with_storage(std::path::Path::new(&args[1]), storage)?;
-    qore_neural::qwen_session::serve(&model,workers,context,std::io::stdin().lock(),std::io::stdout().lock())
+    qore_neural::qwen_session::serve(&model, workers, context, std::io::stdin().lock(), std::io::stdout().lock())
 }
 
 fn run() -> Result<()> {
