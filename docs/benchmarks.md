@@ -165,3 +165,39 @@ and a small vocabulary, not a production LLM. Training and checkpoint
 creation are CPU-only. Q8 applies to the separate attention kernel, not
 this full-model forward path. No speed advantage is assumed without
 measured end-to-end results.
+
+### Real Qwen activations and three-language native workload comparison
+
+The independent `attention_file` Rust example accepts little-endian FP32
+Q/K/V buffers in head-major layout. It checks input sizes, computes both
+FP32 and Q8 Qore outputs, compares against an independent f64 oracle, and
+reports per-call timing samples. The optional `benchmarks/qwen_attention.py`
+tool loads real Qwen3 weights through Transformers, captures layer-zero
+projected and rotary-embedded Q/K/V, and checks both Qore's last-token
+attention output and its projected output against the original PyTorch
+model path. It records the exact model revision and tensor dimensions:
+
+```sh
+cargo build --locked --release -p qore_neural --example attention_file
+python benchmarks/qwen_attention.py --probe target/release/examples/attention_file \
+  --output qwen-report.json --contexts 128 512 --workers 4
+```
+
+This validates a single attention layer of a real model, not end-to-end Qwen
+execution in Qore. Q8 error is measured, not assumed acceptable. Installing
+PyTorch, Transformers with Qwen3 support, huggingface_hub and NumPy is required.
+
+For a distinct language comparison, install Blood from its official project
+and Rust, then run:
+
+```sh
+cargo build --locked --release -p qore
+python benchmarks/language_compare.py --qore target/release/qore --output comparison.json
+```
+
+Two checked 64-bit integer workloads use independent Python checksum oracles.
+Reports include each installed compiler's observed version, first application
+build time, output bytes and randomized repeated process wall-time samples.
+Compiler installation, inter-language feature differences and language-wide
+speed are not inferred from these two small workloads. Failed compiler runs
+are reported explicitly, never replaced by another language.
