@@ -238,3 +238,37 @@ Two full-vocabulary logit comparisons passed and four greedy continuation
 tokens matched PyTorch. CPU prefill was slower than PyTorch in the original
 FP32 engine. The optimized native BF16/persistent-worker path is evaluated
 separately with the new same-host repeatable benchmark.
+
+### Native BF16 and persistent-worker CPU optimization (2026-12-30)
+
+[Raw report](../benchmarks/results/qwen3-0.6b-native-bf16-cpu-20261230.json),
+[Kaggle notebook version 2](https://www.kaggle.com/code/qevora/qore-qwen3-bf16-native-cpu-optimization).
+Real Qwen3-0.6B, 4 CPU workers, three randomized fresh-process trials per
+native variant and a separate warmed measurement.
+
+| Engine | Parameter bytes | Median prefill (ms) | Median decode (ms, 7 steps) | Decode tokens/s |
+|---|---:|---:|---:|---:|
+| Legacy Qore FP32 | 2,384,199,680 | 911.23 | 1438.73 | 4.87 |
+| Pooled Qore FP32 | 2,384,199,680 | 727.06 | 1234.41 | 5.67 |
+| Pooled Qore native BF16 | 1,192,230,912 | 465.04 | 731.85 | 9.56 |
+| Pooled Qore native BF16, warmed | 1,192,230,912 | 319.92 | 548.71 | 12.76 |
+| PyTorch FP32, warmed | — | 263.78 | 1034.32 | 6.77 |
+
+Eight continuation IDs matched across all variants. Native BF16 storage
+and expanded FP32 produced exactly equal full-vocabulary logits for both
+tested prompts, and all variants passed the PyTorch parity tolerance.
+Native parameter buffers use approximately half the bytes; this is not a
+measurement of total RSS. Warmed PyTorch and Qore were measured in separate
+blocks, not randomized against each other. These are short-prompt,
+single-session measurements on one shared CPU VM, not production throughput.
+
+### Persistent session smoke (2026-12-30)
+
+[Raw report](../benchmarks/results/qwen3-0.6b-persistent-session-20261230.json)
+and [Kaggle notebook](https://www.kaggle.com/code/qevora/qore-real-qwen3-persistent-agent-session).
+On the real Qwen3-0.6B checkpoint, eight continuation IDs matched one-shot
+inference when generated across two independent JSONL requests. An invalid
+token append preserved the KV state; reset reproduced the same tokens.
+Session startup included model loading (1.532 s in this single run).
+This validates local process reuse, not concurrent serving or multi-user
+throughput.

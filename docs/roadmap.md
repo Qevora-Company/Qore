@@ -30,7 +30,7 @@ owner must approve any stable release or merge once the checks are green.
 - Bounded verification: exhaustive finite-domain IR property checking; full-width symbolic ROBDD proofs for checked scalar HIR with independently replayed counterexamples and unknown results.
 - Native monomorphization of explicit generic functions and aggregate types (primitive/nominal/fixed-array arguments), with per-instance ownership checks.
 - Systems operators: bitwise operations, checked shift counts, radix literals.
-- Dense Qwen3 native CPU inference: real 596M-parameter checkpoint parity verified against PyTorch on two prefixes and four continuation IDs; native BF16 storage and persistent worker pool are implemented with separate regression and performance tests.
+- Dense Qwen3 native CPU inference: real 596M-parameter checkpoint parity verified against PyTorch on two prefixes and four continuation IDs; native BF16 storage and persistent worker pool measured 1.97x faster median decode than legacy Qore with about half the parameter-buffer memory. A bounded persistent JSONL session passed split-request and reset checks on the real checkpoint.
 - Neural benchmarking: real CPU GQA kernel with up to 16K cached positions and f64 oracle; full-model endpoint benchmark harness (requires actual model). Q8 per-row quantized K/V storage with direct CPU decode and paired numerical/latency measurement. Titan CUDA preview adds resident FP32/Q8 split-position decode, a Linux C ABI and a measured T4 benchmark.
 
 ## Subsequent milestones

@@ -99,3 +99,19 @@ are bounded to 64 KiB and unknown operations/fields are rejected. Sessions
 are independent processes; there is no network listener, chat template,
 external tool execution, model training, or multi-user scheduling.
 Use the matching model tokenizer in the client to encode/decode text.
+
+### Measured optimization result
+
+The [December 30 same-host benchmark](../benchmarks/results/qwen3-0.6b-native-bf16-cpu-20261230.json)
+measured 1.97x faster median fresh-process decode versus the previous Qore
+engine (4.87 to 9.56 tokens/s), approximately 50% less parameter buffer memory,
+and exactly equal native/expanded logits on both real prompts. The warmed
+native decoder reached 12.76 tokens/s on that shared CPU VM. See
+[benchmark methodology and limitations](benchmarks.md).
+
+The [real-checkpoint session report](../benchmarks/results/qwen3-0.6b-persistent-session-20261230.json)
+verified that split prompt append and two four-token generation requests
+produced the exact same eight IDs as one-shot inference. Invalid token
+append preserved the cache position, and reset followed by replay
+reproduced the continuation. The session plus neural unit tests passed
+on the Kaggle CPU runner.
