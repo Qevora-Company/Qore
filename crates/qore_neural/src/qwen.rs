@@ -543,8 +543,7 @@ mod tests {
                 *offset = json!(offset.as_u64().unwrap() / 2);
             }
         }
-        let packed: Vec<u8> =
-            bytes.chunks_exact(4).flat_map(|v| ((u32::from_le_bytes(v.try_into().unwrap()) >> 16) as u16).to_le_bytes()).collect();
+        let packed: Vec<u8> = bytes.as_chunks::<4>().0.iter().flat_map(|&v| ((u32::from_le_bytes(v) >> 16) as u16).to_le_bytes()).collect();
         crate::safetensors::fixture(&dir.join("model.safetensors"), &packed_header.to_string(), &packed);
         let native = Model::load(&dir).unwrap();
         let expanded = Model::load_with_storage(&dir, Storage::F32).unwrap();
