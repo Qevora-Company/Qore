@@ -1,6 +1,6 @@
 //! Bounded, non-executing single-file Safetensors reader (F32 and BF16).
 //! The entire header and its contiguous ranges are validated before weights
-//! are read. Tensor data is converted in small chunks into resident f32.
+//! are read. BF16 matrices can remain in their original lossless encoding.
 use crate::Result;
 use serde::{
     de::{MapAccess, Visitor},
@@ -84,6 +84,37 @@ fn elements(shape: &[usize]) -> Result<usize> {
         .try_fold(1usize, |n, &d| n.checked_mul(d).filter(|&x| x <= MAX_ELEMENTS).ok_or_else(|| "tensor exceeds element limit".into()))
 }
 
+/// BF16 storage preserves the checkpoint's original bits; arithmetic is f32.
+pub(crate) enum Weights {
+    F32(Vec<f32>),
+    Bf16(Vec<u16>),
+}
+
+impl Weights {
+    pub(crate) fn bytes(&self) -> u64 {
+        match self {
+            Self::F32(x) => x.len() as u64 * 4,
+            Self::Bf16(x) => x.len() as u64 * 2,
+        }
+    }
+    pub(crate) fn row(&self, start: usize, width: usize) -> Vec<f32> {
+        match self {
+            Self::F32(x) => x[start..start+width].to_vec(),
+            Self::Bf16(x) => x[start..start+width].iter().map(|&v| bf16(v)).collect(),
+        }
+    }
+    pub(crate) fn dot_row(&self, start: usize, x: &[f32], kernel: crate::kernels::Kernel) -> f32 {
+        match self {
+            Self::F32(w) => kernel.dot(x, &w[start..start+x.len()]),
+            Self::Bf16(w) => kernel.dot_bf16(x, &w[start..start+x.len()]),
+        }
+    }
+}
+
+pub(crate) fn bf16(bits: u16) -> f32 {
+    f32::from_bits(u32::from(bits) << 16)
+}
+
 pub(crate) struct Reader {
     file: File,
     base: u64,
@@ -131,6 +162,35 @@ impl Reader {
             return Err("unindexed tensor bytes".into());
         }
         Ok(Self { file, base, tensors })
+    }
+
+    /// Load a matrix using native BF16 storage when requested. F32 tensors
+    /// are never downcast, and norms use the existing f32 reader.
+    pub(crate) fn weights(&mut self, name: &str, shape: &[usize], native: bool) -> Result<Weights> {
+        let info = self.tensors.get(name).ok_or_else(|| format!("missing tensor {name}"))?;
+        if !native || !matches!(info.dtype, Dtype::Bf16) {
+            return self.tensor(name, shape).map(Weights::F32);
+        }
+        if info.shape != shape {
+            return Err(format!("wrong shape for {name}: expected {shape:?}, got {:?}", info.shape));
+        }
+        let count = elements(shape)?;
+        let mut out = Vec::new();
+        out.try_reserve_exact(count).map_err(|_| format!("cannot allocate tensor {name}"))?;
+        self.file.seek(SeekFrom::Start(self.base + info.data_offsets[0])).map_err(|e| e.to_string())?;
+        let mut buffer = vec![0u8; (count * 2).min(1024 * 1024)];
+        let mut remaining = count * 2;
+        while remaining > 0 {
+            let take = remaining.min(buffer.len());
+            self.file.read_exact(&mut buffer[..take]).map_err(|e| e.to_string())?;
+            out.extend(buffer[..take].as_chunks::<2>().0.iter().map(|&x| u16::from_le_bytes(x)));
+            remaining -= take;
+        }
+        // Reject inf/NaN directly in the original bit representation.
+        if out.iter().any(|&x| x & 0x7f80 == 0x7f80) {
+            return Err(format!("nonfinite tensor {name}"));
+        }
+        Ok(Weights::Bf16(out))
     }
 
     pub(crate) fn tensor(&mut self, name: &str, shape: &[usize]) -> Result<Vec<f32>> {
@@ -195,6 +255,11 @@ mod tests {
         let mut reader = Reader::open(&p).unwrap();
         assert_eq!(reader.tensor("a", &[2]).unwrap(), vec![1.25, -2.0]);
         assert_eq!(reader.tensor("b", &[1]).unwrap(), vec![1.5]);
+        let native = reader.weights("b", &[1], true).unwrap();
+        assert_eq!(native.bytes(), 2);
+        assert_eq!(native.row(0, 1), vec![1.5]);
+        assert_eq!(reader.weights("b", &[1], false).unwrap().bytes(), 4);
+        assert_eq!(reader.weights("a", &[2], true).unwrap().bytes(), 8);
         assert!(reader.tensor("b", &[2]).is_err());
         assert!(reader.tensor("missing", &[1]).is_err());
         drop(reader);

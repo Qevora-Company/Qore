@@ -229,3 +229,12 @@ All three compilers built and returned the expected checksums.
 These are two exploratory integer workloads on one shared CPU VM, not a
 claim about language-wide performance. Linker defaults differ across
 compilers, so executable file sizes are not an equivalent strip/link test.
+
+### Full Qwen3-0.6B CPU checkpoint validation
+
+[Report](../benchmarks/results/qwen3-0.6b-full-cpu-20261229.json) and
+[Kaggle](https://www.kaggle.com/code/qevora/qore-full-qwen3-0-6b-native-cpu-parity).
+Two full-vocabulary logit comparisons passed and four greedy continuation
+tokens matched PyTorch. CPU prefill was slower than PyTorch in the original
+FP32 engine. The optimized native BF16/persistent-worker path is evaluated
+separately with the new same-host repeatable benchmark.

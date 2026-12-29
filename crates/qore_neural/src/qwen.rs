@@ -1,8 +1,8 @@
 //! Native dense Qwen3 inference using the official checkpoint layout.
 //! CPU f32 arithmetic, single-file weights, causal token-by-token decoding.
-use crate::{kernels::Kernel, safetensors::Reader, Result};
+use crate::{kernels::Kernel, safetensors::{Reader, Weights}, Result};
 use serde::Deserialize;
-use std::{fs::File, io::Read, path::Path};
+use std::{fs::File, io::Read, path::Path, sync::{Arc, mpsc}, thread};
 
 #[derive(Deserialize)]
 struct Config {
@@ -76,35 +76,105 @@ impl Config {
     }
 }
 
+/// Native preserves BF16 checkpoint bits; F32 expands them for comparison.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Storage {
+    Native,
+    F32,
+}
+
+impl Storage {
+    pub fn name(self) -> &'static str {
+        match self { Self::Native => "native", Self::F32 => "f32" }
+    }
+}
+
 struct Matrix {
     rows: usize,
     cols: usize,
-    values: Vec<f32>,
+    values: Arc<Weights>,
 }
 impl Matrix {
-    fn load(r: &mut Reader, name: &str, rows: usize, cols: usize) -> Result<Self> {
-        Ok(Self { rows, cols, values: r.tensor(name, &[rows, cols])? })
+    fn load(r: &mut Reader, name: &str, rows: usize, cols: usize, storage: Storage) -> Result<Self> {
+        Ok(Self { rows, cols, values: Arc::new(r.weights(name, &[rows, cols], storage == Storage::Native)?) })
     }
-    fn apply(&self, x: &[f32], kernel: Kernel, workers: usize) -> Vec<f32> {
-        let mut out = vec![0.0; self.rows];
-        let run = |offset: usize, target: &mut [f32]| {
-            for (index, value) in target.iter_mut().enumerate() {
-                let start = (offset + index) * self.cols;
-                *value = kernel.dot(x, &self.values[start..start + self.cols]);
-            }
-        };
-        if workers == 1 || self.rows * self.cols < 65_536 {
-            run(0, &mut out);
-        } else {
-            let chunk = self.rows.div_ceil(workers);
-            std::thread::scope(|scope| {
-                for (i, target) in out.chunks_mut(chunk).enumerate() {
-                    let run = &run;
-                    scope.spawn(move || run(i * chunk, target));
+    fn bytes(&self) -> u64 { self.values.bytes() }
+}
+
+fn rows(weights: &Weights, input: &[f32], cols: usize, start: usize, end: usize, kernel: Kernel) -> Vec<f32> {
+    (start..end).map(|i| weights.dot_row(i * cols, input, kernel)).collect()
+}
+
+struct Job {
+    weights: Arc<Weights>,
+    input: Arc<[f32]>,
+    cols: usize,
+    start: usize,
+    end: usize,
+    reply: mpsc::Sender<(usize, Vec<f32>)>,
+}
+
+/// Workers share immutable matrix storage and return independently owned
+/// row chunks. The calling thread computes one chunk. No raw pointers,
+/// shared writable output, or per-projection thread creation.
+struct Pool {
+    senders: Vec<mpsc::Sender<Job>>,
+    handles: Vec<thread::JoinHandle<()>>,
+    kernel: Kernel,
+}
+
+impl Pool {
+    fn new(workers: usize, kernel: Kernel) -> Result<Self> {
+        let mut pool = Self { senders: Vec::new(), handles: Vec::new(), kernel };
+        for index in 1..workers {
+            let (tx, rx) = mpsc::channel::<Job>();
+            let handle = thread::Builder::new().name(format!("qore-matvec-{index}")).spawn(move || {
+                while let Ok(job) = rx.recv() {
+                    let output = rows(&job.weights, &job.input, job.cols, job.start, job.end, kernel);
+                    // A caller that abandoned an operation must not poison
+                    // the worker; the next job is independent.
+                    let _ = job.reply.send((job.start, output));
                 }
-            });
+            }).map_err(|e| format!("cannot start Qwen worker: {e}"))?;
+            pool.senders.push(tx);
+            pool.handles.push(handle);
         }
-        out
+        Ok(pool)
+    }
+
+    fn apply(&self, matrix: &Matrix, x: &[f32]) -> Result<Vec<f32>> {
+        let workers = self.senders.len()+1;
+        if workers == 1 || matrix.rows * matrix.cols < 65_536 {
+            return Ok(rows(&matrix.values, x, matrix.cols, 0, matrix.rows, self.kernel));
+        }
+        let input: Arc<[f32]> = Arc::from(x);
+        let chunk = matrix.rows.div_ceil(workers);
+        let (reply, results) = mpsc::channel();
+        let mut jobs = 0;
+        for (worker, start) in self.senders.iter().zip((chunk..matrix.rows).step_by(chunk)) {
+            worker.send(Job {
+                weights: Arc::clone(&matrix.values), input: Arc::clone(&input),
+                cols: matrix.cols, start, end: (start+chunk).min(matrix.rows), reply: reply.clone(),
+            }).map_err(|_| "Qwen matrix worker stopped")?;
+            jobs += 1;
+        }
+        drop(reply);
+        let mut out = rows(&matrix.values, x, matrix.cols, 0, chunk, self.kernel);
+        out.resize(matrix.rows, 0.0);
+        for _ in 0..jobs {
+            let (start, part) = results.recv().map_err(|_| "Qwen matrix worker returned no result")?;
+            out[start..start+part.len()].copy_from_slice(&part);
+        }
+        Ok(out)
+    }
+}
+
+impl Drop for Pool {
+    fn drop(&mut self) {
+        self.senders.clear();
+        for handle in self.handles.drain(..) {
+            let _ = handle.join();
+        }
     }
 }
 
@@ -124,6 +194,7 @@ struct Layer {
 pub struct Model {
     config: Config,
     parameters: u64,
+    storage: Storage,
     embedding: Matrix,
     layers: Vec<Layer>,
     norm: Vec<f32>,
@@ -134,6 +205,10 @@ pub struct Model {
 impl Model {
     /// Loads a local, single-file model. Does not execute model-provided code.
     pub fn load(directory: &Path) -> Result<Self> {
+        Self::load_with_storage(directory, Storage::Native)
+    }
+
+    pub fn load_with_storage(directory: &Path, storage: Storage) -> Result<Self> {
         let mut raw = Vec::new();
         File::open(directory.join("config.json"))
             .map_err(|e| e.to_string())?
@@ -151,7 +226,7 @@ impl Model {
         let k = c.num_key_value_heads * d;
         let i = c.intermediate_size;
         let mut r = Reader::open(&directory.join("model.safetensors"))?;
-        let embedding = Matrix::load(&mut r, "model.embed_tokens.weight", c.vocab_size, h)?;
+        let embedding = Matrix::load(&mut r, "model.embed_tokens.weight", c.vocab_size, h, storage)?;
         let mut layers = Vec::with_capacity(c.num_hidden_layers);
         for index in 0..c.num_hidden_layers {
             let name = |suffix: &str| format!("model.layers.{index}.{suffix}.weight");
@@ -160,24 +235,38 @@ impl Model {
                 post_norm: r.tensor(&name("post_attention_layernorm"), &[h])?,
                 q_norm: r.tensor(&name("self_attn.q_norm"), &[d])?,
                 k_norm: r.tensor(&name("self_attn.k_norm"), &[d])?,
-                q: Matrix::load(&mut r, &name("self_attn.q_proj"), q, h)?,
-                k: Matrix::load(&mut r, &name("self_attn.k_proj"), k, h)?,
-                v: Matrix::load(&mut r, &name("self_attn.v_proj"), k, h)?,
-                o: Matrix::load(&mut r, &name("self_attn.o_proj"), h, q)?,
-                gate: Matrix::load(&mut r, &name("mlp.gate_proj"), i, h)?,
-                up: Matrix::load(&mut r, &name("mlp.up_proj"), i, h)?,
-                down: Matrix::load(&mut r, &name("mlp.down_proj"), h, i)?,
+                q: Matrix::load(&mut r, &name("self_attn.q_proj"), q, h, storage)?,
+                k: Matrix::load(&mut r, &name("self_attn.k_proj"), k, h, storage)?,
+                v: Matrix::load(&mut r, &name("self_attn.v_proj"), k, h, storage)?,
+                o: Matrix::load(&mut r, &name("self_attn.o_proj"), h, q, storage)?,
+                gate: Matrix::load(&mut r, &name("mlp.gate_proj"), i, h, storage)?,
+                up: Matrix::load(&mut r, &name("mlp.up_proj"), i, h, storage)?,
+                down: Matrix::load(&mut r, &name("mlp.down_proj"), h, i, storage)?,
             });
         }
         let norm = r.tensor("model.norm.weight", &[h])?;
-        let head = if c.tie_word_embeddings { None } else { Some(Matrix::load(&mut r, "lm_head.weight", c.vocab_size, h)?) };
+        let head = if c.tie_word_embeddings { None } else { Some(Matrix::load(&mut r, "lm_head.weight", c.vocab_size, h, storage)?) };
         let inv_freq = (0..d / 2).map(|i| c.rope_theta.powf(-((2 * i) as f32 / d as f32))).collect();
-        Ok(Self { config: c, parameters, embedding, layers, norm, head, inv_freq })
+        Ok(Self { config: c, parameters, storage, embedding, layers, norm, head, inv_freq })
     }
 
     pub fn parameters(&self) -> u64 {
         self.parameters
     }
+    pub fn storage(&self) -> Storage { self.storage }
+
+    /// Resident parameter buffers, excluding Vec/Arc metadata and KV cache.
+    pub fn parameter_bytes(&self) -> u64 {
+        let norm_bytes = |v: &[f32]| v.len() as u64 * 4;
+        let mut bytes = self.embedding.bytes() + norm_bytes(&self.norm)
+            + self.head.as_ref().map_or(0, Matrix::bytes);
+        for l in &self.layers {
+            bytes += [&l.q, &l.k, &l.v, &l.o, &l.gate, &l.up, &l.down].iter().map(|m| m.bytes()).sum::<u64>();
+            bytes += norm_bytes(&l.input_norm) + norm_bytes(&l.post_norm) + norm_bytes(&l.q_norm) + norm_bytes(&l.k_norm);
+        }
+        bytes
+    }
+
     pub fn vocab_size(&self) -> usize {
         self.config.vocab_size
     }
@@ -199,7 +288,9 @@ impl Model {
             values.try_reserve_exact(context * stride).map_err(|e| e.to_string())?;
             cache.push(Cache { keys, values });
         }
-        Ok(Decoder { model: self, workers, context, position: 0, cache, kernel: Kernel::detect() })
+        let kernel = Kernel::detect();
+        let pool = Pool::new(workers, kernel)?;
+        Ok(Decoder { model: self, pool, context, position: 0, cache, kernel })
     }
 }
 
@@ -222,7 +313,7 @@ struct Cache {
 }
 pub struct Decoder<'a> {
     model: &'a Model,
-    workers: usize,
+    pool: Pool,
     context: usize,
     position: usize,
     cache: Vec<Cache>,
@@ -277,15 +368,15 @@ impl Decoder<'_> {
         let stride = c.num_key_value_heads * d;
         let group = c.num_attention_heads / c.num_key_value_heads;
         let kernel = self.kernel;
-        let apply = |w: &Matrix, x: &[f32]| w.apply(x, kernel, self.workers);
+        let apply = |w: &Matrix, x: &[f32]| self.pool.apply(w, x);
         let cos_sin: Vec<_> = m.inv_freq.iter().map(|f| (f * self.position as f32).sin_cos()).collect();
-        let mut x = m.embedding.values[token * h..(token + 1) * h].to_vec();
+        let mut x = m.embedding.values.row(token * h, h);
         for (layer, cache) in m.layers.iter().zip(&mut self.cache) {
             let mut z = x.clone();
             rms(&mut z, &layer.input_norm, c.rms_norm_eps, kernel);
-            let mut q = apply(&layer.q, &z);
-            let mut k = apply(&layer.k, &z);
-            let v = apply(&layer.v, &z);
+            let mut q = apply(&layer.q, &z)?;
+            let mut k = apply(&layer.k, &z)?;
+            let v = apply(&layer.v, &z)?;
             for qh in q.chunks_exact_mut(d) {
                 rms(qh, &layer.q_norm, c.rms_norm_eps, kernel);
                 rotate(qh, &cos_sin);
@@ -320,22 +411,22 @@ impl Decoder<'_> {
                     kernel.add(output, &cache.values[start..start + d], *score / sum);
                 }
             }
-            kernel.add(&mut x, &apply(&layer.o, &attention), 1.0);
+            kernel.add(&mut x, &apply(&layer.o, &attention)?, 1.0);
             let mut z = x.clone();
             rms(&mut z, &layer.post_norm, c.rms_norm_eps, kernel);
-            let mut gate = apply(&layer.gate, &z);
-            let up = apply(&layer.up, &z);
+            let mut gate = apply(&layer.gate, &z)?;
+            let up = apply(&layer.up, &z)?;
             for (g, u) in gate.iter_mut().zip(up) {
                 *g = (*g / (1.0 + (-*g).exp())) * u;
             }
-            kernel.add(&mut x, &apply(&layer.down, &gate), 1.0);
+            kernel.add(&mut x, &apply(&layer.down, &gate)?, 1.0);
             if x.iter().any(|x| !x.is_finite()) {
                 return Err("non-finite decoder activation".into());
             }
         }
         let result = if logits {
             rms(&mut x, &m.norm, c.rms_norm_eps, kernel);
-            let out = apply(m.head.as_ref().unwrap_or(&m.embedding), &x);
+            let out = apply(m.head.as_ref().unwrap_or(&m.embedding), &x)?;
             if out.iter().any(|x| !x.is_finite()) {
                 return Err("non-finite vocabulary logits".into());
             }
@@ -352,6 +443,25 @@ impl Decoder<'_> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn persistent_pool_matches_serial_on_uneven_chunks_and_repeated_jobs() {
+        let kernel = Kernel::detect();
+        let pool = Pool::new(4, kernel).unwrap();
+        let serial = Pool::new(1, kernel).unwrap();
+        for (r,c) in [(257,257),(259,263)] {
+            let bits: Vec<u16> = (0..r*c).map(|i| [0x3f00,0xbf80,0x3e00][i%3]).collect();
+            let f32s: Vec<f32> = bits.iter().map(|&x| crate::safetensors::bf16(x)).collect();
+            let matrix = Matrix { rows:r, cols:c, values:Arc::new(Weights::Bf16(bits)) };
+            let expanded = Matrix { rows:r, cols:c, values:Arc::new(Weights::F32(f32s)) };
+            for iteration in 0..5 {
+                let x: Vec<f32> = (0..c).map(|i| ((i+iteration)%13) as f32/16.0-0.25).collect();
+                let expected = serial.apply(&expanded,&x).unwrap();
+                assert_eq!(pool.apply(&matrix,&x).unwrap(), expected);
+                assert_eq!(pool.apply(&expanded,&x).unwrap(), expected);
+            }
+        }
+    }
 
     #[test]
     fn tiny_checkpoint_matches_independent_reference_and_cache() {
@@ -395,6 +505,31 @@ mod tests {
         crate::safetensors::fixture(&dir.join("model.safetensors"), &serde_json::Value::Object(header).to_string(), &bytes);
         let model = Model::load(&dir).unwrap();
         assert_eq!(model.parameters() * 4, bytes.len() as u64);
+        assert_eq!(model.parameter_bytes(), bytes.len() as u64);
+        // Convert every exact binary fixture value to BF16. Rebuild ranges
+        // and verify native storage and expanded storage yield identical logits.
+        // Read the original header from the fixture; it contains no metadata.
+        let raw = std::fs::read(dir.join("model.safetensors")).unwrap();
+        let length = u64::from_le_bytes(raw[..8].try_into().unwrap()) as usize;
+        let mut packed_header: serde_json::Value = serde_json::from_slice(&raw[8..8+length]).unwrap();
+        for info in packed_header.as_object_mut().unwrap().values_mut() {
+            info["dtype"] = json!("BF16");
+            for offset in info["data_offsets"].as_array_mut().unwrap() {
+                *offset = json!(offset.as_u64().unwrap()/2);
+            }
+        }
+        let packed: Vec<u8> = bytes.chunks_exact(4).flat_map(|v|
+            ((u32::from_le_bytes(v.try_into().unwrap())>>16) as u16).to_le_bytes()).collect();
+        crate::safetensors::fixture(&dir.join("model.safetensors"), &packed_header.to_string(), &packed);
+        let native = Model::load(&dir).unwrap();
+        let expanded = Model::load_with_storage(&dir, Storage::F32).unwrap();
+        assert!(native.parameter_bytes() < expanded.parameter_bytes());
+        assert_eq!(expanded.parameter_bytes(), model.parameter_bytes());
+        for prefix in [&[1][..], &[1,4][..], &[1,4,2][..]] {
+            let expected = model.decoder(1,3).unwrap().prefill(prefix).unwrap();
+            assert_eq!(native.decoder(2,3).unwrap().prefill(prefix).unwrap(), expected);
+            assert_eq!(expanded.decoder(2,3).unwrap().prefill(prefix).unwrap(), expected);
+        }
         std::fs::remove_dir_all(dir).unwrap();
         let expected = [
             [-0.373137, 0.576721, -0.360908, -0.061153, -0.348680, -0.048924, -0.336451],

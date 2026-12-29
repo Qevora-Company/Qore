@@ -63,7 +63,7 @@ jobs:
           cp "target/release/qore$ext" "target/release/qorec$ext" "target/release/qore-ai$ext" dist/
           cp -r examples docs README.md LICENSE dist/
           mkdir -p dist/benchmarks
-          cp benchmarks/model_bench.py benchmarks/tasks.jsonl benchmarks/titan_cuda.py dist/benchmarks/
+          cp benchmarks/model_bench.py benchmarks/tasks.jsonl benchmarks/titan_cuda.py benchmarks/qwen_full.py benchmarks/qwen_cpu_compare.py benchmarks/qwen_attention.py benchmarks/language_compare.py dist/benchmarks/
           cp -r benchmarks/results dist/benchmarks/
           mkdir -p dist/crates/qore_neural
           cp -r crates/qore_neural/cuda dist/crates/qore_neural/

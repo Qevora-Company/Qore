@@ -6,7 +6,7 @@ use std::io::{Read, Write};
 use std::process::ExitCode;
 use std::time::Instant;
 
-const USAGE: &str = "qore-ai train <dataset.json> <new-checkpoint.json> [steps] [learning-rate]\nqore-ai infer <checkpoint.json> <comma-separated-token-ids> [steps]\nqore-ai bench <checkpoint.json> <comma-separated-token-ids>\nqore-ai bench-attention <context> [repetitions] [workers]\nqore-ai bench-q8 <context> [repetitions] [workers]\nqore-ai bench-cuda <trusted-libqore_titan.so> <context> [repetitions] [device]\nqore-ai infer-cuda <trusted-libqore_titan.so> <checkpoint.json> <token-ids> [steps] [device]\nqore-ai bench-model-cuda <trusted-libqore_titan.so> <checkpoint.json> <token-ids> [repetitions] [device]\nqore-ai qwen-logits <model-dir> <token-ids> [workers]\nqore-ai infer-qwen <model-dir> <token-ids> [steps] [workers]";
+const USAGE: &str = "qore-ai train <dataset.json> <new-checkpoint.json> [steps] [learning-rate]\nqore-ai infer <checkpoint.json> <comma-separated-token-ids> [steps]\nqore-ai bench <checkpoint.json> <comma-separated-token-ids>\nqore-ai bench-attention <context> [repetitions] [workers]\nqore-ai bench-q8 <context> [repetitions] [workers]\nqore-ai bench-cuda <trusted-libqore_titan.so> <context> [repetitions] [device]\nqore-ai infer-cuda <trusted-libqore_titan.so> <checkpoint.json> <token-ids> [steps] [device]\nqore-ai bench-model-cuda <trusted-libqore_titan.so> <checkpoint.json> <token-ids> [repetitions] [device]\nqore-ai qwen-logits <model-dir> <token-ids> [workers] [native|f32]\nqore-ai infer-qwen <model-dir> <token-ids> [steps] [workers] [native|f32]\nqore-ai bench-qwen <model-dir> <token-ids> [steps] [workers] [native|f32] [repetitions]";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -420,14 +420,23 @@ fn bench_model_cuda(_args: &[String]) -> Result<()> {
     Err("Titan CUDA dynamic loading is currently supported on Linux only".into())
 }
 
+fn qwen_storage(arg: Option<&String>) -> Result<qore_neural::qwen::Storage> {
+    match arg.map(String::as_str).unwrap_or("native") {
+        "native" => Ok(qore_neural::qwen::Storage::Native),
+        "f32" => Ok(qore_neural::qwen::Storage::F32),
+        _ => Err("Qwen storage must be native or f32".into()),
+    }
+}
+
 fn infer_qwen(args: &[String], logits_only: bool) -> Result<()> {
     let prefix = tokens(&args[2])?;
     let count = if logits_only { 1 } else { steps(args.get(3), 8, 128)? };
     let worker_arg = if logits_only { 3 } else { 4 };
     let workers = steps(args.get(worker_arg), 1, 32)?;
+    let storage = qwen_storage(args.get(worker_arg+1))?;
     let context = prefix.len().checked_add(count - 1).filter(|&n| n <= 4096).ok_or("Qwen context limit exceeded")?;
     let begin = Instant::now();
-    let model = qore_neural::qwen::Model::load(std::path::Path::new(&args[1]))?;
+    let model = qore_neural::qwen::Model::load_with_storage(std::path::Path::new(&args[1]), storage)?;
     let load_ms = begin.elapsed().as_secs_f64() * 1000.0;
     let mut decoder = model.decoder(workers, context)?;
     let start = Instant::now();
@@ -436,7 +445,7 @@ fn infer_qwen(args: &[String], logits_only: bool) -> Result<()> {
     if logits_only {
         println!(
             "{}",
-            json!({"parameters":model.parameters(),"vocab":model.vocab_size(),
+            json!({"parameters":model.parameters(),"vocab":model.vocab_size(),"parameter_bytes":model.parameter_bytes(),"storage":storage.name(),
             "load_ms":load_ms,"prefill_ms":prefill_ms,"tokens":prefix,"workers":workers,
             "kernel":qore_neural::attention_kernel(),"logits":logits})
         );
@@ -452,7 +461,7 @@ fn infer_qwen(args: &[String], logits_only: bool) -> Result<()> {
         }
         println!(
             "{}",
-            json!({"parameters":model.parameters(),"load_ms":load_ms,"prefill_ms":prefill_ms,
+            json!({"parameters":model.parameters(),"parameter_bytes":model.parameter_bytes(),"storage":storage.name(),"load_ms":load_ms,"prefill_ms":prefill_ms,
             "decode_ms":start.elapsed().as_secs_f64()*1000.0,"tokens":prefix,"generated":generated,
             "workers":workers,"kernel":qore_neural::attention_kernel()})
         );
@@ -460,12 +469,66 @@ fn infer_qwen(args: &[String], logits_only: bool) -> Result<()> {
     Ok(())
 }
 
+fn bench_qwen(args: &[String]) -> Result<()> {
+    let prefix = tokens(&args[2])?;
+    let count = steps(args.get(3), 8, 128)?;
+    if count < 2 { return Err("bench-qwen requires at least two generated tokens".into()); }
+    let workers = steps(args.get(4), 4, 32)?;
+    let storage = qwen_storage(args.get(5))?;
+    let repetitions = steps(args.get(6), 5, 30)?;
+    let context = prefix.len().checked_add(count-1).filter(|&n| n <= 4096).ok_or("Qwen context limit exceeded")?;
+    let start = Instant::now();
+    let model = qore_neural::qwen::Model::load_with_storage(std::path::Path::new(&args[1]), storage)?;
+    let load_ms = start.elapsed().as_secs_f64()*1000.0;
+    let mut decoder = model.decoder(workers, context)?;
+    let mut prefills = Vec::new();
+    let mut decodes = Vec::new();
+    let mut expected = None;
+    for pass in 0..=repetitions {
+        decoder.reset();
+        let start = Instant::now();
+        let mut logits = decoder.prefill(&prefix)?;
+        let prefill_ms = start.elapsed().as_secs_f64()*1000.0;
+        let first = greedy(&logits)?;
+        let mut generated = vec![first];
+        let start = Instant::now();
+        for _ in 1..count {
+            logits = decoder.push(*generated.last().ok_or("missing generated token")?)?;
+            generated.push(greedy(&logits)?);
+        }
+        let decode_ms = start.elapsed().as_secs_f64()*1000.0;
+        if pass == 0 {
+            expected = Some(generated);
+        } else {
+            if expected.as_ref() != Some(&generated) { return Err("non-deterministic Qwen benchmark output".into()); }
+            prefills.push(prefill_ms);
+            decodes.push(decode_ms);
+        }
+    }
+    let stats = |mut samples: Vec<f64>| {
+        samples.sort_by(f64::total_cmp);
+        let median = (samples[(samples.len()-1)/2] + samples[samples.len()/2])/2.0;
+        json!({"median_ms":median,"p95_ms":samples[(95*samples.len()).div_ceil(100)-1],"samples_ms":samples})
+    };
+    let prefill = stats(prefills);
+    let decode = stats(decodes);
+    let median = decode["median_ms"].as_f64().ok_or("invalid benchmark median")?;
+    println!("{}", json!({"model":"dense-qwen3","parameter_bytes":model.parameter_bytes(),
+        "parameters":model.parameters(),"storage":storage.name(),"load_ms":load_ms,
+        "workers":workers,"kernel":qore_neural::attention_kernel(),"prompt_tokens":prefix,
+        "generated":expected,"warmup":1,"repetitions":repetitions,
+        "prefill":prefill,"decode":decode,"decode_steps":count-1,
+        "decode_tokens_per_second":(count-1) as f64*1000.0/median}));
+    Ok(())
+}
+
 fn run() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     match (args.first().map(String::as_str), args.len()) {
         (Some("train"), 3..=5) => train(&args),
-        (Some("qwen-logits"), 3 | 4) => infer_qwen(&args, true),
-        (Some("infer-qwen"), 3..=5) => infer_qwen(&args, false),
+        (Some("qwen-logits"), 3..=5) => infer_qwen(&args, true),
+        (Some("infer-qwen"), 3..=6) => infer_qwen(&args, false),
+        (Some("bench-qwen"), 3..=7) => bench_qwen(&args),
         (Some("infer"), 3 | 4) => infer(&args),
         (Some("bench"), 3) => bench(&args),
         (Some("bench-attention"), 2..=4) => bench_attention(&args),

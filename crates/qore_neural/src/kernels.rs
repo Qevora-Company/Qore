@@ -38,6 +38,16 @@ impl Kernel {
         }
     }
 
+    pub(crate) fn dot_bf16(self, query: &[f32], key: &[u16]) -> f32 {
+        assert_eq!(query.len(), key.len());
+        match self.0 {
+            Kind::Scalar => query.iter().zip(key).map(|(&q, &k)| q * crate::safetensors::bf16(k)).sum(),
+            #[cfg(target_arch = "x86_64")]
+            // SAFETY: runtime AVX2 detection; equal lengths.
+            Kind::Avx2 => unsafe { x86::dot_bf16(query, key) },
+        }
+    }
+
     pub(crate) fn dot_q8(self, query: &[f32], key: &[i8], scale: f32) -> f32 {
         assert_eq!(query.len(), key.len());
         match self.0 {
@@ -97,6 +107,28 @@ mod x86 {
         // SAFETY: lanes contains eight writable floats.
         unsafe { _mm256_storeu_ps(lanes.as_mut_ptr(), acc) };
         lanes.iter().sum::<f32>() + q_tail.iter().zip(k_tail).map(|(a, b)| a * b).sum::<f32>()
+    }
+
+    #[target_feature(enable = "avx2")]
+    pub(super) unsafe fn dot_bf16(query: &[f32], key: &[u16]) -> f32 {
+        let (q, q_tail) = query.as_chunks::<8>();
+        let (k, k_tail) = key.as_chunks::<8>();
+        let mut acc = _mm256_setzero_ps();
+        for (a, b) in q.iter().zip(k) {
+            // SAFETY: unaligned loads read exactly eight f32s and eight u16s.
+            // Shifting the zero-extended BF16 bit patterns is exact, including
+            // signs and subnormals. All arithmetic remains f32.
+            unsafe {
+                let packed = _mm_loadu_si128(b.as_ptr().cast());
+                let bits = _mm256_slli_epi32::<16>(_mm256_cvtepu16_epi32(packed));
+                let weight = _mm256_castsi256_ps(bits);
+                acc = _mm256_add_ps(acc, _mm256_mul_ps(_mm256_loadu_ps(a.as_ptr()), weight));
+            }
+        }
+        let mut lanes = [0.0; 8];
+        // SAFETY: eight writable f32 lanes.
+        unsafe { _mm256_storeu_ps(lanes.as_mut_ptr(), acc) };
+        lanes.iter().sum::<f32>() + q_tail.iter().zip(k_tail).map(|(&a, &b)| a * crate::safetensors::bf16(b)).sum::<f32>()
     }
 
     #[target_feature(enable = "avx2")]
@@ -163,6 +195,19 @@ mod x86 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bf16_preserves_f32_dot_for_unaligned_tails() {
+        let fast = Kernel::detect();
+        for width in [1, 7, 8, 9, 31, 128, 255, 1024] {
+            let weights: Vec<u16> = (0..width+1).map(|i| [0x3f80, 0xbf00, 0x3e80, 0x0080, 0x8001][i%5]).collect();
+            let query: Vec<f32> = (0..width+1).map(|i| (i%17) as f32/8.0-1.0).collect();
+            let decoded: Vec<f32> = weights.iter().map(|&x| crate::safetensors::bf16(x)).collect();
+            assert_eq!(fast.dot_bf16(&query[1..], &weights[1..]), fast.dot(&query[1..], &decoded[1..]));
+            let scalar = Kernel(Kind::Scalar);
+            assert_eq!(scalar.dot_bf16(&query[1..], &weights[1..]), scalar.dot(&query[1..], &decoded[1..]));
+        }
+    }
 
     #[test]
     fn detected_path_matches_scalar_including_unaligned_tails() {

@@ -21,6 +21,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", default="target/release/qore-ai")
     parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--storage", choices=["native", "f32"], default="native")
     parser.add_argument("--output", type=Path, default=Path("qwen-full.json"))
     args = parser.parse_args()
     if not 1 <= args.workers <= 32:
@@ -42,7 +43,7 @@ def main():
     def qore(command, ids, extra=()):
         return json.loads(subprocess.check_output([
             args.binary, command, directory, ",".join(map(str, ids)),
-            *map(str, extra), str(args.workers)
+            *map(str, extra), str(args.workers), args.storage
         ], text=True, timeout=1800))
 
     results = []
