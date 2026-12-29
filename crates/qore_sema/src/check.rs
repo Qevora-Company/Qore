@@ -518,8 +518,15 @@ impl<'a> Checker<'a> {
             }
         }
         if out.ty.is_heap()
-            && !matches!(out.kind, ExprKind::Move(_) | ExprKind::Call(..) | ExprKind::If { .. } | ExprKind::Match { .. }
-                | ExprKind::Block(_) | ExprKind::Builtin(Builtin::VecNew | Builtin::TextNew | Builtin::Clone, _))
+            && !matches!(
+                out.kind,
+                ExprKind::Move(_)
+                    | ExprKind::Call(..)
+                    | ExprKind::If { .. }
+                    | ExprKind::Match { .. }
+                    | ExprKind::Block(_)
+                    | ExprKind::Builtin(Builtin::VecNew | Builtin::TextNew | Builtin::Clone, _)
+            )
         {
             return self.error("E0260", out.span, "heap values must be moved, constructed or returned as owned values");
         }
