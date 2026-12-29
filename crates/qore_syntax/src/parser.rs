@@ -190,19 +190,27 @@ impl Parser {
     }
 
     fn type_params(&mut self) -> PResult<Vec<Ident>> {
-        if !self.eat("[") { return Ok(Vec::new()); }
+        if !self.eat("[") {
+            return Ok(Vec::new());
+        }
         let params = self.list("]", |p| p.ident())?;
-        if params.is_empty() { return Err(self.error("expected at least one type parameter")); }
+        if params.is_empty() {
+            return Err(self.error("expected at least one type parameter"));
+        }
         Ok(params)
     }
 
     // Explicit expression arguments follow a path; a generic enum may then
     // select its variant. Preserve both until specialization.
     fn expression_type_args(&mut self, path: &mut Path) -> PResult<Vec<TypeExpr>> {
-        if !self.eat("::") { return Ok(Vec::new()); }
+        if !self.eat("::") {
+            return Ok(Vec::new());
+        }
         self.expect("[")?;
         let args = self.list("]", |p| p.type_expr())?;
-        if args.is_empty() { return Err(self.error("expected type arguments")); }
+        if args.is_empty() {
+            return Err(self.error("expected type arguments"));
+        }
         if self.eat("::") {
             path.segments.push(self.ident()?);
             path.span = path.span.to(self.prev_span());
@@ -240,7 +248,9 @@ impl Parser {
                 TypeExpr::Vec { elem, span: start.to(self.prev_span()) }
             } else if self.eat("[") {
                 let args = self.list("]", |p| p.type_expr())?;
-                if args.is_empty() { return Err(self.error("expected type arguments")); }
+                if args.is_empty() {
+                    return Err(self.error("expected type arguments"));
+                }
                 TypeExpr::Apply { path, args, span: start.to(self.prev_span()) }
             } else {
                 TypeExpr::Path(path)

@@ -570,7 +570,9 @@ impl<'a> Checker<'a> {
                 self.call(callee, args, expected, span)
             }
             ast::ExprKind::Struct { path, type_args, fields } => {
-                if !type_args.is_empty() { return self.error("E0250", span, "type arguments require a generic struct"); }
+                if !type_args.is_empty() {
+                    return self.error("E0250", span, "type arguments require a generic struct");
+                }
                 self.struct_lit(path, fields, span)
             }
             ast::ExprKind::Array(elems) => {

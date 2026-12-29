@@ -12,7 +12,7 @@ benchmark.
 - Windows and Linux CI: formatting, Clippy, unit/integration/compile-fail tests,
   execution smoke tests, deterministic mutation testing and license audit.
 - Offline CLI: new, build, run, check, inspect, impact, search, context, profile, session, verify.
-- Versioned compiler JSON and type-resolved function call graph.
+- Versioned compiler JSON and resolved function call and nominal type dependency graph.
 - Bounded AI context with optional whole-function body, explicit omissions and
   no model dependency.
 - Non-destructive output staging and source collision protection.
@@ -36,7 +36,7 @@ owner must approve any stable release or merge once the checks are green.
 
 | Milestone | Deliverable and acceptance |
 |---|---|
-| 0.2 | Sound expanded ownership model, heap-backed collections, generic types, additional type/const dependency edges; compile-fail and memory-safety regressions |
+| 0.2 | Sound expanded ownership model, heap-backed collections, generic types, constant dependency edges and incremental checking; compile-fail and memory-safety regressions |
 | 0.3 | C ABI interop, package manifests, lockfiles, reproducible dependency resolution, editor language server; end-to-end fixture projects |
 | 0.4 | Synapse incremental indexing/checking and affected-test tooling; compare to full checking and whole-suite test results |
 | 0.5 | Sentinel capability model, sandboxed tools, verification/contracts and approval-gated Phoenix repairs |

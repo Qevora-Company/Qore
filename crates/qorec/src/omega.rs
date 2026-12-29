@@ -93,11 +93,11 @@ impl Session {
         let result = match op {
             "check" => json!({"functions":s.program.functions.len(),"files":s.identities.len(),
                 "last_refresh":{"parsed_files":s.parse_stats.parsed,"reused_parse_files":s.parse_stats.reused}}),
-            "inspect" => json!({"schema":1,"graph":s.graph}),
+            "inspect" => json!({"schema":crate::semantic::GRAPH_SCHEMA_VERSION,"graph":s.graph}),
             "impact" => {
                 let symbol = text(request, "symbol")?;
-                let impact = s.graph.impact(symbol).ok_or_else(|| Error::Other(format!("unknown function `{symbol}`")))?;
-                json!({"schema":1,"impact":impact})
+                let impact = s.graph.impact(symbol).ok_or_else(|| Error::Other(format!("unknown function or type `{symbol}`")))?;
+                json!({"schema":crate::semantic::GRAPH_SCHEMA_VERSION,"impact":impact})
             }
             "search" => decode(context::search_graph(&s.graph, text(request, "query")?, number(request, "limit", 20)?)?)?,
             "context" => decode(context::context_graph(

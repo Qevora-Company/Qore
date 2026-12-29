@@ -120,3 +120,34 @@ fn generic_instances_are_deduplicated_and_have_resolved_call_edges() {
     assert_eq!(impact.direct_callers, ["lib::twice[[int;2]]"]);
     assert_eq!(impact.affected, [name, "lib::twice[[int;2]]", "main"]);
 }
+
+#[test]
+fn type_impact_tracks_nested_layouts_temporary_values_and_callers() {
+    let source = r#"
+struct Leaf { n: int }
+struct Wrapper[T] { value: [T; 1] }
+enum State { Ready(Wrapper[Leaf]), Empty }
+fn read(x: State) -> int {
+    match x {
+        State::Ready(w) => w.value[0].n,
+        State::Empty => 0
+    }
+}
+fn transient() -> int { (Leaf { n: 8 }).n }
+fn unrelated() -> int { 10 }
+fn main() {
+    print(read(State::Empty))
+    print(transient())
+}
+"#;
+    let (program, map) = qorec::check_source("type_graph.qore", source).unwrap();
+    let g = Graph::from_program(&program, &map);
+    let impact = g.impact("Leaf").unwrap();
+    assert_eq!(impact.changed_kind, "struct");
+    assert!(impact.direct_callers.is_empty());
+    assert_eq!(impact.direct_type_users, ["Wrapper[Leaf]", "read", "transient"]);
+    assert_eq!(impact.affected, ["Leaf", "State", "Wrapper[Leaf]", "main", "read", "transient"]);
+    assert_eq!(g.impact("State").unwrap().affected, ["State", "main", "read"]);
+    assert_eq!(g.impact("read").unwrap().affected, ["main", "read"]);
+    assert!(!impact.affected.contains(&"unrelated".to_string()));
+}

@@ -136,11 +136,15 @@ impl Expander<'_> {
                 self.block(module, &mut f.body, subst)?;
             }
             ItemKind::Struct { fields, .. } => {
-                for f in fields { self.rewrite_type(module, &mut f.ty, subst)?; }
+                for f in fields {
+                    self.rewrite_type(module, &mut f.ty, subst)?;
+                }
             }
             ItemKind::Enum { variants, .. } => {
                 for v in variants {
-                    for t in &mut v.fields { self.rewrite_type(module, t, subst)?; }
+                    for t in &mut v.fields {
+                        self.rewrite_type(module, t, subst)?;
+                    }
                 }
             }
             ItemKind::Const { ty, value } => {
@@ -161,7 +165,9 @@ impl Expander<'_> {
     fn normalize_type(&mut self, module: &str, ty: &mut TypeExpr) -> R<()> {
         match ty {
             TypeExpr::Apply { .. } => *ty = self.concrete(module, ty, 0)?.0,
-            TypeExpr::Array { elem, .. } | TypeExpr::Vec { elem, .. } | TypeExpr::Ref { inner: elem, .. } => self.normalize_type(module, elem)?,
+            TypeExpr::Array { elem, .. } | TypeExpr::Vec { elem, .. } | TypeExpr::Ref { inner: elem, .. } => {
+                self.normalize_type(module, elem)?
+            }
             TypeExpr::Path(_) => {}
         }
         Ok(())
@@ -221,7 +227,16 @@ impl Expander<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn instantiate(&mut self, module: &str, template: &Item, owner: &str, args: Vec<TypeExpr>, subst: &Subst, depth: usize, span: Span) -> R<(Path, String)> {
+    fn instantiate(
+        &mut self,
+        module: &str,
+        template: &Item,
+        owner: &str,
+        args: Vec<TypeExpr>,
+        subst: &Subst,
+        depth: usize,
+        span: Span,
+    ) -> R<(Path, String)> {
         let type_params = params(template);
         if type_params.len() != args.len() || args.is_empty() {
             return Err(error(span, format!("`{}` needs {} explicit type argument(s)", template.name.name, type_params.len())));
@@ -246,7 +261,9 @@ impl Expander<'_> {
             let end = match &template.kind {
                 ItemKind::Function(f) => f.body.span.end,
                 ItemKind::Struct { fields, .. } => fields.last().map_or(template.name.span.end, |f| f.ty.span().end),
-                ItemKind::Enum { variants, .. } => variants.last().map_or(template.name.span.end, |v| v.fields.last().map_or(v.name.span.end, |t| t.span().end)),
+                ItemKind::Enum { variants, .. } => {
+                    variants.last().map_or(template.name.span.end, |v| v.fields.last().map_or(v.name.span.end, |t| t.span().end))
+                }
                 _ => unreachable!(),
             };
             self.generated_bytes = self.generated_bytes.saturating_add(end.saturating_sub(template.name.span.start) as usize);
@@ -283,7 +300,9 @@ impl Expander<'_> {
         if let Some(SymbolKind::Function(id)) = self.items.resolve(module, &callee.segments)? {
             let decl = &self.items.functions[id];
             let (template, owner) = (decl.item, decl.module.clone());
-            if !generic(template) && type_args.is_empty() { return Ok(()); }
+            if !generic(template) && type_args.is_empty() {
+                return Ok(());
+            }
             *callee = self.instantiate(module, template, &owner, std::mem::take(type_args), subst, 0, callee.span)?.0;
         } else if !type_args.is_empty() {
             self.variant_path(module, callee, type_args, subst)?;
@@ -296,7 +315,9 @@ impl Expander<'_> {
             if !type_args.is_empty() {
                 self.variant_path(module, path, type_args, subst)?;
             }
-            for f in fields { self.pattern(module, f, subst)?; }
+            for f in fields {
+                self.pattern(module, f, subst)?;
+            }
         }
         Ok(())
     }
@@ -399,7 +420,9 @@ fn substitute(ty: &mut TypeExpr, subst: &Subst) {
         }
         TypeExpr::Array { elem, .. } | TypeExpr::Vec { elem, .. } | TypeExpr::Ref { inner: elem, .. } => substitute(elem, subst),
         TypeExpr::Apply { args, .. } => {
-            for t in args { substitute(t, subst); }
+            for t in args {
+                substitute(t, subst);
+            }
         }
     }
 }

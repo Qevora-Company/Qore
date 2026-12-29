@@ -73,7 +73,7 @@ the original template source span; context source excerpts point to the template
 Unused generic function and aggregate templates are not in checked HIR. Clients should use resolved
 instance names exactly rather than splitting on punctuation inside type arguments.
 
-## Synapse: function graph and change impact (schema 1)
+## Synapse: function/type graph and change impact (schema 2)
 
 For a successfully checked project:
 
@@ -81,9 +81,10 @@ For a successfully checked project:
 qorec examples/tour.qore --emit graph
 qore inspect examples/tour.qore
 qore impact examples/tour.qore --symbol digit
+qore impact examples/tour.qore --symbol Point
 ```
 
-Both graph commands emit a single compact JSON object with `schema: 1` and a
+Both graph commands emit a single compact JSON object with `schema: 2` and a
 `graph` field. It includes:
 
 - `files`: source paths indexed by span file ID.
@@ -91,7 +92,13 @@ Both graph commands emit a single compact JSON object with `schema: 1` and a
 - `functions`: function declarations with fully qualified names, name spans
   (half-open UTF-8 byte offsets), named parameter types and passing modes
   (`value`, `shared`, `mutable`), return types, and sorted distinct
-  `calls` indices into the same array.
+  `calls` indices into the same array, plus `uses_types` indices into `types`.
+- `types`: concrete struct/enum names, kind, size in 8-byte words and
+  `uses_types` edges for nominal field or variant-payload types.
+
+The graph tracks nominal type uses in function signatures, locals, block
+results and typed intermediate expressions, including types nested in arrays.
+Generic aggregate instances use their concrete names.
 
 Edges are extracted from checked HIR, including calls nested in expressions,
 branches, loops, argument places and recursive functions. Built-ins are not
@@ -99,17 +106,20 @@ function nodes. There are no function bodies or literal contents in the graph.
 Indices are valid for a single graph snapshot only; use fully qualified names
 to identify functions between snapshots.
 
-`qore impact` emits `{"schema":1,"impact":{...}}` with `changed`,
-`direct_callers` and `affected`. The latter contains the changed function
-itself and its transitive callers; lists are sorted by name. Recursive cycles
-terminate without duplicates. Unknown function names are errors. The Rust
-interfaces are `qorec::semantic::graph` and `Graph::impact`.
+`qore impact` emits `{"schema":2,"impact":{...}}` with `changed`,
+`changed_kind` (`function`, `struct` or `enum`), `direct_callers`,
+`direct_type_users` and `affected`. The last list includes the changed symbol
+and all transitively dependent functions and aggregate layouts. Lists are
+sorted by name. Recursive cycles terminate without duplicates. Unknown
+function or type names are errors. The Rust interfaces are
+`qorec::semantic::graph` and `Graph::impact`.
 
-This is a conservative **function-call** dependency index, not a full
-dependency graph. Changes to types, constants, modules or public interfaces
-may affect other functions not listed. It does not establish reachability or
-prove that a test can safely be skipped. These commands run the full checker
-and require a valid program; they do not yet support incremental checking.
+This is a conservative **resolved call and type-use** index, not a complete
+source-level dependency graph. Constants are folded before HIR; unused
+generic templates, phantom type arguments and module/public-interface changes
+are not fully tracked. It does not establish runtime reachability or prove
+that a test can safely be skipped. These commands run the full checker and
+require a valid program; they do not yet support incremental type checking.
 Use `--message-format json` for structured errors.
 
 ## Synapse: symbol search and bounded context (schema 1)
