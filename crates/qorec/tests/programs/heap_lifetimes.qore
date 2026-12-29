@@ -1,0 +1,76 @@
+enum Result { Ok(int), Err(int) }
+fn bad() -> Result { Result::Err(99) }
+fn early() -> Result {
+    var v: vec[int] = vec_new()
+    vec_push(v, 7)
+    let n = bad()?
+    Result::Ok(n)
+}
+fn nested() -> int {
+    var v = text_new("nested")
+    loop {
+        let clone_v = clone(v)
+        assert(len(clone_v) == 6)
+        return 17
+    }
+}
+fn float_test(v: &mut vec[float]) {
+    vec_push(v, 1.25)
+    vec_push(v, -0.5)
+    vec_set(v, 0, 3.5)
+    assert(vec_pop(v) == -0.5)
+    assert(vec_get(v, 0) == 3.5)
+}
+fn main() {
+    assert(heap_bytes() == 0)
+    for i in 0..5000 {
+        var buffer: vec[int] = vec_new()
+        heap_reserve(buffer, 100)
+        vec_push(buffer, i)
+        if i % 3 == 0 { continue }
+        let moved = buffer
+        assert(vec_get(moved, 0) == i)
+    }
+    assert(heap_bytes() == 0)
+    loop {
+        let x = text_new("loop")
+        assert(len(x) == 4)
+        break
+    }
+    assert(heap_bytes() == 0)
+    assert(nested() == 17)
+    assert(heap_bytes() == 0)
+    match early() {
+        Result::Ok(x) => panic("expected error")
+        Result::Err(x) => assert(x == 99)
+    }
+    assert(heap_bytes() == 0)
+    {
+        var t = text_new("é")
+        assert(len(t) == 2)
+        text_append(t, "!")
+        let copied = clone(t)
+        t = text_new("other")
+        assert(text_eq(copied, "é!"))
+        assert(text_eq(t, "other"))
+        t = t
+        assert(text_eq(t, "other"))
+        heap_clear(t)
+        assert(len(t) == 0)
+        text_new("discarded")
+        clone(copied)
+    }
+    assert(heap_bytes() == 0)
+    {
+        var f: vec[float] = vec_new()
+        float_test(&mut f)
+        var b: vec[bool] = vec_new()
+        vec_push(b, true)
+        assert(vec_pop(b))
+        var s: vec[str] = vec_new()
+        vec_push(s, "safe literal")
+        assert(vec_get(s, 0) == "safe literal")
+    }
+    assert(heap_bytes() == 0)
+    print("heap cleanup verified")
+}

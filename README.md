@@ -43,6 +43,11 @@ Functions, recursion, constants, `let`/`var`, checked arithmetic, `if`, `while`,
 string literals, modules, `?` error propagation, move checking, `&`/`&mut`
 parameters, explicit generic functions with native monomorphization, and JSON diagnostics, AST, HIR, IR and a semantic function graph.
 
+The scoped heap preview supports typed growable vectors and mutable UTF-8
+text, automatic lexical cleanup and explicit cloning. Run
+`qore run examples/heap.qore` for a native demonstration. The owners may be
+borrowed but cannot yet be nested in aggregates or returned by value.
+
 ## AI-assisted development (Synapse foundation)
 
 Qore can expose resolved function signatures and call dependencies directly

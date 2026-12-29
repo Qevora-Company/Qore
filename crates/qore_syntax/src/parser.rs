@@ -218,7 +218,14 @@ impl Parser {
             self.expect("]")?;
             TypeExpr::Array { elem, len, span: start.to(self.prev_span()) }
         } else {
-            TypeExpr::Path(self.path()?)
+            let path = self.path()?;
+            if path.text() == "vec" && self.eat("[") {
+                let elem = Box::new(self.type_expr()?);
+                self.expect("]")?;
+                TypeExpr::Vec { elem, span: start.to(self.prev_span()) }
+            } else {
+                TypeExpr::Path(path)
+            }
         };
         self.depth -= 1;
         Ok(ty)

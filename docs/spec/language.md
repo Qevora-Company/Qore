@@ -123,8 +123,53 @@ lowered integer/boolean subset over a stated finite input domain.
   instead of silent memory corruption, but there is no Qore panic message.
 * The C runtime is a small trusted component.
 
+## Scoped heap collections and text
+
+```qore
+fn add[T](v: &mut vec[T], x: T) { vec_push(v, x) }
+fn main() {
+    var v: vec[int] = vec_new()
+    add::[int](&mut v, 42)
+    print(vec_get(v, 0))
+    var t = text_new("Hello")
+    text_append(t, " Qore")
+    print(t)
+}
+```
+
+`vec[T]` is a growable, heap-backed vector for `int`, `float`, `bool`
+and immutable literal `str` values. `vec_new()` needs an explicit `vec[T]`
+annotation or assignment target. `vec_push(v, value)`, `vec_set(v, index,
+value)`, `vec_get(v, index)`, and `vec_pop(v)` manipulate elements by
+value. No interior pointer escapes to user code. Bounds and empty-pop
+violations panic at the call site. `text_new(str)` creates an owned UTF-8
+buffer; `text_append(t, str)`, `text_append_text(t, other)` (including self
+append), `text_eq(t, str)`, `print(t)`, and `write(t)` are supported.
+`len` of text counts UTF-8 bytes, not Unicode code points.
+
+Both types are move-only, with explicit deep `clone`. They may be bound
+or moved into local owners, or borrowed through `&` / `&mut` parameters,
+including generic functions. Mutating built-ins take a named mutable owner
+or mutable borrowed parameter; a borrowed owner cannot be rebound.
+Other operands are evaluated before the receiver's handle is loaded.
+Owners cannot be embedded in aggregates, passed by value, returned,
+matched or produced as conditional/block values in this preview. Constructor
+and clone results can be discarded safely. The compiler clears moved slots
+and releases owners on normal scope exit, break, continue, return and
+error propagation with `?`. No garbage collector or general allocator
+interface is exposed.
+
+`heap_reserve(owner, capacity)` reserves elements (bytes for text);
+`heap_capacity(owner)` returns allocated capacity; `heap_clear(owner)`
+resets length without releasing capacity. `heap_bytes()` reports live
+runtime payload capacity plus allocation headers, excluding allocator
+metadata. Growth is checked and geometric; each allocation payload is
+limited to 256 MiB and total live accounted allocations to 1 GiB.
+Allocation failure traps; panic terminates the process. The heap runtime
+is single-threaded and is not formally verified.
+
 ## Not in 0.1
 
-Heap allocation, growable collections, string concatenation, generic structs/enums, trait bounds, traits,
+General heap ownership (nested owners and owned arguments/returns), generic structs/enums, trait bounds, traits,
 closures, methods, `use`, other integer widths, C or Rust interop, concurrency,
 WebAssembly and cross-compilation.

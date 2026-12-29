@@ -10,7 +10,7 @@ pub use lower::lower;
 
 use serde::Serialize;
 
-pub const IR_SCHEMA_VERSION: u32 = 1;
+pub const IR_SCHEMA_VERSION: u32 = 2;
 
 pub type Reg = u32;
 pub type BlockId = u32;
@@ -72,6 +72,23 @@ pub enum RuntimeFn {
     PrintStr,
     StrEq,
     Panic,
+    VecNew,
+    HeapDrop,
+    HeapClone,
+    HeapLen,
+    HeapCapacity,
+    HeapBytes,
+    HeapReserve,
+    HeapClear,
+    VecPush,
+    VecGet,
+    VecSet,
+    VecPop,
+    TextNew,
+    TextAppend,
+    TextAppendText,
+    TextEq,
+    PrintText,
 }
 
 #[derive(Debug, Clone, Serialize)]

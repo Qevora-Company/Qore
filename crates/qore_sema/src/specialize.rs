@@ -140,7 +140,7 @@ impl Expander<'_> {
         match t {
             TypeExpr::Path(p) => {
                 if let [only] = p.segments.as_slice() {
-                    if matches!(only.name.as_str(), "int" | "float" | "bool" | "str") {
+                    if matches!(only.name.as_str(), "int" | "float" | "bool" | "str" | "text") {
                         return Ok((t.clone(), only.name.clone()));
                     }
                 }
@@ -159,6 +159,10 @@ impl Expander<'_> {
                 };
                 let len = Box::new(Expr { kind: ExprKind::Int(n), span: len.span });
                 Ok((TypeExpr::Array { elem: Box::new(elem), len, span: *span }, format!("[{key};{n}]")))
+            }
+            TypeExpr::Vec { elem, span } => {
+                let (elem, key) = self.concrete(module, elem, depth + 1)?;
+                Ok((TypeExpr::Vec { elem: Box::new(elem), span: *span }, format!("vec[{key}]")))
             }
             TypeExpr::Ref { .. } => Err(error(t.span(), "reference type arguments are not supported; use a reference to a type parameter")),
         }
@@ -298,6 +302,6 @@ fn substitute(ty: &mut TypeExpr, subst: &Subst) {
                 }
             }
         }
-        TypeExpr::Array { elem, .. } | TypeExpr::Ref { inner: elem, .. } => substitute(elem, subst),
+        TypeExpr::Array { elem, .. } | TypeExpr::Vec { elem, .. } | TypeExpr::Ref { inner: elem, .. } => substitute(elem, subst),
     }
 }

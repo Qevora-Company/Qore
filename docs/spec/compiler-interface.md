@@ -27,8 +27,8 @@ The compiler recurses over the syntax tree. Run it through
 
 ## JSON
 
-`qorec <file> --emit ast|hir|ir` prints one object: `{"schema": 2, "items": [...]}`,
-`{"schema": 1, "program": {...}}` or `{"schema": 1, "module": {...}}`. Field
+`qorec <file> --emit ast|hir|ir` prints one object: `{"schema": 3, "items": [...]}`,
+`{"schema": 2, "program": {...}}` or `{"schema": 2, "module": {...}}`. Field
 names follow the Rust definitions in `qore_syntax::ast`, `qore_sema::hir` and
 `qore_ir`. Enums are externally tagged (serde's default).
 
@@ -66,7 +66,7 @@ stack slots measured in 8-byte words, basic blocks with one terminator. Each
 register is assigned once and its definition dominates its uses. Block 0 is the
 entry. See `crates/qore_ir/src/lib.rs`.
 
-AST schema 2 introduces `Function.type_params` and `Call.type_args` arrays.
+AST schema 3 adds vector type expressions; HIR and IR schema 2 add owned heap types and runtime operations. AST schema 2 introduced `Function.type_params` and `Call.type_args` arrays.
 AST output shows the source templates; HIR/IR and function graph show concrete
 instances, with names such as `math::identity[int]`. Multiple instances share
 the original template source span; context source excerpts point to the template.

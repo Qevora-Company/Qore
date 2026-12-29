@@ -1,0 +1,3 @@
+// expect: E0260
+fn consume(v: vec[int]) {}
+fn main() {}

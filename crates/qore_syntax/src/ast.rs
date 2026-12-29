@@ -3,7 +3,7 @@
 use qore_diag::Span;
 use serde::Serialize;
 
-pub const AST_SCHEMA_VERSION: u32 = 2;
+pub const AST_SCHEMA_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Ident {
@@ -74,13 +74,14 @@ pub enum TypeExpr {
     Path(Path),
     Array { elem: Box<TypeExpr>, len: Box<Expr>, span: Span },
     Ref { mutable: bool, inner: Box<TypeExpr>, span: Span },
+    Vec { elem: Box<TypeExpr>, span: Span },
 }
 
 impl TypeExpr {
     pub fn span(&self) -> Span {
         match self {
             TypeExpr::Path(p) => p.span,
-            TypeExpr::Array { span, .. } | TypeExpr::Ref { span, .. } => *span,
+            TypeExpr::Array { span, .. } | TypeExpr::Ref { span, .. } | TypeExpr::Vec { span, .. } => *span,
         }
     }
 }

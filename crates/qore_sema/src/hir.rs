@@ -16,6 +16,9 @@ pub enum Type {
     Float,
     Bool,
     Str,
+    /// Scoped heap owner; cannot be stored inside aggregates.
+    Vec(Box<Type>),
+    Text,
     Unit,
     /// The type of expressions that never produce a value.
     Never,
@@ -24,6 +27,12 @@ pub enum Type {
     Array(Box<Type>, u32),
     /// Placeholder after a reported error; compatible with everything.
     Error,
+}
+
+impl Type {
+    pub fn is_heap(&self) -> bool {
+        matches!(self, Self::Vec(_) | Self::Text)
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -67,7 +76,7 @@ impl Program {
     pub fn words(&self, ty: &Type) -> u32 {
         match ty {
             Type::Unit | Type::Never | Type::Error => 0,
-            Type::Int | Type::Float | Type::Bool | Type::Str => 1,
+            Type::Int | Type::Float | Type::Bool | Type::Str | Type::Vec(_) | Type::Text => 1,
             Type::Struct(id) => self.structs[*id].words,
             Type::Enum(id) => self.enums[*id].words,
             Type::Array(elem, n) => self.words(elem).saturating_mul(*n),
@@ -89,7 +98,7 @@ impl Program {
 
     /// Move types are invalidated when used by value.
     pub fn is_move(&self, ty: &Type) -> bool {
-        self.is_aggregate(ty)
+        self.is_aggregate(ty) || ty.is_heap()
     }
 
     pub fn type_name(&self, ty: &Type) -> String {
@@ -98,6 +107,8 @@ impl Program {
             Type::Float => "float".into(),
             Type::Bool => "bool".into(),
             Type::Str => "str".into(),
+            Type::Vec(e) => format!("vec[{}]", self.type_name(e)),
+            Type::Text => "text".into(),
             Type::Unit => "()".into(),
             Type::Never => "never".into(),
             Type::Struct(id) => self.structs[*id].name.clone(),
@@ -188,6 +199,19 @@ pub enum Builtin {
     ToInt,
     Panic,
     Assert,
+    VecNew,
+    HeapBytes,
+    VecPush,
+    VecGet,
+    VecSet,
+    VecPop,
+    HeapReserve,
+    HeapClear,
+    HeapCapacity,
+    TextNew,
+    TextAppend,
+    TextAppendText,
+    TextEq,
 }
 
 #[derive(Debug, Clone, Serialize)]

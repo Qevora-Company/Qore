@@ -1,0 +1,3 @@
+// expect: E0260
+fn bad() -> vec[int] { vec_new() }
+fn main() {}

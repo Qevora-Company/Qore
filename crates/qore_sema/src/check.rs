@@ -132,6 +132,7 @@ impl<'a> Checker<'a> {
                         "float" => return Type::Float,
                         "bool" => return Type::Bool,
                         "str" => return Type::Str,
+                        "text" => return Type::Text,
                         _ => {}
                     }
                 }
@@ -148,8 +149,20 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
+            ast::TypeExpr::Vec { elem, span } => {
+                let elem = self.resolve_type(module, elem);
+                if !matches!(elem, Type::Int | Type::Float | Type::Bool | Type::Str | Type::Error) {
+                    self.error("E0260", *span, "vec elements must be int, float, bool or str");
+                    return Type::Error;
+                }
+                Type::Vec(Box::new(elem))
+            }
             ast::TypeExpr::Array { elem, len, .. } => {
                 let elem = self.resolve_type(module, elem);
+                if elem.is_heap() {
+                    self.error("E0260", t.span(), "heap owners cannot be stored in arrays");
+                    return Type::Error;
+                }
                 let n = match self.consts.eval(&self.items, module, len) {
                     Ok(Value::Int(n)) if (0..=i64::from(MAX_TYPE_WORDS)).contains(&n) => n as u32,
                     Ok(_) => {
@@ -188,6 +201,7 @@ impl<'a> Checker<'a> {
                     self.error("E0202", f.name.span, format!("duplicate field `{}`", f.name.name));
                 }
                 let ty = self.resolve_type(&module, &f.ty);
+                if ty.is_heap() { self.error("E0260", f.ty.span(), "heap owners cannot be stored in structs"); }
                 defs.push(FieldDef { name: f.name.name.clone(), public: true, ty, offset: 0 });
             }
             self.program.structs.push(StructDef { name, fields: defs, words: 0 });
@@ -205,7 +219,11 @@ impl<'a> Checker<'a> {
                 if !seen.insert(&v.name.name) {
                     self.error("E0202", v.name.span, format!("duplicate variant `{}`", v.name.name));
                 }
-                let fields = v.fields.iter().map(|t| (self.resolve_type(&module, t), 0)).collect();
+                let fields = v.fields.iter().map(|t| {
+                    let ty = self.resolve_type(&module, t);
+                    if ty.is_heap() { self.error("E0260", t.span(), "heap owners cannot be stored in enums"); }
+                    (ty, 0)
+                }).collect();
                 defs.push(VariantDef { name: v.name.name.clone(), fields });
             }
             if defs.is_empty() {
@@ -247,9 +265,15 @@ impl<'a> Checker<'a> {
                     ast::TypeExpr::Ref { mutable, inner, .. } => (self.resolve_type(&module, inner), LocalKind::Ref { mutable: *mutable }),
                     other => (self.resolve_type(&module, other), LocalKind::Let),
                 };
+                if ty.is_heap() && !matches!(kind, LocalKind::Ref { .. }) {
+                    self.error("E0260", p.ty.span(), "heap owners must be passed by & or &mut");
+                }
                 params.push((ty, kind));
             }
             let ret = f.ret.as_ref().map_or(Type::Unit, |t| self.resolve_type(&module, t));
+            if ret.is_heap() {
+                self.error("E0260", item.name.span, "heap owners cannot be returned yet");
+            }
             // Array types built from large elements bypass `layout`.
             for ty in params.iter().map(|p| &p.0).chain([&ret]) {
                 self.check_size(ty, item.name.span);
@@ -379,6 +403,9 @@ impl<'a> Checker<'a> {
                 if target.ty != Type::Error {
                     self.require_mutable(&target, "assign to");
                 }
+                if target.ty.is_heap() && !matches!(target.kind, ExprKind::Local(id) if !matches!(self.locals[id].kind, LocalKind::Ref { .. })) {
+                    self.error("E0260", target.span, "a borrowed heap owner cannot be rebound; mutate its contents instead");
+                }
                 let value = self.value(value, Some(&target.ty));
                 self.expect_type(&target.ty, &value.ty, value.span);
                 if let Some(op) = op {
@@ -482,6 +509,9 @@ impl<'a> Checker<'a> {
                 }
             }
         }
+        if out.ty.is_heap() && !matches!(out.kind, ExprKind::Move(_) | ExprKind::Builtin(Builtin::VecNew | Builtin::TextNew | Builtin::Clone, _)) {
+            return self.error("E0260", out.span, "heap values must be moved or constructed directly in a local binding or assignment");
+        }
         out
     }
 
@@ -541,6 +571,9 @@ impl<'a> Checker<'a> {
                 let Some(elem) = elem_ty else {
                     return self.error("E0222", span, "cannot infer the element type of an empty array");
                 };
+                if elem.is_heap() {
+                    return self.error("E0260", span, "heap owners cannot be stored in arrays");
+                }
                 if elem == Type::Unit {
                     return self.error("E0216", span, "cannot make an array of `()`");
                 }
@@ -715,6 +748,11 @@ impl<'a> Checker<'a> {
     }
 
     fn builtin(&mut self, b: Builtin, name: &str, args: &[ast::Expr], expected: Option<&Type>, span: Span) -> Expr {
+        if matches!(b, Builtin::VecNew | Builtin::HeapBytes | Builtin::VecPush | Builtin::VecGet | Builtin::VecSet | Builtin::VecPop |
+            Builtin::HeapReserve | Builtin::HeapClear | Builtin::HeapCapacity | Builtin::TextNew | Builtin::TextAppend |
+            Builtin::TextAppendText | Builtin::TextEq) {
+            return self.heap_builtin(b, name, args, expected, span);
+        }
         if args.len() != 1 {
             return self.error("E0229", span, format!("`{name}` takes exactly one argument"));
         }
@@ -727,16 +765,19 @@ impl<'a> Checker<'a> {
             _ => None,
         };
         let arg = self.expr(&args[0], want);
+        if arg.ty.is_heap() && !matches!(arg.kind, ExprKind::Local(_)) {
+            return self.error("E0260", arg.span, "heap operations require a named local or borrowed parameter");
+        }
         let ty = match b {
             Builtin::Print | Builtin::Write => {
-                if !matches!(arg.ty, Type::Int | Type::Float | Type::Bool | Type::Str | Type::Error | Type::Never) {
+                if !matches!(arg.ty, Type::Int | Type::Float | Type::Bool | Type::Str | Type::Text | Type::Error | Type::Never) {
                     let m = format!("cannot print a value of type `{}`", self.name(&arg.ty));
                     self.error("E0230", arg.span, m);
                 }
                 Type::Unit
             }
             Builtin::Len => {
-                if !matches!(arg.ty, Type::Str | Type::Array(..) | Type::Error) {
+                if !matches!(arg.ty, Type::Str | Type::Array(..) | Type::Vec(_) | Type::Text | Type::Error) {
                     let m = format!("`len` needs an array or `str`, found `{}`", self.name(&arg.ty));
                     self.error("E0230", arg.span, m);
                 }
@@ -753,8 +794,80 @@ impl<'a> Checker<'a> {
                     _ => Type::Unit,
                 }
             }
+            _ => unreachable!("heap builtins dispatched separately"),
         };
         Expr { ty, span, kind: ExprKind::Builtin(b, vec![arg]) }
+    }
+
+    // Heap receivers must be stable named slots, never raw addresses into a
+    // vector. Evaluate scalar operands before reading the handle, so an operand
+    // may not leave a stale pointer after a reallocation or owner move.
+    fn heap_builtin(&mut self, b: Builtin, name: &str, args: &[ast::Expr], expected: Option<&Type>, span: Span) -> Expr {
+        use Builtin::*;
+        let arity = match b {
+            VecNew | HeapBytes => 0,
+            TextNew | VecPop | HeapClear | HeapCapacity => 1,
+            VecPush | VecGet | HeapReserve | TextAppend | TextAppendText | TextEq => 2,
+            VecSet => 3,
+            _ => unreachable!(),
+        };
+        if args.len() != arity {
+            return self.error("E0229", span, format!("`{name}` takes {arity} argument(s), found {}", args.len()));
+        }
+        if b == VecNew {
+            let Some(ty @ Type::Vec(_)) = expected else {
+                return self.error("E0260", span, "vec_new() needs a declared vec[T] type");
+            };
+            return Expr { ty: ty.clone(), span, kind: ExprKind::Builtin(b, Vec::new()) };
+        }
+        if b == HeapBytes {
+            return Expr { ty: Type::Int, span, kind: ExprKind::Builtin(b, Vec::new()) };
+        }
+        if b == TextNew {
+            let arg = self.expr(&args[0], Some(&Type::Str));
+            self.expect_type(&Type::Str, &arg.ty, arg.span);
+            return Expr { ty: Type::Text, span, kind: ExprKind::Builtin(b, vec![arg]) };
+        }
+        let receiver = self.expr(&args[0], None);
+        if !receiver.ty.is_heap() || !matches!(receiver.kind, ExprKind::Local(_)) {
+            return self.error("E0260", receiver.span, "heap operation needs a named vector or text owner");
+        }
+        if matches!(b, VecPush | VecSet | VecPop | HeapReserve | HeapClear | TextAppend | TextAppendText) {
+            self.require_mutable(&receiver, "mutate");
+        }
+        let elem = match &receiver.ty {
+            Type::Vec(elem) => Some((**elem).clone()),
+            _ => None,
+        };
+        if matches!(b, VecPush | VecGet | VecSet | VecPop) && elem.is_none() {
+            return self.error("E0260", receiver.span, "vector operation needs vec[T]");
+        }
+        if matches!(b, TextAppend | TextAppendText | TextEq) && receiver.ty != Type::Text {
+            return self.error("E0260", receiver.span, "text operation needs text");
+        }
+        let mut operands = Vec::new();
+        for (i, arg) in args.iter().enumerate().skip(1) {
+            let want = match (b, i) {
+                (VecPush, _) | (VecSet, 2) => elem.clone().unwrap_or(Type::Error),
+                (TextAppend | TextEq, _) => Type::Str,
+                (TextAppendText, _) => Type::Text,
+                _ => Type::Int,
+            };
+            let checked = self.expr(arg, Some(&want));
+            self.expect_type(&want, &checked.ty, checked.span);
+            if want.is_heap() && !matches!(checked.kind, ExprKind::Local(_)) {
+                return self.error("E0260", checked.span, "text source must be a named owner");
+            }
+            operands.push(checked);
+        }
+        let ty = match b {
+            VecGet | VecPop => elem.unwrap_or(Type::Error),
+            HeapCapacity => Type::Int,
+            TextEq => Type::Bool,
+            _ => Type::Unit,
+        };
+        operands.push(receiver);
+        Expr { ty, span, kind: ExprKind::Builtin(b, operands) }
     }
 
     fn call(&mut self, callee: &ast::Path, args: &[ast::Expr], expected: Option<&Type>, span: Span) -> Expr {
@@ -768,6 +881,19 @@ impl<'a> Checker<'a> {
                 "int" => Some(Builtin::ToInt),
                 "panic" => Some(Builtin::Panic),
                 "assert" => Some(Builtin::Assert),
+                "vec_new" => Some(Builtin::VecNew),
+                "vec_push" => Some(Builtin::VecPush),
+                "vec_get" => Some(Builtin::VecGet),
+                "vec_set" => Some(Builtin::VecSet),
+                "vec_pop" => Some(Builtin::VecPop),
+                "heap_reserve" => Some(Builtin::HeapReserve),
+                "heap_clear" => Some(Builtin::HeapClear),
+                "heap_capacity" => Some(Builtin::HeapCapacity),
+                "heap_bytes" => Some(Builtin::HeapBytes),
+                "text_new" => Some(Builtin::TextNew),
+                "text_append" => Some(Builtin::TextAppend),
+                "text_append_text" => Some(Builtin::TextAppendText),
+                "text_eq" => Some(Builtin::TextEq),
                 _ => None,
             };
             if let Some(b) = builtin {
@@ -882,6 +1008,9 @@ impl<'a> Checker<'a> {
     fn match_expr(&mut self, scrutinee: &ast::Expr, arms: &[ast::Arm], expected: Option<&Type>, span: Span) -> Expr {
         let mut scrutinee = self.expr(scrutinee, None);
         let ty = scrutinee.ty.clone();
+        if ty.is_heap() {
+            return self.error("E0260", span, "match on heap owners is not supported");
+        }
         let mut result: Option<Type> = expected.cloned();
         let mut out = Vec::new();
         let mut catch_all = false;

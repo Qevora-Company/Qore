@@ -58,7 +58,7 @@ features until the integration is validated.
 
 ## Scope
 
-The current compiler does not yet provide general memory management,
+The current compiler does not yet provide general memory management (scoped vectors and owned text are implemented),
 generic aggregates and trait bounds, traits, concurrency, a full dependency graph,
 package management, whole-language/compiler formal verification or GPU acceleration kernels.
 The finite-domain and full-width bitwise property provers cover only their documented subsets. See the language and interface
