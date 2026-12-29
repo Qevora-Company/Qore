@@ -97,12 +97,21 @@ impl Graph {
         let mut types = Vec::new();
         for def in &program.structs {
             let mut edges = Edges::new(program.structs.len());
-            for field in &def.fields { edges.ty(&field.ty); }
-            types.push(TypeNode { name: def.name.clone(), kind: "struct", words: def.words, uses_types: edges.types.into_iter().collect() });
+            for field in &def.fields {
+                edges.ty(&field.ty);
+            }
+            types.push(TypeNode {
+                name: def.name.clone(),
+                kind: "struct",
+                words: def.words,
+                uses_types: edges.types.into_iter().collect(),
+            });
         }
         for def in &program.enums {
             let mut edges = Edges::new(program.structs.len());
-            for field in def.variants.iter().flat_map(|v| &v.fields) { edges.ty(&field.0); }
+            for field in def.variants.iter().flat_map(|v| &v.fields) {
+                edges.ty(&field.0);
+            }
             types.push(TypeNode { name: def.name.clone(), kind: "enum", words: def.words, uses_types: edges.types.into_iter().collect() });
         }
         Self { files, entry: program.main, functions, types }
@@ -135,17 +144,15 @@ impl Graph {
         }
 
         let names = |ids: &[usize]| {
-            let mut result: Vec<_> = ids.iter().map(|&id| {
-                if id < offset { self.functions[id].name.clone() } else { self.types[id - offset].name.clone() }
-            }).collect();
+            let mut result: Vec<_> = ids
+                .iter()
+                .map(|&id| if id < offset { self.functions[id].name.clone() } else { self.types[id - offset].name.clone() })
+                .collect();
             result.sort_unstable();
             result
         };
-        let (direct_callers, direct_type_users) = if target < offset {
-            (names(&reverse[target]), Vec::new())
-        } else {
-            (Vec::new(), names(&reverse[target]))
-        };
+        let (direct_callers, direct_type_users) =
+            if target < offset { (names(&reverse[target]), Vec::new()) } else { (Vec::new(), names(&reverse[target])) };
         let mut seen = vec![false; reverse.len()];
         let mut pending = vec![target];
         seen[target] = true;
@@ -161,7 +168,6 @@ impl Graph {
         }
         Some(Impact { changed: symbol.to_string(), changed_kind, direct_callers, direct_type_users, affected: names(&affected) })
     }
-
 }
 
 pub fn graph(root: &Path) -> Result<Graph, Error> {
@@ -193,8 +199,12 @@ impl Edges {
 
     fn ty(&mut self, ty: &Type) {
         match ty {
-            Type::Struct(id) => { self.types.insert(*id); }
-            Type::Enum(id) => { self.types.insert(self.structs + id); }
+            Type::Struct(id) => {
+                self.types.insert(*id);
+            }
+            Type::Enum(id) => {
+                self.types.insert(self.structs + id);
+            }
             Type::Array(elem, _) | Type::Vec(elem) => self.ty(elem),
             _ => {}
         }
