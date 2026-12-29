@@ -371,10 +371,7 @@ mod tests {
         let Some(path) = std::env::var_os("QORE_TITAN_TEST_LIBRARY") else { return };
         // Odd dimensions, tile-boundary crossings, trained weights, checkpoint
         // roundtrip and the maximum supported shape all exercise distinct paths.
-        for config in [
-            crate::Config { vocab: 37, width: 17, context: 130 },
-            crate::Config { vocab: 512, width: 128, context: 256 },
-        ] {
+        for config in [crate::Config { vocab: 37, width: 17, context: 130 }, crate::Config { vocab: 512, width: 128, context: 256 }] {
             let mut model = crate::Model::new(config, 17).unwrap();
             {
                 let mut trainer = model.trainer();
@@ -403,5 +400,4 @@ mod tests {
             assert!(actual.iter().zip(expected).all(|(a, b)| (a - b).abs() <= 0.0005 * (1.0 + b.abs())));
         }
     }
-
 }

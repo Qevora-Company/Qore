@@ -302,8 +302,8 @@ fn infer_cuda(args: &[String]) -> Result<()> {
     let model = Model::from_json(&read(&args[2])?)?;
     let prompt = tokens(&args[3])?;
     let n = steps(args.get(4), 1, model.config().context)?;
-    if prompt.is_empty() || prompt.len().saturating_add(n - 1) > model.config().context ||
-        prompt.iter().any(|&t| t >= model.config().vocab) {
+    if prompt.is_empty() || prompt.len().saturating_add(n - 1) > model.config().context || prompt.iter().any(|&t| t >= model.config().vocab)
+    {
         return Err("invalid prompt or generation exceeds context".into());
     }
     let device = args.get(5).map_or(Ok(0), |v| v.parse::<i32>().map_err(|e| e.to_string()))?;
@@ -326,8 +326,11 @@ fn infer_cuda(args: &[String]) -> Result<()> {
             kernel_ms += f64::from(ms);
         }
     }
-    println!("{}", json!({"schema":1,"engine":"titan-cuda-genesis","device_index":device,
-        "generated_token_ids":generated,"kernel_ms":kernel_ms,"host_roundtrip_ms":start.elapsed().as_secs_f64()*1000.0}));
+    println!(
+        "{}",
+        json!({"schema":1,"engine":"titan-cuda-genesis","device_index":device,
+        "generated_token_ids":generated,"kernel_ms":kernel_ms,"host_roundtrip_ms":start.elapsed().as_secs_f64()*1000.0})
+    );
     Ok(())
 }
 
@@ -395,12 +398,15 @@ fn bench_model_cuda(args: &[String]) -> Result<()> {
         json!({"median_ms":median,"p95_ms":times[(95*times.len()).div_ceil(100)-1],
             "tokens_per_second":sequence.len() as f64*1000.0/median,"samples_ms":times})
     };
-    println!("{}", json!({"schema":1,"benchmark":"genesis_schema1_full_model_inference",
+    println!(
+        "{}",
+        json!({"schema":1,"benchmark":"genesis_schema1_full_model_inference",
         "full_model":true,"research_model":true,"device_index":device,"dtype":"f32",
         "config":model.config(),"parameters":model.parameters(),"tokens":sequence.len(),
         "repetitions":repetitions,"warmup":1,"upload_ms":upload_ms,"max_absolute_logit_error":max_error,
         "max_scaled_logit_error":worst_scaled_error,"top1_agreements":top1,
-        "cpu_cached":stats(cpu_ms),"gpu_host_roundtrip":stats(gpu_ms),"gpu_kernel":stats(kernel_ms)}));
+        "cpu_cached":stats(cpu_ms),"gpu_host_roundtrip":stats(gpu_ms),"gpu_kernel":stats(kernel_ms)})
+    );
     Ok(())
 }
 
