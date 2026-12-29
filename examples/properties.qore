@@ -25,6 +25,11 @@ fn false_property(x: int) -> bool {
     x * x == x
 }
 
+// Full-width symbolic proof includes the signed overflow boundary.
+fn checked_increment(x: int) -> bool {
+    x == 9223372036854775807 || x + 1 > x
+}
+
 fn main() {
     assert(parity(42, true))
     assert(triangular(10))

@@ -114,6 +114,7 @@ model or Veyra checkpoint compatibility is claimed.
 qore prove examples/properties.qore --symbol parity --min -128 --max 127
 qore prove examples/properties.qore --symbol triangular --min 0 --max 32
 qore prove examples/properties.qore --symbol xor_identity --all-bits
+qore prove examples/properties.qore --symbol checked_increment --symbolic
 ```
 
 The verifier exhaustively checks a finite domain of int/bool arguments using
@@ -121,6 +122,11 @@ the checked lowered IR. It returns a proof, counterexample, or an explicit
 unknown if a safety/resource/feature limit is reached. This is not a proof
 of the whole compiler. The all-bits mode also proves supported bitwise
 equalities over every 64-bit input using independent bit-position truth tables.
+The symbolic mode uses reduced ordered binary decision diagrams (ROBDDs) to
+prove supported checked arithmetic, signed comparisons, bitwise and shift
+expressions, boolean short-circuiting, branches and assertions across every
+64-bit input. Any counterexample is independently replayed in the lowered IR;
+unsupported syntax and resource exhaustion return unknown.
 Qore now supports native bitwise operations, signed
 checked-count shifts, compound bitwise assignments, and radix literals.
 

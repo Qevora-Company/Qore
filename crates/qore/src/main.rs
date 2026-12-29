@@ -15,7 +15,7 @@ const USAGE: &str = "usage:
   qore profile <file.qore> [--iterations <n>]
   qore session <file.qore> [--source]
   qore verify <file.qore>
-  qore prove <file.qore> --symbol <bool-property> [--min <int> --max <int> | --all-bits]
+  qore prove <file.qore> --symbol <bool-property> [--min <int> --max <int> | --all-bits | --symbolic]
   options: --message-format human|json, --help, --version";
 
 fn usage() -> Error {
@@ -51,6 +51,7 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
     let (mut budget, mut limit, mut iterations) = (None, None, None);
     let (mut min, mut max) = (None, None);
     let mut all_bits = false;
+    let mut symbolic = false;
     let mut source = false;
     while let Some(a) = args.next() {
         let string = |args: &mut std::iter::Skip<std::env::ArgsOs>| args.next().and_then(|s| s.into_string().ok()).ok_or_else(usage);
@@ -70,6 +71,7 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
             Some("--max") if max.is_none() => max = Some(string(&mut args)?.parse::<i64>().map_err(|_| usage())?),
             Some("--source") if !source => source = true,
             Some("--all-bits") if !all_bits => all_bits = true,
+            Some("--symbolic") if !symbolic => symbolic = true,
             Some("--message-format") => {
                 *format = match args.next().as_ref().and_then(|v| v.to_str()) {
                     Some("human") => MessageFormat::Human,
@@ -90,8 +92,9 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
         || (source && !matches!(command.as_str(), "context" | "session"))
         || (limit.is_some() && command != "search")
         || (iterations.is_some() && command != "profile")
-        || ((min.is_some() || max.is_some() || all_bits) && command != "prove")
-        || (all_bits && (min.is_some() || max.is_some()))
+        || ((min.is_some() || max.is_some() || all_bits || symbolic) && command != "prove")
+        || ((all_bits || symbolic) && (min.is_some() || max.is_some()))
+        || (all_bits && symbolic)
     {
         return Err(usage());
     }
@@ -102,6 +105,8 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
             let symbol = symbol.ok_or_else(usage)?;
             let report = if all_bits {
                 proof::prove_all_bits(&input, &symbol)?
+            } else if symbolic {
+                proof::prove_symbolic(&input, &symbol)?
             } else {
                 proof::prove(&input, &symbol, min.unwrap_or(proof::DEFAULT_MIN), max.unwrap_or(proof::DEFAULT_MAX))?
             };

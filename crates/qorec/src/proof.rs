@@ -398,3 +398,16 @@ pub fn prove_all_bits_program(program: &Program, symbol: &str) -> Result<Value, 
     report["expression_visits"] = json!(nodes);
     Ok(report)
 }
+
+mod symbolic;
+
+/// Exact full-width scalar verification using reduced ordered BDDs.
+/// The solver proves its documented checked-HIR fragment, not backend equivalence.
+pub fn prove_symbolic(root: &Path, symbol: &str) -> Result<Value, Error> {
+    let (program, map) = check(root)?;
+    prove_symbolic_program(&program, &map, symbol)
+}
+
+pub fn prove_symbolic_program(program: &Program, map: &SourceMap, symbol: &str) -> Result<Value, Error> {
+    symbolic::prove(program, map, symbol)
+}

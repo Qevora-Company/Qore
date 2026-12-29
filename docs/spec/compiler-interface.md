@@ -263,3 +263,35 @@ codegen checking remains a separate operation (`qore verify`).
 Type and constant dependency tracking, incremental or partial checking,
 parse-error recovery, grammar export for constrained decoding, and a language
 server. Request these here before building around their absence.
+
+
+### Full-width symbolic scalar verification
+
+`qore prove <file> --symbol <property> --symbolic` selects an exact reduced
+ordered binary decision diagram (ROBDD) model checker over all signed
+64-bit integer and boolean inputs. It is mutually exclusive with bounded
+ranges and `--all-bits`. The selected function must take by-value int/bool
+parameters and return bool. JSON schema 1 reports
+`method: "symbolic_robdd_hir"`, `domain`, `input_space_exponent`,
+`bdd_nodes`, `operations`, `status`, `counterexample`, `reason`, and
+`ir_replay`.
+
+The supported HIR fragment is immutable scalar bindings, scalar block/tail
+expressions, checked addition/subtraction/negation, bitwise operators, signed
+comparisons, left and arithmetic right shifts (including symbolic counts),
+boolean negation, short-circuit conjunction/disjunction, scalar if/else,
+and assertions in scalar blocks. Each symbolic word carries a trap predicate;
+the solver asks whether a false result **or** a reachable trap is satisfiable.
+Short-circuit and conditional evaluation mask traps in untaken expressions.
+A reduced zero root means no counterexample in the whole specified domain.
+A nonzero root yields a concrete witness, replayed by the independent
+bounded lowered-IR interpreter before returning `disproved`. If replay
+cannot confirm it, the result is `unknown`.
+
+Limits: 8 parameters, 128 local bindings, 200,000 BDD nodes, 2,000,000 charged
+operations, and expression depth 96. Parameter or local limits are input
+errors; exhausted search resources and unsupported syntax produce
+`unknown`, never a proof. Multiplication, division, remainder, calls,
+loops, mutation, heap operations, and foreign effects are not covered.
+This is relative to checked HIR semantics, not a machine-code or
+whole-compiler correctness theorem.
