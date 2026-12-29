@@ -6,7 +6,7 @@ use std::io::{Read, Write};
 use std::process::ExitCode;
 use std::time::Instant;
 
-const USAGE: &str = "qore-ai train <dataset.json> <new-checkpoint.json> [steps] [learning-rate]\nqore-ai infer <checkpoint.json> <comma-separated-token-ids> [steps]\nqore-ai bench <checkpoint.json> <comma-separated-token-ids>\nqore-ai bench-attention <context> [repetitions] [workers]\nqore-ai bench-q8 <context> [repetitions] [workers]\nqore-ai bench-cuda <trusted-libqore_titan.so> <context> [repetitions] [device]\nqore-ai infer-cuda <trusted-libqore_titan.so> <checkpoint.json> <token-ids> [steps] [device]\nqore-ai bench-model-cuda <trusted-libqore_titan.so> <checkpoint.json> <token-ids> [repetitions] [device]\nqore-ai qwen-logits <model-dir> <token-ids> [workers] [native|f32]\nqore-ai infer-qwen <model-dir> <token-ids> [steps] [workers] [native|f32]\nqore-ai bench-qwen <model-dir> <token-ids> [steps] [workers] [native|f32] [repetitions]";
+const USAGE: &str = "qore-ai train <dataset.json> <new-checkpoint.json> [steps] [learning-rate]\nqore-ai infer <checkpoint.json> <comma-separated-token-ids> [steps]\nqore-ai bench <checkpoint.json> <comma-separated-token-ids>\nqore-ai bench-attention <context> [repetitions] [workers]\nqore-ai bench-q8 <context> [repetitions] [workers]\nqore-ai bench-cuda <trusted-libqore_titan.so> <context> [repetitions] [device]\nqore-ai infer-cuda <trusted-libqore_titan.so> <checkpoint.json> <token-ids> [steps] [device]\nqore-ai bench-model-cuda <trusted-libqore_titan.so> <checkpoint.json> <token-ids> [repetitions] [device]\nqore-ai qwen-logits <model-dir> <token-ids> [workers] [native|f32]\nqore-ai infer-qwen <model-dir> <token-ids> [steps] [workers] [native|f32]\nqore-ai bench-qwen <model-dir> <token-ids> [steps] [workers] [native|f32] [repetitions]\nqore-ai qwen-session <model-dir> [context] [workers] [native|f32]";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -529,6 +529,14 @@ fn bench_qwen(args: &[String]) -> Result<()> {
     Ok(())
 }
 
+fn qwen_session(args: &[String]) -> Result<()> {
+    let context = steps(args.get(2), 2048, 4096)?;
+    let workers = steps(args.get(3), 4, 32)?;
+    let storage = qwen_storage(args.get(4))?;
+    let model = qore_neural::qwen::Model::load_with_storage(std::path::Path::new(&args[1]), storage)?;
+    qore_neural::qwen_session::serve(&model,workers,context,std::io::stdin().lock(),std::io::stdout().lock())
+}
+
 fn run() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     match (args.first().map(String::as_str), args.len()) {
@@ -536,6 +544,7 @@ fn run() -> Result<()> {
         (Some("qwen-logits"), 3..=5) => infer_qwen(&args, true),
         (Some("infer-qwen"), 3..=6) => infer_qwen(&args, false),
         (Some("bench-qwen"), 3..=7) => bench_qwen(&args),
+        (Some("qwen-session"), 2..=5) => qwen_session(&args),
         (Some("infer"), 3 | 4) => infer(&args),
         (Some("bench"), 3) => bench(&args),
         (Some("bench-attention"), 2..=4) => bench_attention(&args),

@@ -67,3 +67,35 @@ memory), one warm-up, repeated prefill times and steady decode times.
 `benchmarks/qwen_cpu_compare.py` accepts separately built old/new binaries,
 checks real-model parity across both storage modes and compares randomized
 fresh-process trials on the same machine.
+
+## Persistent agent and application sessions
+
+Start a local token-ID session that loads the model once:
+
+```sh
+target/release/qore-ai qwen-session /path/to/model 2048 4 native
+```
+
+Send one JSON object per line to standard input. Responses are flushed as
+one JSON object per line on standard output; the request ID is echoed.
+For example:
+
+```json
+{"id":1,"op":"stats"}
+{"id":2,"op":"append","tokens":[785,6722,315,14867,374]}
+{"id":3,"op":"generate","count":8}
+{"id":4,"op":"append","tokens":[13,198]}
+{"id":5,"op":"reset"}
+{"id":6,"op":"close"}
+```
+
+Append validates the entire token prefix before committing it. Generation
+uses greedy decoding, commits every generated token to the cache, and
+returns the next predicted token. Invalid input or exhausted context
+returns an error without changing previously committed tokens. Reset
+clears the context but retains weights and worker threads. Stats reports
+remaining positions, storage and resident parameter bytes. Request lines
+are bounded to 64 KiB and unknown operations/fields are rejected. Sessions
+are independent processes; there is no network listener, chat template,
+external tool execution, model training, or multi-user scheduling.
+Use the matching model tokenizer in the client to encode/decode text.

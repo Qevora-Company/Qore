@@ -217,7 +217,8 @@ The experimental dense Qwen3 CPU decoder loads real local BF16/F32
 Safetensors checkpoints and runs complete transformer inference, with
 persistent KV caches, lossless native BF16 matrix storage, reusable CPU
 worker threads and AVX2/scalar matrix-vector kernels.
-See [supported model scope and validation instructions](docs/qwen-inference.md).
+A persistent local JSONL inference session lets applications reuse weights
+and KV state across requests. See [supported model scope and validation instructions](docs/qwen-inference.md).
 The [full Qwen3-0.6B CPU report](benchmarks/results/qwen3-0.6b-full-cpu-20261229.json)
 records real checkpoint parity with PyTorch. This is not a claim of
 production-scale speed or GPU Qwen3 support.

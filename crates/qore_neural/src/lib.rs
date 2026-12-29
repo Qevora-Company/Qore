@@ -9,6 +9,7 @@ pub mod cuda;
 mod kernels;
 pub mod quantized;
 pub mod qwen;
+pub mod qwen_session;
 mod safetensors;
 
 /// CPU kernel selected at runtime for both f32 and Q8 attention.

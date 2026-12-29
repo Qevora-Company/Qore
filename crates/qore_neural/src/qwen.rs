@@ -377,6 +377,29 @@ impl Decoder<'_> {
     pub fn push(&mut self, token: usize) -> Result<Vec<f32>> {
         self.prefill(&[token])
     }
+    /// Generate tokens and retain every generated token in the KV cache.
+    /// A failed generation restores the original cache position.
+    pub fn generate_greedy(&mut self, next_logits: &[f32], count: usize) -> Result<(Vec<usize>, Vec<f32>)> {
+        if count == 0 || count > 128 || count > self.context-self.position
+            || next_logits.len() != self.model.vocab_size() || next_logits.iter().any(|x| !x.is_finite()) {
+            return Err("generation count, context, or logits invalid".into());
+        }
+        let initial = self.position;
+        let result = (|| {
+            let mut token = crate::greedy(next_logits)?;
+            let mut generated = Vec::with_capacity(count);
+            let mut next = Vec::new();
+            for _ in 0..count {
+                generated.push(token);
+                next = self.push(token)?;
+                token = crate::greedy(&next)?;
+            }
+            Ok((generated, next))
+        })();
+        if result.is_err() { self.truncate(initial); }
+        result
+    }
+
     fn truncate(&mut self, position: usize) {
         let stride = self.model.config.num_key_value_heads * self.model.config.head_dim;
         for cache in &mut self.cache {
@@ -554,6 +577,37 @@ mod tests {
             assert_eq!(native.decoder(2, 3).unwrap().prefill(prefix).unwrap(), expected);
             assert_eq!(expanded.decoder(2, 3).unwrap().prefill(prefix).unwrap(), expected);
         }
+        let requests = r#"{"id":1,"op":"stats"}
+{"id":2,"op":"generate","count":1}
+{"id":3,"op":"append","tokens":[1,4]}
+{"id":4,"op":"generate","count":1}
+{"id":5,"op":"append","tokens":[7]}
+{"id":6,"op":"generate","count":2}
+{"id":7,"op":"stats"}
+{"id":8,"op":"reset"}
+not JSON
+{"id":9,"op":"append","tokens":[1]}
+{"id":10,"op":"close"}
+{"id":11,"op":"stats"}
+"#;
+        let mut responses = Vec::new();
+        crate::qwen_session::serve(&native, 2, 4, requests.as_bytes(), &mut responses).unwrap();
+        let replies: Vec<serde_json::Value> = std::str::from_utf8(&responses).unwrap().lines()
+            .map(|line| serde_json::from_str(line).unwrap()).collect();
+        assert_eq!(replies.len(), 11);
+        assert_eq!(replies[0]["position"], 0);
+        assert_eq!(replies[1]["ok"], false);
+        assert_eq!(replies[2]["result"]["next_token"], 6);
+        assert_eq!(replies[3]["result"]["generated"], json!([6]));
+        assert_eq!(replies[3]["position"], 3);
+        assert_eq!(replies[4]["ok"], false);
+        assert_eq!(replies[4]["position"], 3);
+        assert_eq!(replies[5]["ok"], false);
+        assert_eq!(replies[6]["result"]["remaining"], 1);
+        assert_eq!(replies[7]["position"], 0);
+        assert_eq!(replies[8]["ok"], false);
+        assert_eq!(replies[9]["position"], 1);
+        assert_eq!(replies[10]["id"], 10);
         std::fs::remove_dir_all(dir).unwrap();
         let expected = [
             [-0.373137, 0.576721, -0.360908, -0.061153, -0.348680, -0.048924, -0.336451],
