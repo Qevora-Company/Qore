@@ -1,0 +1,9 @@
+// expect: E0402
+enum Maybe[T] { Some(T), None }
+fn main() {
+    let x = Maybe::[int]::Some(1)
+    match x {
+        Maybe::[bool]::Some(v) => print(v),
+        _ => print(0)
+    }
+}

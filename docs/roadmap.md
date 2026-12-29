@@ -28,7 +28,7 @@ owner must approve any stable release or merge once the checks are green.
 - Genesis/HyperEngine: independent one-block CPU next-token model, AdamW training, KV cache and numerical tests. No GPU or Veyra compatibility yet.
 
 - Bounded verification: exhaustive finite-domain IR property checking; counterexamples and unknown results.
-- Native monomorphization of explicit generic functions (primitive/nominal/fixed-array arguments), with per-instance ownership checks.
+- Native monomorphization of explicit generic functions and aggregate types (primitive/nominal/fixed-array arguments), with per-instance ownership checks.
 - Systems operators: bitwise operations, checked shift counts, radix literals.
 - Neural benchmarking: real CPU GQA kernel with up to 16K cached positions and f64 oracle; full-model endpoint benchmark harness (requires actual model). Q8 per-row quantized K/V storage with direct CPU decode and paired numerical/latency measurement.
 
@@ -59,7 +59,7 @@ features until the integration is validated.
 ## Scope
 
 The current compiler does not yet provide general memory management (scoped vectors and owned text are implemented),
-generic aggregates and trait bounds, traits, concurrency, a full dependency graph,
+trait bounds, traits, concurrency, a full dependency graph,
 package management, whole-language/compiler formal verification or GPU acceleration kernels.
 The finite-domain and full-width bitwise property provers cover only their documented subsets. See the language and interface
 specifications for what is supported today.

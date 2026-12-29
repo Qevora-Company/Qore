@@ -57,7 +57,7 @@ Variant patterns bind names or `_`; nested patterns are not supported yet.
   argument, and a borrowed variable cannot be moved. The check is per variable,
   so borrowing two different fields of one struct mutably is also rejected.
 
-## Generic functions
+## Generic functions and aggregate types
 
 ```qore
 fn choose[T](a: T, b: T, first: bool) -> T {
@@ -69,18 +69,37 @@ fn main() {
 ```
 
 Explicit type arguments use `::[...]`; declaration parameters use `[...]`.
-The compiler emits one concrete function for each distinct template/type-argument
+The compiler emits one concrete function or aggregate layout for each distinct template/type-argument
 tuple, checks its types and ownership, and resolves helper calls in the
 template's declaring module. Concrete types may be primitives, named structs
-or enums, or fixed arrays with constant lengths evaluated at the call site.
+or enums (including instantiated generic types), or fixed arrays with constant lengths evaluated at the call site.
 Reference arguments such as `T = &int` are not allowed, but `&T` and `&mut T`
 parameters are. Specializations are checked when instantiated; unused bodies
 are parsed but are not type-checked. A recursive call using the identical
 type arguments reuses its instance. Recursive type growth and specialization
-explosions are bounded (8 type parameters, 256 instances, 16 nested array
+explosions are bounded (8 type parameters, 256 instances, 16 nested type
 levels for type arguments, 4096-byte instance names, 8 MiB expanded source-span budget).
-No implicit generic inference, bounds/traits or generic aggregate declarations
-are implemented. See `examples/generics.qore`.
+Generic structs and enums have explicit arguments in types, literals, constructors,
+and match patterns. Unit variants use a zero-argument constructor in expressions.
+
+```qore
+struct Pair[T, U] { first: T, second: U }
+enum Maybe[T] { Some(T), None }
+fn main() {
+    let p: Pair[int, bool] = Pair::[int, bool] { first: 42, second: true }
+    let m = Maybe::[int]::Some(p.first)
+    match m {
+        Maybe::[int]::Some(v) => print(v)
+        Maybe::[int]::None => print(0)
+    }
+}
+```
+
+Specialized aggregate layouts are nominal and distinct across differing arguments.
+Nested applications and generic result enums work with existing `?` propagation.
+Recursive by-value layouts, heap-owner fields and reference type arguments are
+rejected. No implicit generic inference or trait bounds are implemented.
+See `examples/generics.qore` and `examples/generic_types.qore`.
 
 ## Errors
 
@@ -170,6 +189,6 @@ is single-threaded and is not formally verified.
 
 ## Not in 0.1
 
-General heap ownership (nested owners and owned arguments/returns), generic structs/enums, trait bounds, traits,
+General heap ownership (nested owners and owned arguments/returns), trait bounds and traits,
 closures, methods, `use`, other integer widths, C or Rust interop, concurrency,
 WebAssembly and cross-compilation.

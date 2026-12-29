@@ -6,14 +6,17 @@
 
 program     = { item } ;
 item        = [ "pub" ] ( function | struct | enum | const | module ) ;
-function    = "fn" IDENT [ "[" IDENT { "," IDENT } [ "," ] "]" ] "(" [ field { "," field } [ "," ] ] ")" [ "->" type ] block ;
-struct      = "struct" IDENT "{" [ field { "," field } [ "," ] ] "}" ;
-enum        = "enum" IDENT "{" [ variant { "," variant } [ "," ] ] "}" ;
+type_params = "[" IDENT { "," IDENT } [ "," ] "]" ;
+type_args   = "[" type { "," type } [ "," ] "]" ;
+expr_path   = path [ "::" type_args [ "::" IDENT ] ] ;
+function    = "fn" IDENT [ type_params ] "(" [ field { "," field } [ "," ] ] ")" [ "->" type ] block ;
+struct      = "struct" IDENT [ type_params ] "{" [ field { "," field } [ "," ] ] "}" ;
+enum        = "enum" IDENT [ type_params ] "{" [ variant { "," variant } [ "," ] ] "}" ;
 variant     = IDENT [ "(" type { "," type } [ "," ] ")" ] ;
 const       = "const" IDENT ":" type "=" expr end ;
 module      = "mod" IDENT ( "{" { item } "}" | end ) ;
 field       = IDENT ":" type ;
-type        = "&" [ "mut" ] type | "[" type ";" expr "]" | "vec" "[" type "]" | path ;
+type        = "&" [ "mut" ] type | "[" type ";" expr "]" | "vec" "[" type "]" | path [ type_args ] ;
 path        = IDENT { "::" IDENT } ;
 
 block       = "{" { statement } [ expr ] "}" ;
@@ -44,8 +47,8 @@ unary       = ( "-" | "!" | "~" | "&" [ "mut" ] ) unary | postfix ;
 postfix     = primary { "." IDENT | "[" expr "]" | "?" } ;
 primary     = INT | FLOAT | STRING | "true" | "false"
             | path
-            | path [ "::" "[" type { "," type } [ "," ] "]" ] "(" [ expr { "," expr } [ "," ] ] ")"
-            | path "{" [ IDENT ":" expr { "," IDENT ":" expr } [ "," ] ] "}"
+            | expr_path "(" [ expr { "," expr } [ "," ] ] ")"
+            | expr_path "{" [ IDENT ":" expr { "," IDENT ":" expr } [ "," ] ] "}"
             | "[" [ expr { "," expr } [ "," ] ] "]"
             | "[" expr ";" expr "]"
             | "(" expr ")"
@@ -55,7 +58,7 @@ primary     = INT | FLOAT | STRING | "true" | "false"
 if          = "if" expr block [ "else" ( if | block ) ] ;
 match       = "match" expr "{" { pattern "=>" expr [ "," ] } "}" ;
 pattern     = "_" | IDENT | [ "-" ] INT | STRING | "true" | "false"
-            | path [ "(" pattern { "," pattern } ")" ] ;
+            | expr_path [ "(" pattern { "," pattern } ")" ] ;
 
 IDENT       = ( letter | "_" ) { letter | digit | "_" } ;      (* ASCII *)
 INT         = digit { digit | "_" } | "0x" hex-digit { hex-digit | "_" }

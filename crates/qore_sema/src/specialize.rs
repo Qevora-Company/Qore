@@ -1,4 +1,4 @@
-//! Explicit generic functions lowered to ordinary monomorphic AST functions.
+//! Explicit generic functions and aggregates lowered to ordinary monomorphic AST items.
 //! Resolve type arguments in the caller, retain the template's lexical scope,
 //! and check the resulting functions using the ordinary ownership/type checker.
 
@@ -22,8 +22,16 @@ fn error(span: Span, message: impl Into<String>) -> Diagnostic {
     Diagnostic::new("E0250", span, message)
 }
 
+fn params(item: &Item) -> &[Ident] {
+    match &item.kind {
+        ItemKind::Function(f) => &f.type_params,
+        ItemKind::Struct { type_params, .. } | ItemKind::Enum { type_params, .. } => type_params,
+        _ => &[],
+    }
+}
+
 fn generic(item: &Item) -> bool {
-    matches!(&item.kind, ItemKind::Function(f) if !f.type_params.is_empty())
+    !params(item).is_empty()
 }
 
 fn contains_templates(items: &[Item]) -> bool {
@@ -40,19 +48,19 @@ pub fn expand(root: &[Item]) -> Result<Option<Vec<Item>>, Vec<Diagnostic>> {
     if !errors.is_empty() {
         return Err(errors);
     }
-    for decl in &items.functions {
-        let ItemKind::Function(f) = &decl.item.kind else { unreachable!() };
-        if f.type_params.is_empty() {
+    for decl in items.functions.iter().chain(&items.structs).chain(&items.enums) {
+        let type_params = params(decl.item);
+        if type_params.is_empty() {
             continue;
         }
-        if decl.name == "main" || f.type_params.len() > MAX_TYPE_PARAMS {
+        if (decl.name == "main" && matches!(&decl.item.kind, ItemKind::Function(_))) || type_params.len() > MAX_TYPE_PARAMS {
             return Err(vec![error(
                 decl.item.name.span,
-                "main cannot be generic; generic functions support at most eight type parameters",
+                "main cannot be generic; generic declarations support at most eight type parameters",
             )]);
         }
         let mut seen = HashSet::new();
-        for param in &f.type_params {
+        for param in type_params {
             if RESERVED.contains(&param.name.as_str()) || !seen.insert(&param.name) {
                 return Err(vec![error(param.span, "reserved or duplicate type parameter")]);
             }
@@ -69,8 +77,7 @@ pub fn expand(root: &[Item]) -> Result<Option<Vec<Item>>, Vec<Diagnostic>> {
     let mut out = root.to_vec();
     expander.rewrite_items("", &mut out).map_err(|d| vec![d])?;
     while let Some((module, mut item, subst)) = expander.queue.pop_front() {
-        let ItemKind::Function(f) = &mut item.kind else { unreachable!() };
-        expander.function(&module, f, &subst).map_err(|d| vec![d])?;
+        expander.rewrite_item(&module, &mut item, &subst).map_err(|d| vec![d])?;
         expander.generated.entry(module).or_default().push(item);
     }
     attach("", &mut out, &mut expander.generated);
@@ -102,7 +109,7 @@ fn absolute(module: &str, name: &str, span: Span) -> Path {
 struct Expander<'a> {
     items: Items<'a>,
     consts: Consts,
-    seen: HashSet<(usize, Vec<String>)>,
+    seen: HashSet<String>,
     queue: VecDeque<(String, Item, Subst)>,
     generated: BTreeMap<String, Vec<Item>>,
     generated_bytes: usize,
@@ -112,23 +119,52 @@ impl Expander<'_> {
     fn rewrite_items(&mut self, module: &str, items: &mut Vec<Item>) -> R<()> {
         items.retain(|i| !generic(i));
         for item in items {
-            match &mut item.kind {
-                ItemKind::Function(f) => self.function(module, f, &Subst::new())?,
-                ItemKind::Module { items: Some(body) } => self.rewrite_items(&crate::items::qualify(module, &item.name.name), body)?,
-                _ => {}
-            }
+            self.rewrite_item(module, item, &Subst::new())?;
         }
         Ok(())
     }
 
-    fn function(&mut self, module: &str, f: &mut Function, subst: &Subst) -> R<()> {
-        for p in &mut f.params {
-            substitute(&mut p.ty, subst);
+    fn rewrite_item(&mut self, module: &str, item: &mut Item, subst: &Subst) -> R<()> {
+        match &mut item.kind {
+            ItemKind::Function(f) => {
+                for p in &mut f.params {
+                    self.rewrite_type(module, &mut p.ty, subst)?;
+                }
+                if let Some(t) = &mut f.ret {
+                    self.rewrite_type(module, t, subst)?;
+                }
+                self.block(module, &mut f.body, subst)?;
+            }
+            ItemKind::Struct { fields, .. } => {
+                for f in fields { self.rewrite_type(module, &mut f.ty, subst)?; }
+            }
+            ItemKind::Enum { variants, .. } => {
+                for v in variants {
+                    for t in &mut v.fields { self.rewrite_type(module, t, subst)?; }
+                }
+            }
+            ItemKind::Const { ty, value } => {
+                self.rewrite_type(module, ty, subst)?;
+                self.expr(module, value, subst)?;
+            }
+            ItemKind::Module { items: Some(body) } => self.rewrite_items(&crate::items::qualify(module, &item.name.name), body)?,
+            ItemKind::Module { items: None } => {}
         }
-        if let Some(t) = &mut f.ret {
-            substitute(t, subst);
+        Ok(())
+    }
+
+    fn rewrite_type(&mut self, module: &str, ty: &mut TypeExpr, subst: &Subst) -> R<()> {
+        substitute(ty, subst);
+        self.normalize_type(module, ty)
+    }
+
+    fn normalize_type(&mut self, module: &str, ty: &mut TypeExpr) -> R<()> {
+        match ty {
+            TypeExpr::Apply { .. } => *ty = self.concrete(module, ty, 0)?.0,
+            TypeExpr::Array { elem, .. } | TypeExpr::Vec { elem, .. } | TypeExpr::Ref { inner: elem, .. } => self.normalize_type(module, elem)?,
+            TypeExpr::Path(_) => {}
         }
-        self.block(module, &mut f.body, subst)
+        Ok(())
     }
 
     // Normalize concrete type arguments at their call site and evaluate array
@@ -139,6 +175,9 @@ impl Expander<'_> {
         }
         match t {
             TypeExpr::Path(p) => {
+                if p.segments.first().is_some_and(|seg| seg.name.is_empty()) && self.seen.contains(&p.text()) {
+                    return Ok((t.clone(), p.text()));
+                }
                 if let [only] = p.segments.as_slice() {
                     if matches!(only.name.as_str(), "int" | "float" | "bool" | "str" | "text") {
                         return Ok((t.clone(), only.name.clone()));
@@ -149,7 +188,20 @@ impl Expander<'_> {
                     Some(SymbolKind::Enum(id)) => &self.items.enums[id],
                     _ => return Err(error(p.span, format!("unknown generic type argument `{}`", p.text()))),
                 };
+                if generic(decl.item) {
+                    return Err(error(p.span, "generic type requires explicit arguments"));
+                }
                 Ok((TypeExpr::Path(absolute(&decl.module, &decl.item.name.name, p.span)), decl.name.clone()))
+            }
+            TypeExpr::Apply { path, args, .. } => {
+                let symbol = self.items.resolve(module, &path.segments)?;
+                let (template, owner) = match symbol {
+                    Some(SymbolKind::Struct(id)) => (self.items.structs[id].item, self.items.structs[id].module.clone()),
+                    Some(SymbolKind::Enum(id)) => (self.items.enums[id].item, self.items.enums[id].module.clone()),
+                    _ => return Err(error(path.span, "type arguments require a generic struct or enum")),
+                };
+                let (path, key) = self.instantiate(module, template, &owner, args.clone(), &Subst::new(), depth + 1, path.span)?;
+                Ok((TypeExpr::Path(path), key))
             }
             TypeExpr::Array { elem, len, span } => {
                 let (elem, key) = self.concrete(module, elem, depth + 1)?;
@@ -168,50 +220,84 @@ impl Expander<'_> {
         }
     }
 
-    fn call(&mut self, module: &str, callee: &mut Path, type_args: &mut Vec<TypeExpr>, subst: &Subst) -> R<()> {
-        let Some(SymbolKind::Function(id)) = self.items.resolve(module, &callee.segments)? else {
-            if type_args.is_empty() {
-                return Ok(());
-            }
-            return Err(error(callee.span, "type arguments require a generic function"));
-        };
-        let decl = &self.items.functions[id];
-        let template = decl.item;
-        let ItemKind::Function(f) = &template.kind else { unreachable!() };
-        if f.type_params.is_empty() && type_args.is_empty() {
-            return Ok(());
+    #[allow(clippy::too_many_arguments)]
+    fn instantiate(&mut self, module: &str, template: &Item, owner: &str, args: Vec<TypeExpr>, subst: &Subst, depth: usize, span: Span) -> R<(Path, String)> {
+        let type_params = params(template);
+        if type_params.len() != args.len() || args.is_empty() {
+            return Err(error(span, format!("`{}` needs {} explicit type argument(s)", template.name.name, type_params.len())));
         }
-        if f.type_params.len() != type_args.len() || type_args.is_empty() {
-            return Err(error(callee.span, format!("`{}` needs {} explicit type argument(s)", decl.name, f.type_params.len())));
-        }
-        let owner = decl.module.clone();
         let mut bindings = Subst::new();
         let mut keys = Vec::new();
-        for (param, mut ty) in f.type_params.iter().zip(std::mem::take(type_args)) {
+        for (param, mut ty) in type_params.iter().zip(args) {
             substitute(&mut ty, subst);
-            let (ty, key) = self.concrete(module, &ty, 0)?;
+            let (ty, key) = self.concrete(module, &ty, depth)?;
             bindings.insert(param.name.clone(), ty);
             keys.push(key);
         }
         let name = format!("{}[{}]", template.name.name, keys.join(","));
-        if name.len() > MAX_KEY_BYTES {
-            return Err(error(callee.span, "generic specialization name exceeds size limit"));
+        let key = crate::items::qualify(owner, &name);
+        if key.len() > MAX_KEY_BYTES {
+            return Err(error(span, "generic specialization name exceeds size limit"));
         }
-        if self.seen.insert((id, keys)) {
+        if self.seen.insert(key.clone()) {
             if self.seen.len() > MAX_INSTANCES {
-                return Err(error(callee.span, "generic specialization limit exceeded"));
+                return Err(error(span, "generic specialization limit exceeded"));
             }
-            self.generated_bytes = self.generated_bytes.saturating_add(f.body.span.end.saturating_sub(template.name.span.start) as usize);
+            let end = match &template.kind {
+                ItemKind::Function(f) => f.body.span.end,
+                ItemKind::Struct { fields, .. } => fields.last().map_or(template.name.span.end, |f| f.ty.span().end),
+                ItemKind::Enum { variants, .. } => variants.last().map_or(template.name.span.end, |v| v.fields.last().map_or(v.name.span.end, |t| t.span().end)),
+                _ => unreachable!(),
+            };
+            self.generated_bytes = self.generated_bytes.saturating_add(end.saturating_sub(template.name.span.start) as usize);
             if self.generated_bytes > MAX_GENERATED_BYTES {
-                return Err(error(callee.span, "generic expansion exceeds source-size budget"));
+                return Err(error(span, "generic expansion exceeds source-size budget"));
             }
             let mut item = template.clone();
             item.name.name = name.clone();
-            let ItemKind::Function(f) = &mut item.kind else { unreachable!() };
-            f.type_params.clear();
-            self.queue.push_back((owner.clone(), item, bindings));
+            match &mut item.kind {
+                ItemKind::Function(f) => f.type_params.clear(),
+                ItemKind::Struct { type_params, .. } | ItemKind::Enum { type_params, .. } => type_params.clear(),
+                _ => unreachable!(),
+            }
+            self.queue.push_back((owner.to_string(), item, bindings));
         }
-        *callee = absolute(&owner, &name, callee.span);
+        Ok((absolute(owner, &name, span), key))
+    }
+
+    fn variant_path(&mut self, module: &str, path: &mut Path, type_args: &mut Vec<TypeExpr>, subst: &Subst) -> R<()> {
+        let Some((variant, prefix)) = path.segments.split_last() else { unreachable!() };
+        let Some(SymbolKind::Enum(id)) = self.items.resolve(module, prefix)? else {
+            return Err(error(path.span, "type arguments require a generic enum variant"));
+        };
+        let variant = variant.clone();
+        let decl = &self.items.enums[id];
+        let (template, owner) = (decl.item, decl.module.clone());
+        let (mut specialized, _) = self.instantiate(module, template, &owner, std::mem::take(type_args), subst, 0, path.span)?;
+        specialized.segments.push(variant);
+        *path = specialized;
+        Ok(())
+    }
+
+    fn call(&mut self, module: &str, callee: &mut Path, type_args: &mut Vec<TypeExpr>, subst: &Subst) -> R<()> {
+        if let Some(SymbolKind::Function(id)) = self.items.resolve(module, &callee.segments)? {
+            let decl = &self.items.functions[id];
+            let (template, owner) = (decl.item, decl.module.clone());
+            if !generic(template) && type_args.is_empty() { return Ok(()); }
+            *callee = self.instantiate(module, template, &owner, std::mem::take(type_args), subst, 0, callee.span)?.0;
+        } else if !type_args.is_empty() {
+            self.variant_path(module, callee, type_args, subst)?;
+        }
+        Ok(())
+    }
+
+    fn pattern(&mut self, module: &str, p: &mut Pattern, subst: &Subst) -> R<()> {
+        if let PatternKind::Variant { path, type_args, fields } = &mut p.kind {
+            if !type_args.is_empty() {
+                self.variant_path(module, path, type_args, subst)?;
+            }
+            for f in fields { self.pattern(module, f, subst)?; }
+        }
         Ok(())
     }
 
@@ -220,7 +306,7 @@ impl Expander<'_> {
             match &mut s.kind {
                 StmtKind::Let { ty, init, .. } => {
                     if let Some(t) = ty {
-                        substitute(t, subst);
+                        self.rewrite_type(module, t, subst)?;
                     }
                     self.expr(module, init, subst)?;
                 }
@@ -263,7 +349,15 @@ impl Expander<'_> {
                 self.expr(module, a, subst)?;
                 self.expr(module, b, subst)?;
             }
-            ExprKind::Struct { fields, .. } => {
+            ExprKind::Struct { path, type_args, fields } => {
+                if !type_args.is_empty() {
+                    let Some(SymbolKind::Struct(id)) = self.items.resolve(module, &path.segments)? else {
+                        return Err(error(path.span, "type arguments require a generic struct"));
+                    };
+                    let decl = &self.items.structs[id];
+                    let (template, owner) = (decl.item, decl.module.clone());
+                    *path = self.instantiate(module, template, &owner, std::mem::take(type_args), subst, 0, path.span)?.0;
+                }
                 for (_, v) in fields {
                     self.expr(module, v, subst)?;
                 }
@@ -283,6 +377,7 @@ impl Expander<'_> {
             ExprKind::Match { scrutinee, arms } => {
                 self.expr(module, scrutinee, subst)?;
                 for arm in arms {
+                    self.pattern(module, &mut arm.pattern, subst)?;
                     self.expr(module, &mut arm.body, subst)?;
                 }
             }
@@ -303,5 +398,8 @@ fn substitute(ty: &mut TypeExpr, subst: &Subst) {
             }
         }
         TypeExpr::Array { elem, .. } | TypeExpr::Vec { elem, .. } | TypeExpr::Ref { inner: elem, .. } => substitute(elem, subst),
+        TypeExpr::Apply { args, .. } => {
+            for t in args { substitute(t, subst); }
+        }
     }
 }

@@ -149,6 +149,10 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
+            ast::TypeExpr::Apply { span, .. } => {
+                self.error("E0250", *span, "type arguments require a generic struct or enum");
+                Type::Error
+            }
             ast::TypeExpr::Vec { elem, span } => {
                 let elem = self.resolve_type(module, elem);
                 if !matches!(elem, Type::Int | Type::Float | Type::Bool | Type::Str | Type::Error) {
@@ -193,7 +197,7 @@ impl<'a> Checker<'a> {
                 let d = &self.items.structs[id];
                 (d.module.clone(), d.name.clone(), d.item)
             };
-            let ast::ItemKind::Struct { fields } = &item.kind else { continue };
+            let ast::ItemKind::Struct { fields, .. } = &item.kind else { continue };
             let mut seen = HashSet::new();
             let mut defs = Vec::new();
             for f in fields {
@@ -201,7 +205,9 @@ impl<'a> Checker<'a> {
                     self.error("E0202", f.name.span, format!("duplicate field `{}`", f.name.name));
                 }
                 let ty = self.resolve_type(&module, &f.ty);
-                if ty.is_heap() { self.error("E0260", f.ty.span(), "heap owners cannot be stored in structs"); }
+                if ty.is_heap() {
+                    self.error("E0260", f.ty.span(), "heap owners cannot be stored in structs");
+                }
                 defs.push(FieldDef { name: f.name.name.clone(), public: true, ty, offset: 0 });
             }
             self.program.structs.push(StructDef { name, fields: defs, words: 0 });
@@ -212,18 +218,24 @@ impl<'a> Checker<'a> {
                 let d = &self.items.enums[id];
                 (d.module.clone(), d.name.clone(), d.item)
             };
-            let ast::ItemKind::Enum { variants } = &item.kind else { continue };
+            let ast::ItemKind::Enum { variants, .. } = &item.kind else { continue };
             let mut seen = HashSet::new();
             let mut defs = Vec::new();
             for v in variants {
                 if !seen.insert(&v.name.name) {
                     self.error("E0202", v.name.span, format!("duplicate variant `{}`", v.name.name));
                 }
-                let fields = v.fields.iter().map(|t| {
-                    let ty = self.resolve_type(&module, t);
-                    if ty.is_heap() { self.error("E0260", t.span(), "heap owners cannot be stored in enums"); }
-                    (ty, 0)
-                }).collect();
+                let fields = v
+                    .fields
+                    .iter()
+                    .map(|t| {
+                        let ty = self.resolve_type(&module, t);
+                        if ty.is_heap() {
+                            self.error("E0260", t.span(), "heap owners cannot be stored in enums");
+                        }
+                        (ty, 0)
+                    })
+                    .collect();
                 defs.push(VariantDef { name: v.name.name.clone(), fields });
             }
             if defs.is_empty() {
@@ -403,7 +415,9 @@ impl<'a> Checker<'a> {
                 if target.ty != Type::Error {
                     self.require_mutable(&target, "assign to");
                 }
-                if target.ty.is_heap() && !matches!(target.kind, ExprKind::Local(id) if !matches!(self.locals[id].kind, LocalKind::Ref { .. })) {
+                if target.ty.is_heap()
+                    && !matches!(target.kind, ExprKind::Local(id) if !matches!(self.locals[id].kind, LocalKind::Ref { .. }))
+                {
                     self.error("E0260", target.span, "a borrowed heap owner cannot be rebound; mutate its contents instead");
                 }
                 let value = self.value(value, Some(&target.ty));
@@ -509,7 +523,9 @@ impl<'a> Checker<'a> {
                 }
             }
         }
-        if out.ty.is_heap() && !matches!(out.kind, ExprKind::Move(_) | ExprKind::Builtin(Builtin::VecNew | Builtin::TextNew | Builtin::Clone, _)) {
+        if out.ty.is_heap()
+            && !matches!(out.kind, ExprKind::Move(_) | ExprKind::Builtin(Builtin::VecNew | Builtin::TextNew | Builtin::Clone, _))
+        {
             return self.error("E0260", out.span, "heap values must be moved or constructed directly in a local binding or assignment");
         }
         out
@@ -553,7 +569,10 @@ impl<'a> Checker<'a> {
                 }
                 self.call(callee, args, expected, span)
             }
-            ast::ExprKind::Struct { path, fields } => self.struct_lit(path, fields, span),
+            ast::ExprKind::Struct { path, type_args, fields } => {
+                if !type_args.is_empty() { return self.error("E0250", span, "type arguments require a generic struct"); }
+                self.struct_lit(path, fields, span)
+            }
             ast::ExprKind::Array(elems) => {
                 let mut elem_ty = match expected {
                     Some(Type::Array(t, _)) => Some((**t).clone()),
@@ -748,9 +767,22 @@ impl<'a> Checker<'a> {
     }
 
     fn builtin(&mut self, b: Builtin, name: &str, args: &[ast::Expr], expected: Option<&Type>, span: Span) -> Expr {
-        if matches!(b, Builtin::VecNew | Builtin::HeapBytes | Builtin::VecPush | Builtin::VecGet | Builtin::VecSet | Builtin::VecPop |
-            Builtin::HeapReserve | Builtin::HeapClear | Builtin::HeapCapacity | Builtin::TextNew | Builtin::TextAppend |
-            Builtin::TextAppendText | Builtin::TextEq) {
+        if matches!(
+            b,
+            Builtin::VecNew
+                | Builtin::HeapBytes
+                | Builtin::VecPush
+                | Builtin::VecGet
+                | Builtin::VecSet
+                | Builtin::VecPop
+                | Builtin::HeapReserve
+                | Builtin::HeapClear
+                | Builtin::HeapCapacity
+                | Builtin::TextNew
+                | Builtin::TextAppend
+                | Builtin::TextAppendText
+                | Builtin::TextEq
+        ) {
             return self.heap_builtin(b, name, args, expected, span);
         }
         if args.len() != 1 {
@@ -1107,7 +1139,11 @@ impl<'a> Checker<'a> {
             ast::PatternKind::Bool(v) if *ty == Type::Bool => Pattern::Bool(*v),
             ast::PatternKind::Str(v) if *ty == Type::Str => Pattern::Str(v.clone()),
             ast::PatternKind::Bool(_) | ast::PatternKind::Str(_) => mismatch(self),
-            ast::PatternKind::Variant { path, fields } => {
+            ast::PatternKind::Variant { path, type_args, fields } => {
+                if !type_args.is_empty() {
+                    self.error("E0250", p.span, "type arguments require a generic enum");
+                    return Pattern::Any;
+                }
                 let Some((id, tag)) = self.variant(path) else { return mismatch(self) };
                 if *ty != Type::Enum(id) {
                     return mismatch(self);

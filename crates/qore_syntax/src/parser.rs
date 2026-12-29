@@ -138,15 +138,7 @@ impl Parser {
         let public = self.eat("pub");
         let item = if self.eat("fn") {
             let name = self.ident()?;
-            let type_params = if self.eat("[") {
-                let params = self.list("]", |p| p.ident())?;
-                if params.is_empty() {
-                    return Err(self.error("expected at least one type parameter"));
-                }
-                params
-            } else {
-                Vec::new()
-            };
+            let type_params = self.type_params()?;
             self.expect("(")?;
             let params = self.list(")", |p| p.field())?;
             let ret = if self.eat("->") { Some(self.type_expr()?) } else { None };
@@ -154,18 +146,20 @@ impl Parser {
             Item { public, name, kind: ItemKind::Function(Function { type_params, params, ret, body }) }
         } else if self.eat("struct") {
             let name = self.ident()?;
+            let type_params = self.type_params()?;
             self.expect("{")?;
             let fields = self.list("}", |p| p.field())?;
-            Item { public, name, kind: ItemKind::Struct { fields } }
+            Item { public, name, kind: ItemKind::Struct { type_params, fields } }
         } else if self.eat("enum") {
             let name = self.ident()?;
+            let type_params = self.type_params()?;
             self.expect("{")?;
             let variants = self.list("}", |p| {
                 let name = p.ident()?;
                 let fields = if p.eat("(") { p.list(")", |p| p.type_expr())? } else { Vec::new() };
                 Ok(Variant { name, fields })
             })?;
-            Item { public, name, kind: ItemKind::Enum { variants } }
+            Item { public, name, kind: ItemKind::Enum { type_params, variants } }
         } else if self.eat("const") {
             let name = self.ident()?;
             self.expect(":")?;
@@ -193,6 +187,27 @@ impl Parser {
         };
         self.depth -= 1;
         Ok(item)
+    }
+
+    fn type_params(&mut self) -> PResult<Vec<Ident>> {
+        if !self.eat("[") { return Ok(Vec::new()); }
+        let params = self.list("]", |p| p.ident())?;
+        if params.is_empty() { return Err(self.error("expected at least one type parameter")); }
+        Ok(params)
+    }
+
+    // Explicit expression arguments follow a path; a generic enum may then
+    // select its variant. Preserve both until specialization.
+    fn expression_type_args(&mut self, path: &mut Path) -> PResult<Vec<TypeExpr>> {
+        if !self.eat("::") { return Ok(Vec::new()); }
+        self.expect("[")?;
+        let args = self.list("]", |p| p.type_expr())?;
+        if args.is_empty() { return Err(self.error("expected type arguments")); }
+        if self.eat("::") {
+            path.segments.push(self.ident()?);
+            path.span = path.span.to(self.prev_span());
+        }
+        Ok(args)
     }
 
     fn field(&mut self) -> PResult<Field> {
@@ -223,6 +238,10 @@ impl Parser {
                 let elem = Box::new(self.type_expr()?);
                 self.expect("]")?;
                 TypeExpr::Vec { elem, span: start.to(self.prev_span()) }
+            } else if self.eat("[") {
+                let args = self.list("]", |p| p.type_expr())?;
+                if args.is_empty() { return Err(self.error("expected type arguments")); }
+                TypeExpr::Apply { path, args, span: start.to(self.prev_span()) }
             } else {
                 TypeExpr::Path(path)
             }
@@ -512,20 +531,8 @@ impl Parser {
                 }
             }
             TokenKind::Ident(_) => {
-                let path = self.path()?;
-                let type_args = if self.eat("::") {
-                    self.expect("[")?;
-                    let args = self.list("]", |p| p.type_expr())?;
-                    if args.is_empty() {
-                        return Err(self.error("expected type arguments"));
-                    }
-                    if !self.is("(") || !self.continues() {
-                        return Err(self.error("expected a function call after type arguments"));
-                    }
-                    args
-                } else {
-                    Vec::new()
-                };
+                let mut path = self.path()?;
+                let type_args = self.expression_type_args(&mut path)?;
                 if self.is("(") && self.continues() {
                     self.bump();
                     let args = self.list(")", |p| p.expr())?;
@@ -537,7 +544,9 @@ impl Parser {
                         p.expect(":")?;
                         Ok((name, p.expr()?))
                     })?;
-                    ExprKind::Struct { path, fields }
+                    ExprKind::Struct { path, type_args, fields }
+                } else if !type_args.is_empty() {
+                    return Err(self.error("expected a call or struct literal after type arguments"));
                 } else {
                     ExprKind::Path(path)
                 }
@@ -600,12 +609,13 @@ impl Parser {
                 PatternKind::Wildcard
             }
             TokenKind::Ident(_) => {
-                let path = self.path()?;
+                let mut path = self.path()?;
+                let type_args = self.expression_type_args(&mut path)?;
                 if self.eat("(") {
                     let fields = self.list(")", |p| p.pattern())?;
-                    PatternKind::Variant { path, fields }
-                } else if path.segments.len() > 1 {
-                    PatternKind::Variant { path, fields: Vec::new() }
+                    PatternKind::Variant { path, type_args, fields }
+                } else if path.segments.len() > 1 || !type_args.is_empty() {
+                    PatternKind::Variant { path, type_args, fields: Vec::new() }
                 } else {
                     PatternKind::Binding(path.segments[0].clone())
                 }

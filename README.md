@@ -41,7 +41,7 @@ is still needed to link executables. They are CI artifacts, not stable releases.
 Functions, recursion, constants, `let`/`var`, checked arithmetic, `if`, `while`,
 `loop`, `for`, exhaustive `match`, structs, enums with payloads, fixed arrays,
 string literals, modules, `?` error propagation, move checking, `&`/`&mut`
-parameters, explicit generic functions with native monomorphization, and JSON diagnostics, AST, HIR, IR and a semantic function graph.
+parameters, explicit generic functions, structs and enums with native monomorphization, and JSON diagnostics, AST, HIR, IR and a semantic function graph.
 
 The scoped heap preview supports typed growable vectors and mutable UTF-8
 text, automatic lexical cleanup and explicit cloning. Run

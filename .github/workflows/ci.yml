@@ -36,6 +36,10 @@ jobs:
         run: |
           cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer -g tools/test_heap_runtime.c -o heap-runtime-test
           ASAN_OPTIONS=detect_leaks=1 ./heap-runtime-test
+          printf '#!/bin/sh\nexec cc -fsanitize=address,undefined -fno-omit-frame-pointer "$@"\n' > "$RUNNER_TEMP/qore-sanitized-cc"
+          chmod +x "$RUNNER_TEMP/qore-sanitized-cc"
+          QORE_CC="$RUNNER_TEMP/qore-sanitized-cc" cargo run --locked -p qorec -- crates/qorec/tests/programs/heap_lifetimes.qore -o heap-sanitized
+          ASAN_OPTIONS=detect_leaks=1 ./heap-sanitized
       - name: Compile and run a native executable
         shell: bash
         run: |
@@ -59,6 +63,7 @@ jobs:
           test "$(./qore$ext run examples/hello.qore | tr -d '\r')" = "Hello from Qore!"
           ./qore$ext run examples/generics.qore
           ./qore$ext run examples/heap.qore
+          ./qore$ext run examples/generic_types.qore
           ./qore$ext context examples/tour.qore --symbol digit --budget-bytes 1024 > context.json
           ./qore$ext profile examples/hello.qore --iterations 1 > profile.json
           ./qore$ext verify examples/hello.qore

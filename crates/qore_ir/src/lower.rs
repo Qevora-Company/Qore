@@ -67,7 +67,18 @@ fn reg_type(program: &hir::Program, ty: &Type) -> RegType {
 impl<'a> Builder<'a> {
     fn function(program: &'a hir::Program, sources: &'a SourceMap, strings: &'a mut Strings, f: &hir::Function) -> Function {
         let out = Function { name: f.name.clone(), params: Vec::new(), ret: None, regs: Vec::new(), slots: Vec::new(), blocks: Vec::new() };
-        let mut b = Builder { program, sources, strings, out, current: 0, homes: Vec::new(), loops: Vec::new(), owned: Vec::new(), scopes: Vec::new(), result_pointer: None };
+        let mut b = Builder {
+            program,
+            sources,
+            strings,
+            out,
+            current: 0,
+            homes: Vec::new(),
+            loops: Vec::new(),
+            owned: Vec::new(),
+            scopes: Vec::new(),
+            result_pointer: None,
+        };
         b.current = b.block();
         if program.is_aggregate(&f.ret) {
             let r = b.param(RegType::I64);
@@ -242,10 +253,14 @@ impl<'a> Builder<'a> {
     // ----- statements -----
 
     fn block_into(&mut self, b: &hir::Block, dst: Option<Reg>) {
-        let owners = b.stmts.iter().filter_map(|s| match s {
-            Stmt::Let(id, _) if self.owned[*id] => Some(*id),
-            _ => None,
-        }).collect();
+        let owners = b
+            .stmts
+            .iter()
+            .filter_map(|s| match s {
+                Stmt::Let(id, _) if self.owned[*id] => Some(*id),
+                _ => None,
+            })
+            .collect();
         self.scopes.push(owners);
         for s in &b.stmts {
             self.stmt(s);
@@ -612,9 +627,19 @@ impl<'a> Builder<'a> {
 
     fn builtin(&mut self, builtin: Builtin, args: &[hir::Expr], e: &hir::Expr) -> Option<Reg> {
         match builtin {
-            Builtin::VecNew | Builtin::HeapBytes | Builtin::VecPush | Builtin::VecGet | Builtin::VecSet | Builtin::VecPop |
-            Builtin::HeapReserve | Builtin::HeapClear | Builtin::HeapCapacity | Builtin::TextNew | Builtin::TextAppend |
-            Builtin::TextAppendText | Builtin::TextEq => return self.heap_builtin(builtin, args, e),
+            Builtin::VecNew
+            | Builtin::HeapBytes
+            | Builtin::VecPush
+            | Builtin::VecGet
+            | Builtin::VecSet
+            | Builtin::VecPop
+            | Builtin::HeapReserve
+            | Builtin::HeapClear
+            | Builtin::HeapCapacity
+            | Builtin::TextNew
+            | Builtin::TextAppend
+            | Builtin::TextAppendText
+            | Builtin::TextEq => return self.heap_builtin(builtin, args, e),
             _ => {}
         }
         let arg = &args[0];

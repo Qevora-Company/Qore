@@ -1,0 +1,52 @@
+// Concrete native layouts shared across equivalent explicit instantiations.
+mod containers {
+    pub struct Pair[T, U] { first: T, second: U }
+    pub enum Maybe[T] { Some(T), None }
+    pub enum Outcome[T, E] { Ok(T), Err(E) }
+
+    pub fn first[T, U](p: Pair[T, U]) -> T { p.first }
+    pub fn wrap[T](x: T) -> Maybe[T] { Maybe::[T]::Some(x) }
+    pub fn read_or[T](value: Maybe[T], fallback: T) -> T {
+        match value {
+            Maybe::[T]::Some(x) => x
+            Maybe::[T]::None => fallback
+        }
+    }
+}
+struct Box[T] { value: T }
+const COUNT: int = 2 + 1
+fn identity[T](x: T) -> T { x }
+
+fn validated(x: int) -> containers::Outcome[int, str] {
+    if x >= 0 { containers::Outcome::[int, str]::Ok(x) }
+    else { containers::Outcome::[int, str]::Err("negative") }
+}
+fn twice(x: int) -> containers::Outcome[int, str] {
+    let y = validated(x)?
+    containers::Outcome::[int, str]::Ok(y * 2)
+}
+
+fn main() {
+    let p: containers::Pair[int, bool] = containers::Pair::[int, bool] { first: 42, second: true }
+    assert(p.second)
+    assert(containers::first::[int, bool](p) == 42)
+    let b: Box[containers::Pair[str, int]] = Box::[containers::Pair[str, int]] {
+        value: containers::Pair::[str, int] { first: "Qore", second: 7 }
+    }
+    let b2 = identity::[Box[containers::Pair[str, int]]](b)
+    assert(b2.value.first == "Qore")
+    assert(b2.value.second == 7)
+    let a: Box[[int; COUNT]] = Box::[[int; 3]] { value: [1, 2, 3] }
+    assert(a.value[2] == 3)
+    assert(containers::read_or::[int](containers::wrap::[int](8), 0) == 8)
+    assert(containers::read_or::[str](containers::Maybe::[str]::None(), "empty") == "empty")
+    match twice(21) {
+        containers::Outcome::[int, str]::Ok(x) => assert(x == 42),
+        containers::Outcome::[int, str]::Err(_) => panic("unexpected error")
+    }
+    match twice(-1) {
+        containers::Outcome::[int, str]::Ok(_) => panic("unexpected success"),
+        containers::Outcome::[int, str]::Err(e) => assert(e == "negative")
+    }
+    print("generic aggregate specializations passed")
+}

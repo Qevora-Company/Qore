@@ -66,11 +66,11 @@ stack slots measured in 8-byte words, basic blocks with one terminator. Each
 register is assigned once and its definition dominates its uses. Block 0 is the
 entry. See `crates/qore_ir/src/lib.rs`.
 
-AST schema 3 adds vector type expressions; HIR and IR schema 2 add owned heap types and runtime operations. AST schema 2 introduced `Function.type_params` and `Call.type_args` arrays.
+AST schema 4 adds generic aggregate type parameters, applied type expressions and explicit type arguments on struct literals and enum patterns. AST schema 3 added vector type expressions; HIR and IR schema 2 add owned heap types and runtime operations. AST schema 2 introduced `Function.type_params` and `Call.type_args` arrays.
 AST output shows the source templates; HIR/IR and function graph show concrete
 instances, with names such as `math::identity[int]`. Multiple instances share
 the original template source span; context source excerpts point to the template.
-Unused generic templates are not in checked HIR. Clients should use resolved
+Unused generic function and aggregate templates are not in checked HIR. Clients should use resolved
 instance names exactly rather than splitting on punctuation inside type arguments.
 
 ## Synapse: function graph and change impact (schema 1)

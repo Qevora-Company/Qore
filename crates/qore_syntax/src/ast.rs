@@ -3,7 +3,7 @@
 use qore_diag::Span;
 use serde::Serialize;
 
-pub const AST_SCHEMA_VERSION: u32 = 3;
+pub const AST_SCHEMA_VERSION: u32 = 4;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Ident {
@@ -34,9 +34,11 @@ pub struct Item {
 pub enum ItemKind {
     Function(Function),
     Struct {
+        type_params: Vec<Ident>,
         fields: Vec<Field>,
     },
     Enum {
+        type_params: Vec<Ident>,
         variants: Vec<Variant>,
     },
     Const {
@@ -75,13 +77,14 @@ pub enum TypeExpr {
     Array { elem: Box<TypeExpr>, len: Box<Expr>, span: Span },
     Ref { mutable: bool, inner: Box<TypeExpr>, span: Span },
     Vec { elem: Box<TypeExpr>, span: Span },
+    Apply { path: Path, args: Vec<TypeExpr>, span: Span },
 }
 
 impl TypeExpr {
     pub fn span(&self) -> Span {
         match self {
             TypeExpr::Path(p) => p.span,
-            TypeExpr::Array { span, .. } | TypeExpr::Ref { span, .. } | TypeExpr::Vec { span, .. } => *span,
+            TypeExpr::Array { span, .. } | TypeExpr::Ref { span, .. } | TypeExpr::Vec { span, .. } | TypeExpr::Apply { span, .. } => *span,
         }
     }
 }
@@ -158,7 +161,7 @@ pub enum ExprKind {
     Unary(UnOp, Box<Expr>),
     Binary(BinOp, Box<Expr>, Box<Expr>),
     Call { callee: Path, type_args: Vec<TypeExpr>, args: Vec<Expr> },
-    Struct { path: Path, fields: Vec<(Ident, Expr)> },
+    Struct { path: Path, type_args: Vec<TypeExpr>, fields: Vec<(Ident, Expr)> },
     Array(Vec<Expr>),
     Repeat { value: Box<Expr>, len: Box<Expr> },
     Field(Box<Expr>, Ident),
@@ -195,6 +198,7 @@ pub enum PatternKind {
     Binding(Ident),
     Variant {
         path: Path,
+        type_args: Vec<TypeExpr>,
         fields: Vec<Pattern>,
     },
 }

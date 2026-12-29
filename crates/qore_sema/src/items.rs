@@ -5,7 +5,34 @@ use qore_diag::{Diagnostic, Span};
 use qore_syntax::ast;
 use std::collections::HashMap;
 
-pub const RESERVED: &[&str] = &["int", "float", "bool", "str", "print", "write", "len", "clone", "panic", "assert", "vec", "text", "vec_new", "vec_push", "vec_get", "vec_set", "vec_pop", "heap_reserve", "heap_clear", "heap_capacity", "heap_bytes", "text_new", "text_append", "text_append_text", "text_eq", "_"];
+pub const RESERVED: &[&str] = &[
+    "int",
+    "float",
+    "bool",
+    "str",
+    "print",
+    "write",
+    "len",
+    "clone",
+    "panic",
+    "assert",
+    "vec",
+    "text",
+    "vec_new",
+    "vec_push",
+    "vec_get",
+    "vec_set",
+    "vec_pop",
+    "heap_reserve",
+    "heap_clear",
+    "heap_capacity",
+    "heap_bytes",
+    "text_new",
+    "text_append",
+    "text_append_text",
+    "text_eq",
+    "_",
+];
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SymbolKind {
