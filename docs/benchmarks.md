@@ -214,3 +214,18 @@ are reported explicitly, never replaced by another language.
   Qwen3 inference, not a result from the layer-0 test.
 
 Original run: [Kaggle notebook](https://www.kaggle.com/code/qevora/qore-rust-blood-and-real-qwen-benchmarks).
+
+### Blood retry with Clang installed
+
+[Archived report](../benchmarks/results/qore-rust-blood-clang-20261229.json)
+and [Kaggle notebook](https://www.kaggle.com/code/qevora/qore-rust-blood-native-retry).
+All three compilers built and returned the expected checksums.
+
+| Workload | Qore median ms | Rust median ms | Blood median ms |
+|---|---:|---:|---:|
+| LCG, 8M | 57.653 | 43.731 | 41.393 |
+| GCD, 1.5M | 358.195 | 204.106 | 204.627 |
+
+These are two exploratory integer workloads on one shared CPU VM, not a
+claim about language-wide performance. Linker defaults differ across
+compilers, so executable file sizes are not an equivalent strip/link test.

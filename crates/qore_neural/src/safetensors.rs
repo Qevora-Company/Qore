@@ -2,7 +2,10 @@
 //! The entire header and its contiguous ranges are validated before weights
 //! are read. Tensor data is converted in small chunks into resident f32.
 use crate::Result;
-use serde::{de::{MapAccess, Visitor}, Deserialize, Deserializer};
+use serde::{
+    de::{MapAccess, Visitor},
+    Deserialize, Deserializer,
+};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::File;
@@ -23,7 +26,10 @@ enum Dtype {
 
 impl Dtype {
     fn bytes(self) -> usize {
-        match self { Self::F32 => 4, Self::Bf16 => 2 }
+        match self {
+            Self::F32 => 4,
+            Self::Bf16 => 2,
+        }
     }
 }
 
@@ -73,7 +79,9 @@ fn elements(shape: &[usize]) -> Result<usize> {
     if shape.len() > 8 || shape.contains(&0) {
         return Err("unsupported empty or high-rank tensor".into());
     }
-    shape.iter().try_fold(1usize, |n, &d| n.checked_mul(d).filter(|&x| x <= MAX_ELEMENTS).ok_or_else(|| "tensor exceeds element limit".into()))
+    shape
+        .iter()
+        .try_fold(1usize, |n, &d| n.checked_mul(d).filter(|&x| x <= MAX_ELEMENTS).ok_or_else(|| "tensor exceeds element limit".into()))
 }
 
 pub(crate) struct Reader {
@@ -142,7 +150,9 @@ impl Reader {
             self.file.read_exact(&mut buffer[..take]).map_err(|e| e.to_string())?;
             match info.dtype {
                 Dtype::F32 => out.extend(buffer[..take].as_chunks::<4>().0.iter().map(|&x| f32::from_le_bytes(x))),
-                Dtype::Bf16 => out.extend(buffer[..take].as_chunks::<2>().0.iter().map(|&x| f32::from_bits(u32::from(u16::from_le_bytes(x)) << 16))),
+                Dtype::Bf16 => {
+                    out.extend(buffer[..take].as_chunks::<2>().0.iter().map(|&x| f32::from_bits(u32::from(u16::from_le_bytes(x)) << 16)))
+                }
             }
             remaining -= take;
         }
@@ -177,7 +187,11 @@ mod tests {
         bytes.extend_from_slice(&1.25f32.to_le_bytes());
         bytes.extend_from_slice(&(-2.0f32).to_le_bytes());
         bytes.extend_from_slice(&0x3fc0u16.to_le_bytes());
-        fixture(&p, r#"{"a":{"dtype":"F32","shape":[2],"data_offsets":[0,8]},"b":{"dtype":"BF16","shape":[1],"data_offsets":[8,10]}}"#, &bytes);
+        fixture(
+            &p,
+            r#"{"a":{"dtype":"F32","shape":[2],"data_offsets":[0,8]},"b":{"dtype":"BF16","shape":[1],"data_offsets":[8,10]}}"#,
+            &bytes,
+        );
         let mut reader = Reader::open(&p).unwrap();
         assert_eq!(reader.tensor("a", &[2]).unwrap(), vec![1.25, -2.0]);
         assert_eq!(reader.tensor("b", &[1]).unwrap(), vec![1.5]);

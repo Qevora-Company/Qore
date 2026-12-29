@@ -425,29 +425,37 @@ fn infer_qwen(args: &[String], logits_only: bool) -> Result<()> {
     let count = if logits_only { 1 } else { steps(args.get(3), 8, 128)? };
     let worker_arg = if logits_only { 3 } else { 4 };
     let workers = steps(args.get(worker_arg), 1, 32)?;
-    let context = prefix.len().checked_add(count-1).filter(|&n| n <= 4096).ok_or("Qwen context limit exceeded")?;
+    let context = prefix.len().checked_add(count - 1).filter(|&n| n <= 4096).ok_or("Qwen context limit exceeded")?;
     let begin = Instant::now();
     let model = qore_neural::qwen::Model::load(std::path::Path::new(&args[1]))?;
-    let load_ms = begin.elapsed().as_secs_f64()*1000.0;
+    let load_ms = begin.elapsed().as_secs_f64() * 1000.0;
     let mut decoder = model.decoder(workers, context)?;
     let start = Instant::now();
     let mut logits = decoder.prefill(&prefix)?;
-    let prefill_ms = start.elapsed().as_secs_f64()*1000.0;
+    let prefill_ms = start.elapsed().as_secs_f64() * 1000.0;
     if logits_only {
-        println!("{}", json!({"parameters":model.parameters(),"vocab":model.vocab_size(),
+        println!(
+            "{}",
+            json!({"parameters":model.parameters(),"vocab":model.vocab_size(),
             "load_ms":load_ms,"prefill_ms":prefill_ms,"tokens":prefix,"workers":workers,
-            "kernel":qore_neural::attention_kernel(),"logits":logits}));
+            "kernel":qore_neural::attention_kernel(),"logits":logits})
+        );
     } else {
         let start = Instant::now();
         let mut generated = Vec::new();
         for i in 0..count {
             let token = greedy(&logits)?;
             generated.push(token);
-            if i+1 < count { logits = decoder.push(token)?; }
+            if i + 1 < count {
+                logits = decoder.push(token)?;
+            }
         }
-        println!("{}", json!({"parameters":model.parameters(),"load_ms":load_ms,"prefill_ms":prefill_ms,
+        println!(
+            "{}",
+            json!({"parameters":model.parameters(),"load_ms":load_ms,"prefill_ms":prefill_ms,
             "decode_ms":start.elapsed().as_secs_f64()*1000.0,"tokens":prefix,"generated":generated,
-            "workers":workers,"kernel":qore_neural::attention_kernel()}));
+            "workers":workers,"kernel":qore_neural::attention_kernel()})
+        );
     }
     Ok(())
 }
@@ -456,7 +464,7 @@ fn run() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     match (args.first().map(String::as_str), args.len()) {
         (Some("train"), 3..=5) => train(&args),
-        (Some("qwen-logits"), 3|4) => infer_qwen(&args, true),
+        (Some("qwen-logits"), 3 | 4) => infer_qwen(&args, true),
         (Some("infer-qwen"), 3..=5) => infer_qwen(&args, false),
         (Some("infer"), 3 | 4) => infer(&args),
         (Some("bench"), 3) => bench(&args),
