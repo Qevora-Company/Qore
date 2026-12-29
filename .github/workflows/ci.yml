@@ -40,6 +40,8 @@ jobs:
           chmod +x "$RUNNER_TEMP/qore-sanitized-cc"
           QORE_CC="$RUNNER_TEMP/qore-sanitized-cc" cargo run --locked -p qorec -- crates/qorec/tests/programs/heap_lifetimes.qore -o heap-sanitized
           ASAN_OPTIONS=detect_leaks=1 ./heap-sanitized
+          QORE_CC="$RUNNER_TEMP/qore-sanitized-cc" cargo run --locked -p qorec -- crates/qorec/tests/programs/heap_transfer.qore -o heap-transfer-sanitized
+          ASAN_OPTIONS=detect_leaks=1 ./heap-transfer-sanitized
       - name: Compile and run a native executable
         shell: bash
         run: |
@@ -66,6 +68,7 @@ jobs:
           test "$(./qore$ext run examples/hello.qore | tr -d '\r')" = "Hello from Qore!"
           ./qore$ext run examples/generics.qore
           ./qore$ext run examples/heap.qore
+          ./qore$ext run examples/heap_transfer.qore
           ./qore$ext run examples/generic_types.qore
           ./qore$ext impact examples/tour.qore --symbol Point > type-impact.json
           python -c 'import json; d=json.load(open("type-impact.json")); assert d["schema"]==2 and "main" in d["impact"]["affected"]'

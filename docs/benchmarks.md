@@ -116,3 +116,24 @@ The extreme-score stress case showed much larger Q8 quantization error
 Q8 is not universally faster or accurate enough for all models.
 This is not a comparison with optimized Rust or PyTorch and does not establish
 end-to-end model throughput, model quality, GPU training, or multi-GPU scaling.
+
+### Rust integration benchmark
+
+A separate [hardware notebook](https://www.kaggle.com/code/qevora/qore-titan-rust-integration),
+version 1, built pinned commit `380563beb95cf43081825cd905ff75a755f09e7a`,
+passed the opt-in Rust GPU oracle test and ran the Rust CLI on the same seeded
+Qore inputs on CPU and GPU. [Full raw results](../benchmarks/results/titan-rust-t4-20261229.json)
+include hardware, compiler, CPU AVX2 dispatch, 15 samples per workload,
+f64 correctness error, and Q8 storage and latency.
+
+| Context | CPU FP32 (1 worker) | CPU FP32 (4 workers) | GPU FP32 round-trip | GPU Q8 round-trip |
+|---:|---:|---:|---:|---:|
+| 512 | 0.798 ms | 0.627 ms | 0.071 ms | 0.076 ms |
+| 4096 | 10.270 ms | 4.852 ms | 0.233 ms | 0.242 ms |
+| 16384 | 49.893 ms | 22.529 ms | 1.074 ms | 1.303 ms |
+
+At 16K, FP32 GPU decode took about 21x less time than the four-worker
+Qore CPU implementation on this machine. Q8 reduced K/V payload storage
+by 74.2%, but its GPU round-trip was slower than FP32. Device 0 is a Tesla
+T4; no multi-GPU scaling is claimed. These are single-layer synthetic
+decode benchmarks with resident K/V caches, not complete-model throughput.

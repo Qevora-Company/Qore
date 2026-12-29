@@ -55,9 +55,17 @@ impl Cache {
     #[cfg(target_os = "linux")]
     pub unsafe fn cuda(&self, library: &std::path::Path, device: i32) -> Result<crate::cuda::CudaCache> {
         unsafe {
-            crate::cuda::CudaCache::upload(library, self.shape, crate::cuda::Storage::Q8 {
-                keys: &self.keys.values, values: &self.values.values, key_scales: &self.keys.scales, value_scales: &self.values.scales,
-            }, device)
+            crate::cuda::CudaCache::upload(
+                library,
+                self.shape,
+                crate::cuda::Storage::Q8 {
+                    keys: &self.keys.values,
+                    values: &self.values.values,
+                    key_scales: &self.keys.scales,
+                    value_scales: &self.values.scales,
+                },
+                device,
+            )
         }
     }
 

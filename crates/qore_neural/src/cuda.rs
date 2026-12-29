@@ -11,7 +11,18 @@ use std::rc::Rc;
 type Abi = unsafe extern "C" fn() -> c_int;
 type LastError = unsafe extern "C" fn() -> *const c_char;
 type Create = unsafe extern "C" fn(
-    c_int, c_int, c_int, c_int, c_int, c_int, *const c_void, *const c_void, usize, *const f32, *const f32, usize,
+    c_int,
+    c_int,
+    c_int,
+    c_int,
+    c_int,
+    c_int,
+    *const c_void,
+    *const c_void,
+    usize,
+    *const f32,
+    *const f32,
+    usize,
 ) -> *mut c_void;
 type Decode = unsafe extern "C" fn(*mut c_void, *const f32, usize, *mut f32, usize, *mut f32) -> c_int;
 type Destroy = unsafe extern "C" fn(*mut c_void);
@@ -30,7 +41,11 @@ impl Library {
     fn error() -> String {
         unsafe {
             let p = dlerror();
-            if p.is_null() { "dynamic loader error".into() } else { CStr::from_ptr(p).to_string_lossy().into_owned() }
+            if p.is_null() {
+                "dynamic loader error".into()
+            } else {
+                CStr::from_ptr(p).to_string_lossy().into_owned()
+            }
         }
     }
 
@@ -53,7 +68,9 @@ impl Library {
 
 impl Drop for Library {
     fn drop(&mut self) {
-        unsafe { dlclose(self.0.as_ptr()); }
+        unsafe {
+            dlclose(self.0.as_ptr());
+        }
     }
 }
 
@@ -91,7 +108,11 @@ impl Api {
     fn error(&self) -> String {
         unsafe {
             let p = (self.error)();
-            if p.is_null() { "Titan CUDA operation failed".into() } else { CStr::from_ptr(p).to_string_lossy().into_owned() }
+            if p.is_null() {
+                "Titan CUDA operation failed".into()
+            } else {
+                CStr::from_ptr(p).to_string_lossy().into_owned()
+            }
         }
     }
 }
@@ -117,15 +138,44 @@ impl CudaCache {
     pub(crate) unsafe fn upload(path: &Path, shape: Shape, storage: Storage<'_>, device: i32) -> Result<Self> {
         let api = unsafe { Api::load(path)? };
         let (k, v, count, ks, vs, scales, quant, bytes) = match storage {
-            Storage::F32(k, v) => (k.as_ptr().cast(), v.as_ptr().cast(), k.len(), ptr::null(), ptr::null(), 0, 0, std::mem::size_of_val(k) + std::mem::size_of_val(v)),
+            Storage::F32(k, v) => (
+                k.as_ptr().cast(),
+                v.as_ptr().cast(),
+                k.len(),
+                ptr::null(),
+                ptr::null(),
+                0,
+                0,
+                std::mem::size_of_val(k) + std::mem::size_of_val(v),
+            ),
             Storage::Q8 { keys, values, key_scales, value_scales } => (
-                keys.as_ptr().cast(), values.as_ptr().cast(), keys.len(), key_scales.as_ptr(), value_scales.as_ptr(),
-                key_scales.len(), 1, keys.len() + values.len() + std::mem::size_of_val(key_scales) + std::mem::size_of_val(value_scales),
+                keys.as_ptr().cast(),
+                values.as_ptr().cast(),
+                keys.len(),
+                key_scales.as_ptr(),
+                value_scales.as_ptr(),
+                key_scales.len(),
+                1,
+                keys.len() + values.len() + std::mem::size_of_val(key_scales) + std::mem::size_of_val(value_scales),
             ),
         };
         // Shapes and buffer lengths originate only from validated CPU caches.
-        let handle = unsafe { (api.create)(shape.query_heads as i32, shape.kv_heads as i32, shape.context as i32, shape.head_dim as i32,
-            device, quant, k, v, count, ks, vs, scales) };
+        let handle = unsafe {
+            (api.create)(
+                shape.query_heads as i32,
+                shape.kv_heads as i32,
+                shape.context as i32,
+                shape.head_dim as i32,
+                device,
+                quant,
+                k,
+                v,
+                count,
+                ks,
+                vs,
+                scales,
+            )
+        };
         let handle = NonNull::new(handle).ok_or_else(|| api.error())?;
         Ok(Self { api, handle, query_len: shape.query_heads * shape.head_dim, bytes, _thread_local: PhantomData })
     }

@@ -283,9 +283,12 @@ fn bench_cuda(args: &[String]) -> Result<()> {
         results.push(json!({"dtype":if q8 {"q8"} else {"f32"},"kv_bytes":cache.kv_bytes(),"creation_ms":creation_ms,
             "max_absolute_error_vs_f64":error,"kernel":stats(kernel),"host_roundtrip":stats(roundtrip)}));
     }
-    println!("{}", json!({"schema":1,"benchmark":"qore_titan_cuda_split_gqa","device_index":device,
+    println!(
+        "{}",
+        json!({"schema":1,"benchmark":"qore_titan_cuda_split_gqa","device_index":device,
         "query_heads":shape.query_heads,"kv_heads":shape.kv_heads,"head_dim":shape.head_dim,"context":context,
-        "repetitions":repetitions,"warmup":4,"results":results,"full_model":false}));
+        "repetitions":repetitions,"warmup":4,"results":results,"full_model":false})
+    );
     Ok(())
 }
 

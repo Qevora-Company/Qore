@@ -277,15 +277,9 @@ impl<'a> Checker<'a> {
                     ast::TypeExpr::Ref { mutable, inner, .. } => (self.resolve_type(&module, inner), LocalKind::Ref { mutable: *mutable }),
                     other => (self.resolve_type(&module, other), LocalKind::Let),
                 };
-                if ty.is_heap() && !matches!(kind, LocalKind::Ref { .. }) {
-                    self.error("E0260", p.ty.span(), "heap owners must be passed by & or &mut");
-                }
                 params.push((ty, kind));
             }
             let ret = f.ret.as_ref().map_or(Type::Unit, |t| self.resolve_type(&module, t));
-            if ret.is_heap() {
-                self.error("E0260", item.name.span, "heap owners cannot be returned yet");
-            }
             // Array types built from large elements bypass `layout`.
             for ty in params.iter().map(|p| &p.0).chain([&ret]) {
                 self.check_size(ty, item.name.span);
@@ -524,9 +518,10 @@ impl<'a> Checker<'a> {
             }
         }
         if out.ty.is_heap()
-            && !matches!(out.kind, ExprKind::Move(_) | ExprKind::Builtin(Builtin::VecNew | Builtin::TextNew | Builtin::Clone, _))
+            && !matches!(out.kind, ExprKind::Move(_) | ExprKind::Call(..) | ExprKind::If { .. } | ExprKind::Match { .. }
+                | ExprKind::Block(_) | ExprKind::Builtin(Builtin::VecNew | Builtin::TextNew | Builtin::Clone, _))
         {
-            return self.error("E0260", out.span, "heap values must be moved or constructed directly in a local binding or assignment");
+            return self.error("E0260", out.span, "heap values must be moved, constructed or returned as owned values");
         }
         out
     }

@@ -9,6 +9,7 @@ const SEEDS: &[&str] = &[
     include_str!("programs/modules.qore"),
     include_str!("programs/generics.qore"),
     include_str!("programs/heap.qore"),
+    include_str!("programs/heap_transfer.qore"),
     include_str!("programs/generic_types.qore"),
 ];
 

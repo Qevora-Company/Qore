@@ -19,6 +19,14 @@ enum Home {
     Pointer(Reg),
 }
 
+#[derive(Clone, Copy)]
+enum Owner {
+    Local(usize),
+    // An argument evaluated before the rest of a call. A later argument can
+    // return, break, continue or propagate an error before ownership transfers.
+    Pending(Reg),
+}
+
 #[derive(Default)]
 struct Strings {
     list: Vec<String>,
@@ -52,7 +60,7 @@ struct Builder<'a> {
     /// (break target, continue target, enclosing scope depth)
     loops: Vec<(BlockId, BlockId, usize)>,
     owned: Vec<bool>,
-    scopes: Vec<Vec<usize>>,
+    scopes: Vec<Vec<Owner>>,
     result_pointer: Option<Reg>,
 }
 
@@ -109,17 +117,21 @@ impl<'a> Builder<'a> {
         }
         // Nullable owner slots are initialized once, even when their lexical
         // declarations lie in an untaken branch. Moving clears the source slot.
-        for id in 0..b.owned.len() {
+        for id in f.params..b.owned.len() {
             if b.owned[id] {
                 let addr = b.local_addr(id);
                 let zero = b.int(0);
                 b.emit(Inst::Store { addr, offset: 0, value: zero });
             }
         }
+        // By-value parameters arrived initialized; their callee-owned slots
+        // outlive the function body and must also be dropped on every exit.
+        b.scopes.push((0..f.params).filter(|&id| b.owned[id]).map(Owner::Local).collect());
         // The function body behaves like `return <body>`.
         match b.result_pointer {
             Some(dst) => {
                 b.block_into(&f.body, Some(dst));
+                b.drop_scopes(0);
                 b.terminate(Terminator::Return(None));
             }
             None => {
@@ -132,6 +144,7 @@ impl<'a> Builder<'a> {
                     b.block_into(&f.body, None);
                     None
                 };
+                b.drop_scopes(0);
                 b.terminate(Terminator::Return(value));
             }
         }
@@ -257,7 +270,7 @@ impl<'a> Builder<'a> {
             .stmts
             .iter()
             .filter_map(|s| match s {
-                Stmt::Let(id, _) if self.owned[*id] => Some(*id),
+                Stmt::Let(id, _) if self.owned[*id] => Some(Owner::Local(*id)),
                 _ => None,
             })
             .collect();
@@ -285,9 +298,12 @@ impl<'a> Builder<'a> {
     }
 
     fn drop_scopes(&mut self, depth: usize) {
-        let ids: Vec<_> = self.scopes[depth..].iter().rev().flat_map(|scope| scope.iter().rev().copied()).collect();
-        for id in ids {
-            let addr = self.local_addr(id);
+        let owners: Vec<_> = self.scopes[depth..].iter().rev().flat_map(|scope| scope.iter().rev().copied()).collect();
+        for owner in owners {
+            let addr = match owner {
+                Owner::Local(id) => self.local_addr(id),
+                Owner::Pending(addr) => addr,
+            };
             self.drop_addr(addr);
         }
     }
@@ -536,7 +552,7 @@ impl<'a> Builder<'a> {
                 Some(self.binary(op, lhs, rhs, ty, e.span))
             }
             ExprKind::Call(function, args) => {
-                let regs = self.arguments(args);
+                let regs = self.arguments(args)?;
                 let dst = (!matches!(e.ty, Type::Unit | Type::Never)).then(|| self.reg(ty));
                 self.emit(Inst::Call { dst, function: *function, args: regs });
                 dst
@@ -593,7 +609,8 @@ impl<'a> Builder<'a> {
             }
             ExprKind::Call(function, args) if aggregate => {
                 let mut regs = vec![dst];
-                regs.extend(self.arguments(args));
+                let Some(args) = self.arguments(args) else { return };
+                regs.extend(args);
                 self.emit(Inst::Call { dst: None, function: *function, args: regs });
             }
             ExprKind::If { .. } | ExprKind::Match { .. } | ExprKind::Block(_) => self.control(e, Some(dst)),
@@ -614,15 +631,43 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn arguments(&mut self, args: &[hir::Arg]) -> Vec<Reg> {
+    fn arguments(&mut self, args: &[hir::Arg]) -> Option<Vec<Reg>> {
         let mut out = Vec::new();
+        let mut pending = Vec::new();
+        self.scopes.push(Vec::new());
         for a in args {
             match a {
-                hir::Arg::Value(v) => out.extend(self.eval(v)),
+                hir::Arg::Value(v) if v.ty.is_heap() => {
+                    let addr = self.temp(1);
+                    let zero = self.int(0);
+                    self.emit(Inst::Store { addr, offset: 0, value: zero });
+                    self.scopes.last_mut().expect("argument scope").push(Owner::Pending(addr));
+                    let Some(value) = self.eval(v) else {
+                        self.scopes.pop();
+                        return None;
+                    };
+                    self.emit(Inst::Store { addr, offset: 0, value });
+                    out.push(value);
+                    pending.push(addr);
+                }
+                hir::Arg::Value(v) => {
+                    let Some(value) = self.eval(v) else {
+                        self.scopes.pop();
+                        return None;
+                    };
+                    out.push(value);
+                }
                 hir::Arg::Ref { place, .. } => out.push(self.place(place)),
             }
         }
-        out
+        // The callee becomes the sole owner at the call boundary. Clearing
+        // pending slots transfers handles instead of dropping them.
+        for addr in pending {
+            let zero = self.int(0);
+            self.emit(Inst::Store { addr, offset: 0, value: zero });
+        }
+        self.scopes.pop();
+        Some(out)
     }
 
     fn builtin(&mut self, builtin: Builtin, args: &[hir::Expr], e: &hir::Expr) -> Option<Reg> {

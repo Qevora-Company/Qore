@@ -1,3 +1,7 @@
-// expect: E0260
+// expect: E0302
 fn consume(v: vec[int]) {}
-fn main() {}
+fn main() {
+    let v: vec[int] = vec_new()
+    consume(v)
+    print(len(v))
+}

@@ -167,15 +167,19 @@ append), `text_eq(t, str)`, `print(t)`, and `write(t)` are supported.
 `len` of text counts UTF-8 bytes, not Unicode code points.
 
 Both types are move-only, with explicit deep `clone`. They may be bound
-or moved into local owners, or borrowed through `&` / `&mut` parameters,
-including generic functions. Mutating built-ins take a named mutable owner
+or moved into local owners, passed by value to a function, returned by
+value, or borrowed through `&` / `&mut` parameters, including generic functions. Mutating built-ins take a named mutable owner
 or mutable borrowed parameter; a borrowed owner cannot be rebound.
 Other operands are evaluated before the receiver's handle is loaded.
-Owners cannot be embedded in aggregates, passed by value, returned,
-matched or produced as conditional/block values in this preview. Constructor
-and clone results can be discarded safely. The compiler clears moved slots
-and releases owners on normal scope exit, break, continue, return and
-error propagation with `?`. No garbage collector or general allocator
+Owners can be produced by conditionals, match arms (on non-heap values),
+blocks and function calls. They cannot be embedded in arrays, structs or
+enums or matched directly in this preview. Heap built-ins still require
+named owners or borrowed parameters. Constructed and returned values can
+be discarded safely. The compiler clears moved slots and releases owners
+on normal scope exit, break, continue, return and error propagation with
+`?`. During argument evaluation, previously evaluated owned arguments are
+staged in temporary owner slots until the actual call transfers them to the
+callee. If a later argument exits early, these staged values are released. No garbage collector or general allocator
 interface is exposed.
 
 `heap_reserve(owner, capacity)` reserves elements (bytes for text);
@@ -189,6 +193,6 @@ is single-threaded and is not formally verified.
 
 ## Not in 0.1
 
-General heap ownership (nested owners and owned arguments/returns), trait bounds and traits,
+General heap ownership (nested owners), trait bounds and traits,
 closures, methods, `use`, other integer widths, C or Rust interop, concurrency,
 WebAssembly and cross-compilation.

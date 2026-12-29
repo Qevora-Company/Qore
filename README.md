@@ -45,8 +45,10 @@ parameters, explicit generic functions, structs and enums with native monomorphi
 
 The scoped heap preview supports typed growable vectors and mutable UTF-8
 text, automatic lexical cleanup and explicit cloning. Run
-`qore run examples/heap.qore` for a native demonstration. The owners may be
-borrowed but cannot yet be nested in aggregates or returned by value.
+`qore run examples/heap.qore` for a native demonstration. Owners may be borrowed, transferred across function calls and returned by
+value; they cannot yet be nested in aggregates. Run
+`qore run examples/heap_transfer.qore` to exercise ownership transfer and
+early-exit cleanup.
 
 ## AI-assisted development (Synapse foundation)
 
@@ -137,6 +139,9 @@ Load only a trusted library built from the supplied source. Cache upload,
 host round-trip and CUDA-event kernel timings are separate. Qore's first
 [Kaggle GPU run](https://www.kaggle.com/code/qevora/qore-titan-cuda-validation)
 validated six shapes on a Tesla T4; see the [raw measured results](benchmarks/results/titan-t4-20261229.json).
+A [second Kaggle run](https://www.kaggle.com/code/qevora/qore-titan-rust-integration)
+verified the Rust CLI on hardware, with identical synthetic inputs on CPU
+and GPU; [raw results](benchmarks/results/titan-rust-t4-20261229.json).
 This is a single decode-layer experiment, not a complete model backend.
 
 ## Model benchmarking
