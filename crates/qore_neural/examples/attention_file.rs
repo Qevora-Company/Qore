@@ -36,7 +36,7 @@ fn run() -> Result<()> {
     if data.len() != bytes {
         return Err(format!("expected {bytes} input bytes, received {}", data.len()));
     }
-    let mut values: Vec<f32> = data.chunks_exact(4).map(|chunk| f32::from_le_bytes(chunk.try_into().unwrap())).collect();
+    let mut values: Vec<f32> = data.as_chunks::<4>().0.iter().map(|&chunk| f32::from_le_bytes(chunk)).collect();
     let v = values.split_off(qn + kn);
     let k = values.split_off(qn);
     let q = values;
