@@ -201,3 +201,16 @@ build time, output bytes and randomized repeated process wall-time samples.
 Compiler installation, inter-language feature differences and language-wide
 speed are not inferred from these two small workloads. Failed compiler runs
 are reported explicitly, never replaced by another language.
+
+### Archived exploratory runs (2026-12-29)
+
+* [Qore/Rust/Blood CPU comparison](../benchmarks/results/qore-rust-blood-20261229.json):
+  Rust was faster on both checked workloads; Blood installation succeeded but its
+  required clang executable was unavailable, so no Blood timing was produced.
+* [Real Qwen3 layer-0 activation comparison](../benchmarks/results/qwen-real-activations-20261229.json):
+  FP32 attention max absolute error below 3e-7 against the reference;
+  Q8 has substantially higher error. These are attention-only results.
+* [Full checkpoint validator](qwen-inference.md): a separate test for complete
+  Qwen3 inference, not a result from the layer-0 test.
+
+Original run: [Kaggle notebook](https://www.kaggle.com/code/qevora/qore-rust-blood-and-real-qwen-benchmarks).

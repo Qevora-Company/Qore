@@ -8,6 +8,8 @@ pub mod attention;
 pub mod cuda;
 mod kernels;
 pub mod quantized;
+pub mod qwen;
+mod safetensors;
 
 /// CPU kernel selected at runtime for both f32 and Q8 attention.
 pub fn attention_kernel() -> &'static str {

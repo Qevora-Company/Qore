@@ -1,0 +1,120 @@
+{
+  "schema": 1,
+  "measurement": "exploratory process wall-time incl startup, shared CPU VM",
+  "host": "Linux-6.18.67+-x86_64-with-glibc2.39",
+  "cpu": "Architecture:                            x86_64\nCPU op-mode(s):                          32-bit, 64-bit\nAddress sizes:                           46 bits physical, 48 bits virtual\nByte Order:                              Little Endian\nCPU(s):                                  4\nOn-line CPU(s) list:                     0-3\nVendor ID:                               GenuineIntel\nModel name:                              Intel(R) Xeon(R) CPU @ 2.20GHz\nCPU family:                              6\nModel:                                   79\nThread(s) per core:                      2\nCore(s) per socket:                      2\nSocket(s):                               1\nStepping:                                0\nBogoMIPS:                                4399.99\nFlags:                                   fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ss ht syscall nx pdpe1gb rdtscp lm constant_tsc rep_good nopl xtopology nonstop_tsc cpuid tsc_known_freq pni pclmulqdq ssse3 fma cx16 pcid sse4_1 sse4_2 x2apic movbe popcnt aes xsave avx f16c rdrand hypervisor lahf_lm abm 3dnowprefetch pti ssbd ibrs ibpb stibp fsgsbase tsc_adjust bmi1 hle avx2 smep bmi2 erms invpcid rtm rdseed adx smap xsaveopt arat md_clear arch_capabilities\nHypervisor vendor:                       KVM\nVirtualization type:                     full\nL1d cache:                               64 KiB (2 instances)\nL1i cache:                               64 KiB (2 instances)\nL2 cache:                                512 KiB (2 instances)\nL3 cache:                                55 MiB (1 instance)\nNUMA node(s):                            1\nNUMA node0 CPU(s):                       0-3\nVulnerability Gather data sampling:      Not affected\nVulnerability Ghostwrite:                Not affected\nVulnerability Indirect target selection: Mitigation; Aligned branch/return thunks\nVulnerability Itlb multihit:             Not affected\nVulnerability L1tf:                      Mitigation; PTE Inversion\nVulnerability Mds:                       Mitigation; Clear CPU buffers; SMT Host state unknown\nVulnerability Meltdown:                  Mitigation; PTI\nVulnerability Mmio stale data:           Vulnerable: Clear CPU buffers attempted, no microcode; SMT Host state unknown\nVulnerability Old microcode:             Not affected\nVulnerability Reg file data sampling:    Not affected\nVulnerability Retbleed:                  Mitigation; IBRS\nVulnerability Spec rstack overflow:      Not affected\nVulnerability Spec store bypass:         Mitigation; Speculative Store Bypass disabled via prctl\nVulnerability Spectre v1:                Mitigation; usercopy/swapgs barriers and __user pointer sanitization\nVulnerability Spectre v2:                Mitigation; IBRS; IBPB conditional; STIBP conditional; RSB filling; PBRSB-eIBRS Not affected; BHI SW loop, KVM SW loop\nVulnerability Srbds:                     Not affected\nVulnerability Tsa:                       Not affected\nVulnerability Tsx async abort:           Mitigation; Clear CPU buffers; SMT Host state unknown\nVulnerability Vmscape:                   Not affected",
+  "compilers": {
+    "qore": "qore 0.1.0",
+    "rust": "rustc 1.101.0 (4fe83d837 2026-12-22)",
+    "blood": "blood 0.0.26 (#9278c48e, store vintage #33f2e756)"
+  },
+  "repetitions": 9,
+  "results": [
+    {
+      "workload": "lcg",
+      "iterations": 8000000,
+      "expected_checksum": "2032652381",
+      "builds": {
+        "qore": {
+          "first_application_build_ms": 749.731643,
+          "bytes": 18272
+        },
+        "rust": {
+          "first_application_build_ms": 111.165454,
+          "bytes": 4607544
+        }
+      },
+      "runtimes": {
+        "qore": {
+          "median_ms": 61.204402,
+          "min_ms": 60.42497,
+          "max_ms": 62.745961,
+          "samples_ms": [
+            61.204402,
+            60.907964,
+            62.404516,
+            60.42497,
+            60.627658,
+            62.745961,
+            61.522821,
+            60.96611,
+            61.585282
+          ]
+        },
+        "rust": {
+          "median_ms": 46.778568,
+          "min_ms": 45.634481,
+          "max_ms": 49.609255,
+          "samples_ms": [
+            49.609255,
+            46.211822,
+            46.28593,
+            46.538725,
+            46.992242,
+            47.735473,
+            46.778568,
+            45.634481,
+            47.258835
+          ]
+        }
+      },
+      "errors": {
+        "blood": "/root/.blood/bin/blood exit 1: error: native link failed for main -> /kaggle/working/language-work/lcg/blood/bench\nlink /kaggle/working/language-work/lcg/blood/.b2-link-1502-16614750155994213639/out/bench: could not start clang\nhint: `clang` was not found. Blood requires Clang 16+: install via `sudo apt install clang lld` (Debian/Ubuntu; if your distro ships Clang older than 16, install a newer release from https://apt.llvm.org), `sudo dnf install clang lld` (Fedora), or `sudo pacman -S clang lld` (Arch), or set `BLOOD_CC=/path/to/clang`. To run tests without Clang, try `blood test --engine vm`.\n "
+      }
+    },
+    {
+      "workload": "gcd",
+      "iterations": 1500000,
+      "expected_checksum": "13698461",
+      "builds": {
+        "qore": {
+          "first_application_build_ms": 196.640829,
+          "bytes": 18416
+        },
+        "rust": {
+          "first_application_build_ms": 105.189488,
+          "bytes": 4608256
+        }
+      },
+      "runtimes": {
+        "qore": {
+          "median_ms": 384.407178,
+          "min_ms": 379.005461,
+          "max_ms": 387.09452,
+          "samples_ms": [
+            385.837253,
+            383.144992,
+            385.866728,
+            384.407178,
+            387.09452,
+            379.315278,
+            379.005461,
+            386.261277,
+            383.766093
+          ]
+        },
+        "rust": {
+          "median_ms": 221.171207,
+          "min_ms": 216.067887,
+          "max_ms": 246.486855,
+          "samples_ms": [
+            220.530725,
+            221.171207,
+            246.486855,
+            229.806191,
+            230.213043,
+            217.697904,
+            216.067887,
+            220.477893,
+            224.427231
+          ]
+        }
+      },
+      "errors": {
+        "blood": "/root/.blood/bin/blood exit 1: error: native link failed for main -> /kaggle/working/language-work/gcd/blood/bench\nlink /kaggle/working/language-work/gcd/blood/.b2-link-1555-13388304189552321418/out/bench: could not start clang\nhint: `clang` was not found. Blood requires Clang 16+: install via `sudo apt install clang lld` (Debian/Ubuntu; if your distro ships Clang older than 16, install a newer release from https://apt.llvm.org), `sudo dnf install clang lld` (Fedora), or `sudo pacman -S clang lld` (Arch), or set `BLOOD_CC=/path/to/clang`. To run tests without Clang, try `blood test --engine vm`.\n "
+      }
+    }
+  ],
+  "note": "Rust checks integer overflow, Blood and Qore use their checked defaults. No compiler installation time included; no claim about entire languages.",
+  "notebook": "https://www.kaggle.com/code/qevora/qore-rust-blood-and-real-qwen-benchmarks"
+}

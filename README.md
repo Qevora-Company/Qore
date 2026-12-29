@@ -210,3 +210,11 @@ cargo deny check
 ## License
 
 MIT. Dependencies keep their own licenses; see `deny.toml`.
+
+### Native Qwen3 checkpoint inference
+
+The experimental dense Qwen3 CPU decoder loads real local BF16/F32
+Safetensors checkpoints and runs complete transformer inference, with
+persistent KV caches and AVX2/scalar matrix-vector kernels.
+See [supported model scope and validation instructions](docs/qwen-inference.md).
+This is not a claim of production-scale speed or GPU Qwen3 support.
