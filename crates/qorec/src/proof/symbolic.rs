@@ -179,7 +179,11 @@ impl Bdd {
             let old = out;
             for (i, value) in out.iter_mut().enumerate() {
                 let shifted = if right {
-                    if i + amount < 64 { old[i + amount] } else { old[63] }
+                    if i + amount < 64 {
+                        old[i + amount]
+                    } else {
+                        old[63]
+                    }
                 } else if i >= amount {
                     old[i - amount]
                 } else {
@@ -344,7 +348,11 @@ impl Checker<'_> {
 }
 
 pub(super) fn prove(program: &Program, map: &SourceMap, symbol: &str) -> Result<Value, Error> {
-    let (id, function) = program.functions.iter().enumerate().find(|(_, f)| f.name == symbol)
+    let (id, function) = program
+        .functions
+        .iter()
+        .enumerate()
+        .find(|(_, f)| f.name == symbol)
         .ok_or_else(|| Error::Other(format!("unknown property `{symbol}`")))?;
     let params = &function.locals[..function.params];
     if function.ret != Type::Bool || params.iter().any(|l| !scalar(&l.ty) || matches!(l.kind, LocalKind::Ref { .. })) {
@@ -360,7 +368,7 @@ pub(super) fn prove(program: &Program, map: &SourceMap, symbol: &str) -> Result<
         "bdd_nodes":0,"operations":0,"counterexample":null,"reason":null,"ir_replay":null});
     // Interleave integer inputs by bit position (carry circuits stay compact).
     // Boolean variables occupy the first bit layer alongside the integer LSBs.
-    let mut variables = vec![[None;64]; params.len()];
+    let mut variables = vec![[None; 64]; params.len()];
     let mut next = 0;
     for bit in 0..64 {
         for (p, row) in params.iter().zip(&mut variables) {
@@ -373,7 +381,7 @@ pub(super) fn prove(program: &Program, map: &SourceMap, symbol: &str) -> Result<
     let result = (|| -> Eval<Id> {
         let mut locals = vec![None; function.locals.len()];
         for (i, row) in variables.iter().enumerate() {
-            let mut bits = [ZERO;64];
+            let mut bits = [ZERO; 64];
             for (bit, var) in row.iter().enumerate() {
                 if let Some(var) = var {
                     bits[bit] = checker.bdd.variable(*var)?;
@@ -392,11 +400,13 @@ pub(super) fn prove(program: &Program, map: &SourceMap, symbol: &str) -> Result<
         Ok(ZERO) => report["status"] = json!("proved"),
         Ok(root) => {
             let assignment = checker.bdd.witness(root, next);
-            let args: Vec<i64> = variables.iter().map(|row| {
-                row.iter().enumerate().fold(0_u64, |acc, (bit, var)| {
-                    acc | (u64::from(var.is_some_and(|n| assignment[n])) << bit)
-                }) as i64
-            }).collect();
+            let args: Vec<i64> = variables
+                .iter()
+                .map(|row| {
+                    row.iter().enumerate().fold(0_u64, |acc, (bit, var)| acc | (u64::from(var.is_some_and(|n| assignment[n])) << bit))
+                        as i64
+                })
+                .collect();
             let ir = qore_ir::lower(program, map);
             let mut fuel = Fuel { case: 0, total: 0 };
             let reason = match execute(program, &ir, id, &args, &mut fuel, 0) {
@@ -408,9 +418,13 @@ pub(super) fn prove(program: &Program, map: &SourceMap, symbol: &str) -> Result<
                 report["status"] = json!("disproved");
                 report["reason"] = json!(reason);
                 report["ir_replay"] = json!("confirmed");
-                report["counterexample"] = Value::Object(params.iter().zip(args).map(|(p, n)| {
-                    (p.name.clone(), if p.ty == Type::Bool { json!(n != 0) } else { json!(n) })
-                }).collect());
+                report["counterexample"] = Value::Object(
+                    params
+                        .iter()
+                        .zip(args)
+                        .map(|(p, n)| (p.name.clone(), if p.ty == Type::Bool { json!(n != 0) } else { json!(n) }))
+                        .collect(),
+                );
             } else {
                 report["reason"] = json!("symbolic witness could not be confirmed by the lowered IR");
                 report["ir_replay"] = json!("inconclusive");
