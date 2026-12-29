@@ -99,14 +99,14 @@ impl Weights {
     }
     pub(crate) fn row(&self, start: usize, width: usize) -> Vec<f32> {
         match self {
-            Self::F32(x) => x[start..start+width].to_vec(),
-            Self::Bf16(x) => x[start..start+width].iter().map(|&v| bf16(v)).collect(),
+            Self::F32(x) => x[start..start + width].to_vec(),
+            Self::Bf16(x) => x[start..start + width].iter().map(|&v| bf16(v)).collect(),
         }
     }
     pub(crate) fn dot_row(&self, start: usize, x: &[f32], kernel: crate::kernels::Kernel) -> f32 {
         match self {
-            Self::F32(w) => kernel.dot(x, &w[start..start+x.len()]),
-            Self::Bf16(w) => kernel.dot_bf16(x, &w[start..start+x.len()]),
+            Self::F32(w) => kernel.dot(x, &w[start..start + x.len()]),
+            Self::Bf16(w) => kernel.dot_bf16(x, &w[start..start + x.len()]),
         }
     }
 }

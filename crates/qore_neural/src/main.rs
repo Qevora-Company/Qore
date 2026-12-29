@@ -433,7 +433,7 @@ fn infer_qwen(args: &[String], logits_only: bool) -> Result<()> {
     let count = if logits_only { 1 } else { steps(args.get(3), 8, 128)? };
     let worker_arg = if logits_only { 3 } else { 4 };
     let workers = steps(args.get(worker_arg), 1, 32)?;
-    let storage = qwen_storage(args.get(worker_arg+1))?;
+    let storage = qwen_storage(args.get(worker_arg + 1))?;
     let context = prefix.len().checked_add(count - 1).filter(|&n| n <= 4096).ok_or("Qwen context limit exceeded")?;
     let begin = Instant::now();
     let model = qore_neural::qwen::Model::load_with_storage(std::path::Path::new(&args[1]), storage)?;
@@ -472,14 +472,16 @@ fn infer_qwen(args: &[String], logits_only: bool) -> Result<()> {
 fn bench_qwen(args: &[String]) -> Result<()> {
     let prefix = tokens(&args[2])?;
     let count = steps(args.get(3), 8, 128)?;
-    if count < 2 { return Err("bench-qwen requires at least two generated tokens".into()); }
+    if count < 2 {
+        return Err("bench-qwen requires at least two generated tokens".into());
+    }
     let workers = steps(args.get(4), 4, 32)?;
     let storage = qwen_storage(args.get(5))?;
     let repetitions = steps(args.get(6), 5, 30)?;
-    let context = prefix.len().checked_add(count-1).filter(|&n| n <= 4096).ok_or("Qwen context limit exceeded")?;
+    let context = prefix.len().checked_add(count - 1).filter(|&n| n <= 4096).ok_or("Qwen context limit exceeded")?;
     let start = Instant::now();
     let model = qore_neural::qwen::Model::load_with_storage(std::path::Path::new(&args[1]), storage)?;
-    let load_ms = start.elapsed().as_secs_f64()*1000.0;
+    let load_ms = start.elapsed().as_secs_f64() * 1000.0;
     let mut decoder = model.decoder(workers, context)?;
     let mut prefills = Vec::new();
     let mut decodes = Vec::new();
@@ -488,7 +490,7 @@ fn bench_qwen(args: &[String]) -> Result<()> {
         decoder.reset();
         let start = Instant::now();
         let mut logits = decoder.prefill(&prefix)?;
-        let prefill_ms = start.elapsed().as_secs_f64()*1000.0;
+        let prefill_ms = start.elapsed().as_secs_f64() * 1000.0;
         let first = greedy(&logits)?;
         let mut generated = vec![first];
         let start = Instant::now();
@@ -496,29 +498,34 @@ fn bench_qwen(args: &[String]) -> Result<()> {
             logits = decoder.push(*generated.last().ok_or("missing generated token")?)?;
             generated.push(greedy(&logits)?);
         }
-        let decode_ms = start.elapsed().as_secs_f64()*1000.0;
+        let decode_ms = start.elapsed().as_secs_f64() * 1000.0;
         if pass == 0 {
             expected = Some(generated);
         } else {
-            if expected.as_ref() != Some(&generated) { return Err("non-deterministic Qwen benchmark output".into()); }
+            if expected.as_ref() != Some(&generated) {
+                return Err("non-deterministic Qwen benchmark output".into());
+            }
             prefills.push(prefill_ms);
             decodes.push(decode_ms);
         }
     }
     let stats = |mut samples: Vec<f64>| {
         samples.sort_by(f64::total_cmp);
-        let median = (samples[(samples.len()-1)/2] + samples[samples.len()/2])/2.0;
+        let median = (samples[(samples.len() - 1) / 2] + samples[samples.len() / 2]) / 2.0;
         json!({"median_ms":median,"p95_ms":samples[(95*samples.len()).div_ceil(100)-1],"samples_ms":samples})
     };
     let prefill = stats(prefills);
     let decode = stats(decodes);
     let median = decode["median_ms"].as_f64().ok_or("invalid benchmark median")?;
-    println!("{}", json!({"model":"dense-qwen3","parameter_bytes":model.parameter_bytes(),
+    println!(
+        "{}",
+        json!({"model":"dense-qwen3","parameter_bytes":model.parameter_bytes(),
         "parameters":model.parameters(),"storage":storage.name(),"load_ms":load_ms,
         "workers":workers,"kernel":qore_neural::attention_kernel(),"prompt_tokens":prefix,
         "generated":expected,"warmup":1,"repetitions":repetitions,
         "prefill":prefill,"decode":decode,"decode_steps":count-1,
-        "decode_tokens_per_second":(count-1) as f64*1000.0/median}));
+        "decode_tokens_per_second":(count-1) as f64*1000.0/median})
+    );
     Ok(())
 }
 

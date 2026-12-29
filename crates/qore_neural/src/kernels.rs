@@ -200,8 +200,8 @@ mod tests {
     fn bf16_preserves_f32_dot_for_unaligned_tails() {
         let fast = Kernel::detect();
         for width in [1, 7, 8, 9, 31, 128, 255, 1024] {
-            let weights: Vec<u16> = (0..width+1).map(|i| [0x3f80, 0xbf00, 0x3e80, 0x0080, 0x8001][i%5]).collect();
-            let query: Vec<f32> = (0..width+1).map(|i| (i%17) as f32/8.0-1.0).collect();
+            let weights: Vec<u16> = (0..width + 1).map(|i| [0x3f80, 0xbf00, 0x3e80, 0x0080, 0x8001][i % 5]).collect();
+            let query: Vec<f32> = (0..width + 1).map(|i| (i % 17) as f32 / 8.0 - 1.0).collect();
             let decoded: Vec<f32> = weights.iter().map(|&x| crate::safetensors::bf16(x)).collect();
             assert_eq!(fast.dot_bf16(&query[1..], &weights[1..]), fast.dot(&query[1..], &decoded[1..]));
             let scalar = Kernel(Kind::Scalar);

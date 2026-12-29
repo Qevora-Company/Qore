@@ -1,8 +1,18 @@
 //! Native dense Qwen3 inference using the official checkpoint layout.
 //! CPU f32 arithmetic, single-file weights, causal token-by-token decoding.
-use crate::{kernels::Kernel, safetensors::{Reader, Weights}, Result};
+use crate::{
+    kernels::Kernel,
+    safetensors::{Reader, Weights},
+    Result,
+};
 use serde::Deserialize;
-use std::{fs::File, io::Read, path::Path, sync::{Arc, mpsc}, thread};
+use std::{
+    fs::File,
+    io::Read,
+    path::Path,
+    sync::{mpsc, Arc},
+    thread,
+};
 
 #[derive(Deserialize)]
 struct Config {
@@ -85,7 +95,10 @@ pub enum Storage {
 
 impl Storage {
     pub fn name(self) -> &'static str {
-        match self { Self::Native => "native", Self::F32 => "f32" }
+        match self {
+            Self::Native => "native",
+            Self::F32 => "f32",
+        }
     }
 }
 
@@ -98,7 +111,9 @@ impl Matrix {
     fn load(r: &mut Reader, name: &str, rows: usize, cols: usize, storage: Storage) -> Result<Self> {
         Ok(Self { rows, cols, values: Arc::new(r.weights(name, &[rows, cols], storage == Storage::Native)?) })
     }
-    fn bytes(&self) -> u64 { self.values.bytes() }
+    fn bytes(&self) -> u64 {
+        self.values.bytes()
+    }
 }
 
 fn rows(weights: &Weights, input: &[f32], cols: usize, start: usize, end: usize, kernel: Kernel) -> Vec<f32> {
@@ -128,14 +143,17 @@ impl Pool {
         let mut pool = Self { senders: Vec::new(), handles: Vec::new(), kernel };
         for index in 1..workers {
             let (tx, rx) = mpsc::channel::<Job>();
-            let handle = thread::Builder::new().name(format!("qore-matvec-{index}")).spawn(move || {
-                while let Ok(job) = rx.recv() {
-                    let output = rows(&job.weights, &job.input, job.cols, job.start, job.end, kernel);
-                    // A caller that abandoned an operation must not poison
-                    // the worker; the next job is independent.
-                    let _ = job.reply.send((job.start, output));
-                }
-            }).map_err(|e| format!("cannot start Qwen worker: {e}"))?;
+            let handle = thread::Builder::new()
+                .name(format!("qore-matvec-{index}"))
+                .spawn(move || {
+                    while let Ok(job) = rx.recv() {
+                        let output = rows(&job.weights, &job.input, job.cols, job.start, job.end, kernel);
+                        // A caller that abandoned an operation must not poison
+                        // the worker; the next job is independent.
+                        let _ = job.reply.send((job.start, output));
+                    }
+                })
+                .map_err(|e| format!("cannot start Qwen worker: {e}"))?;
             pool.senders.push(tx);
             pool.handles.push(handle);
         }
@@ -143,7 +161,7 @@ impl Pool {
     }
 
     fn apply(&self, matrix: &Matrix, x: &[f32]) -> Result<Vec<f32>> {
-        let workers = self.senders.len()+1;
+        let workers = self.senders.len() + 1;
         if workers == 1 || matrix.rows * matrix.cols < 65_536 {
             return Ok(rows(&matrix.values, x, matrix.cols, 0, matrix.rows, self.kernel));
         }
@@ -152,10 +170,16 @@ impl Pool {
         let (reply, results) = mpsc::channel();
         let mut jobs = 0;
         for (worker, start) in self.senders.iter().zip((chunk..matrix.rows).step_by(chunk)) {
-            worker.send(Job {
-                weights: Arc::clone(&matrix.values), input: Arc::clone(&input),
-                cols: matrix.cols, start, end: (start+chunk).min(matrix.rows), reply: reply.clone(),
-            }).map_err(|_| "Qwen matrix worker stopped")?;
+            worker
+                .send(Job {
+                    weights: Arc::clone(&matrix.values),
+                    input: Arc::clone(&input),
+                    cols: matrix.cols,
+                    start,
+                    end: (start + chunk).min(matrix.rows),
+                    reply: reply.clone(),
+                })
+                .map_err(|_| "Qwen matrix worker stopped")?;
             jobs += 1;
         }
         drop(reply);
@@ -163,7 +187,7 @@ impl Pool {
         out.resize(matrix.rows, 0.0);
         for _ in 0..jobs {
             let (start, part) = results.recv().map_err(|_| "Qwen matrix worker returned no result")?;
-            out[start..start+part.len()].copy_from_slice(&part);
+            out[start..start + part.len()].copy_from_slice(&part);
         }
         Ok(out)
     }
@@ -253,13 +277,14 @@ impl Model {
     pub fn parameters(&self) -> u64 {
         self.parameters
     }
-    pub fn storage(&self) -> Storage { self.storage }
+    pub fn storage(&self) -> Storage {
+        self.storage
+    }
 
     /// Resident parameter buffers, excluding Vec/Arc metadata and KV cache.
     pub fn parameter_bytes(&self) -> u64 {
         let norm_bytes = |v: &[f32]| v.len() as u64 * 4;
-        let mut bytes = self.embedding.bytes() + norm_bytes(&self.norm)
-            + self.head.as_ref().map_or(0, Matrix::bytes);
+        let mut bytes = self.embedding.bytes() + norm_bytes(&self.norm) + self.head.as_ref().map_or(0, Matrix::bytes);
         for l in &self.layers {
             bytes += [&l.q, &l.k, &l.v, &l.o, &l.gate, &l.up, &l.down].iter().map(|m| m.bytes()).sum::<u64>();
             bytes += norm_bytes(&l.input_norm) + norm_bytes(&l.post_norm) + norm_bytes(&l.q_norm) + norm_bytes(&l.k_norm);
@@ -449,16 +474,16 @@ mod tests {
         let kernel = Kernel::detect();
         let pool = Pool::new(4, kernel).unwrap();
         let serial = Pool::new(1, kernel).unwrap();
-        for (r,c) in [(257,257),(259,263)] {
-            let bits: Vec<u16> = (0..r*c).map(|i| [0x3f00,0xbf80,0x3e00][i%3]).collect();
+        for (r, c) in [(257, 257), (259, 263)] {
+            let bits: Vec<u16> = (0..r * c).map(|i| [0x3f00, 0xbf80, 0x3e00][i % 3]).collect();
             let f32s: Vec<f32> = bits.iter().map(|&x| crate::safetensors::bf16(x)).collect();
-            let matrix = Matrix { rows:r, cols:c, values:Arc::new(Weights::Bf16(bits)) };
-            let expanded = Matrix { rows:r, cols:c, values:Arc::new(Weights::F32(f32s)) };
+            let matrix = Matrix { rows: r, cols: c, values: Arc::new(Weights::Bf16(bits)) };
+            let expanded = Matrix { rows: r, cols: c, values: Arc::new(Weights::F32(f32s)) };
             for iteration in 0..5 {
-                let x: Vec<f32> = (0..c).map(|i| ((i+iteration)%13) as f32/16.0-0.25).collect();
-                let expected = serial.apply(&expanded,&x).unwrap();
-                assert_eq!(pool.apply(&matrix,&x).unwrap(), expected);
-                assert_eq!(pool.apply(&expanded,&x).unwrap(), expected);
+                let x: Vec<f32> = (0..c).map(|i| ((i + iteration) % 13) as f32 / 16.0 - 0.25).collect();
+                let expected = serial.apply(&expanded, &x).unwrap();
+                assert_eq!(pool.apply(&matrix, &x).unwrap(), expected);
+                assert_eq!(pool.apply(&expanded, &x).unwrap(), expected);
             }
         }
     }
@@ -511,24 +536,24 @@ mod tests {
         // Read the original header from the fixture; it contains no metadata.
         let raw = std::fs::read(dir.join("model.safetensors")).unwrap();
         let length = u64::from_le_bytes(raw[..8].try_into().unwrap()) as usize;
-        let mut packed_header: serde_json::Value = serde_json::from_slice(&raw[8..8+length]).unwrap();
+        let mut packed_header: serde_json::Value = serde_json::from_slice(&raw[8..8 + length]).unwrap();
         for info in packed_header.as_object_mut().unwrap().values_mut() {
             info["dtype"] = json!("BF16");
             for offset in info["data_offsets"].as_array_mut().unwrap() {
-                *offset = json!(offset.as_u64().unwrap()/2);
+                *offset = json!(offset.as_u64().unwrap() / 2);
             }
         }
-        let packed: Vec<u8> = bytes.chunks_exact(4).flat_map(|v|
-            ((u32::from_le_bytes(v.try_into().unwrap())>>16) as u16).to_le_bytes()).collect();
+        let packed: Vec<u8> =
+            bytes.chunks_exact(4).flat_map(|v| ((u32::from_le_bytes(v.try_into().unwrap()) >> 16) as u16).to_le_bytes()).collect();
         crate::safetensors::fixture(&dir.join("model.safetensors"), &packed_header.to_string(), &packed);
         let native = Model::load(&dir).unwrap();
         let expanded = Model::load_with_storage(&dir, Storage::F32).unwrap();
         assert!(native.parameter_bytes() < expanded.parameter_bytes());
         assert_eq!(expanded.parameter_bytes(), model.parameter_bytes());
-        for prefix in [&[1][..], &[1,4][..], &[1,4,2][..]] {
-            let expected = model.decoder(1,3).unwrap().prefill(prefix).unwrap();
-            assert_eq!(native.decoder(2,3).unwrap().prefill(prefix).unwrap(), expected);
-            assert_eq!(expanded.decoder(2,3).unwrap().prefill(prefix).unwrap(), expected);
+        for prefix in [&[1][..], &[1, 4][..], &[1, 4, 2][..]] {
+            let expected = model.decoder(1, 3).unwrap().prefill(prefix).unwrap();
+            assert_eq!(native.decoder(2, 3).unwrap().prefill(prefix).unwrap(), expected);
+            assert_eq!(expanded.decoder(2, 3).unwrap().prefill(prefix).unwrap(), expected);
         }
         std::fs::remove_dir_all(dir).unwrap();
         let expected = [
