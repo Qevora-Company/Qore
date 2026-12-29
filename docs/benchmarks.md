@@ -137,3 +137,31 @@ Qore CPU implementation on this machine. Q8 reduced K/V payload storage
 by 74.2%, but its GPU round-trip was slower than FP32. Device 0 is a Tesla
 T4; no multi-GPU scaling is claimed. These are single-layer synthetic
 decode benchmarks with resident K/V caches, not complete-model throughput.
+
+
+### Full Genesis checkpoint inference (FP32)
+
+`qore-ai infer-cuda <trusted-library> <checkpoint> <token-ids> [steps] [device]`
+uses the actual schema-1 weights trained by Qore. The optional extension to
+Titan ABI 1 has its own symbols; older libraries still support attention but
+explicitly fail when asked for model inference. The GPU decoder keeps the
+weights, intermediate buffers and growing K/V rows resident. Each push
+transfers only the token ID as a kernel argument and returns final logits.
+Reset invalidates the prefix while retaining allocations.
+
+`qore-ai bench-model-cuda <trusted-library> <checkpoint> <token-ids> [repetitions] [device]`
+compares the same checkpoint and supplied IDs with the CPU incremental
+decoder. It runs one warmup for each backend, checks every logit against
+the CPU baseline (scaled absolute error <= 0.0005), reports top-1 agreement,
+alternates measurement order, and reports sample arrays and median/p95 times.
+GPU event time omits the logits download and Rust wrapper; upload time is
+reported separately. It measures sequential decoding, not parallel prefill
+or production serving. The optional GPU regression test
+`actual_gpu_model_logits_if_configured` covers odd widths, tile crossings,
+trained checkpoints, maximum model size, capacity errors and reset.
+
+This model is a single attention block with learned positions, tanh FFN
+and a small vocabulary, not a production LLM. Training and checkpoint
+creation are CPU-only. Q8 applies to the separate attention kernel, not
+this full-model forward path. No speed advantage is assumed without
+measured end-to-end results.

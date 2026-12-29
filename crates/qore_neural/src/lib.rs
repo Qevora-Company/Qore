@@ -1,6 +1,7 @@
 //! Genesis/HyperEngine CPU reference: one trainable causal attention block,
 //! learned positions, residual tanh FFN and a next-token vocabulary head.
 //! This is an independent small research model, not a Veyra checkpoint loader.
+//! Optional Titan CUDA inference uses the same schema-1 checkpoint weights.
 
 pub mod attention;
 #[cfg(target_os = "linux")]
@@ -304,6 +305,16 @@ impl Model {
     pub fn trainer(&mut self) -> Trainer<'_> {
         let n = self.weights.len();
         Trainer { model: self, m: vec![0.0; n], v: vec![0.0; n], step: 0 }
+    }
+
+    /// Upload an immutable snapshot of this checkpoint and allocate its GPU KV cache.
+    ///
+    /// # Safety
+    /// The explicitly selected native library must be trusted and implement
+    /// Titan ABI 1 with the Genesis model inference extension.
+    #[cfg(target_os = "linux")]
+    pub unsafe fn cuda_cache(&self, path: &std::path::Path, device: i32) -> Result<cuda::CudaDecoder> {
+        unsafe { cuda::CudaDecoder::upload(path, self, device) }
     }
 
     pub fn cache(&self) -> Decoder<'_> {

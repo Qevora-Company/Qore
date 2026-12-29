@@ -25,7 +25,7 @@ owner must approve any stable release or merge once the checks are green.
 
 - Omega: exact-source whole-project in-memory session cache with native object reuse and file-level parse reuse on edited snapshots.
 - Model integration: local Rust JSONL client, no shell execution or network dependency.
-- Genesis/HyperEngine: independent one-block CPU next-token model, AdamW training, KV cache and numerical tests. Toy model stays CPU-only; no Veyra checkpoint compatibility yet.
+- Genesis/HyperEngine: independent one-block CPU next-token model, AdamW training, KV cache and numerical tests. Optional full FP32 CUDA inference for schema-1 toy checkpoints; training remains CPU-only. No Veyra checkpoint compatibility yet.
 
 - Bounded verification: exhaustive finite-domain IR property checking; counterexamples and unknown results.
 - Native monomorphization of explicit generic functions and aggregate types (primitive/nominal/fixed-array arguments), with per-instance ownership checks.
@@ -60,6 +60,6 @@ features until the integration is validated.
 
 The current compiler does not yet provide nested heap ownership (scoped vectors, owned text and by-value function transfers are implemented),
 trait bounds, traits, concurrency, a full dependency graph,
-package management, whole-language/compiler formal verification or full-model GPU training/inference.
+package management, whole-language/compiler formal verification or production-scale GPU training/inference. The small Genesis model supports full FP32 CUDA inference but not GPU training.
 The finite-domain and full-width bitwise property provers cover only their documented subsets. See the language and interface
 specifications for what is supported today.

@@ -209,6 +209,128 @@ impl Drop for CudaCache {
     }
 }
 
+// The inference extension is independently resolved, so ABI-1 attention-only
+// libraries continue to work for CudaCache and fail explicitly for CudaDecoder.
+type ModelCreate = unsafe extern "C" fn(c_int, c_int, c_int, c_int, *const f32, usize) -> *mut c_void;
+type ModelPush = unsafe extern "C" fn(*mut c_void, c_int, *mut f32, usize, *mut f32) -> c_int;
+type ModelReset = unsafe extern "C" fn(*mut c_void) -> c_int;
+
+struct ModelApi {
+    _lib: Library,
+    create: ModelCreate,
+    push: ModelPush,
+    reset: ModelReset,
+    destroy: Destroy,
+    error: LastError,
+}
+
+impl ModelApi {
+    unsafe fn load(path: &Path) -> Result<Self> {
+        let lib = unsafe { Library::open(path)? };
+        macro_rules! symbol {
+            ($name:literal, $ty:ty) => {{
+                let ptr = lib.symbol($name)?;
+                unsafe { std::mem::transmute::<*mut c_void, $ty>(ptr.as_ptr()) }
+            }};
+        }
+        let abi = symbol!(c"qore_titan_abi", Abi);
+        if unsafe { abi() } != 1 {
+            return Err("unsupported Titan CUDA ABI".into());
+        }
+        let create = symbol!(c"qore_titan_model_create", ModelCreate);
+        let push = symbol!(c"qore_titan_model_push", ModelPush);
+        let reset = symbol!(c"qore_titan_model_reset", ModelReset);
+        let destroy = symbol!(c"qore_titan_model_destroy", Destroy);
+        let error = symbol!(c"qore_titan_last_error", LastError);
+        Ok(Self { _lib: lib, create, push, reset, destroy, error })
+    }
+
+    fn error(&self) -> String {
+        unsafe {
+            let p = (self.error)();
+            if p.is_null() {
+                "Titan CUDA model operation failed".into()
+            } else {
+                CStr::from_ptr(p).to_string_lossy().into_owned()
+            }
+        }
+    }
+}
+
+/// Device-owned snapshot of the schema-1 Genesis model. All forward operations
+/// and the growing KV cache reside on GPU; only final logits return to Rust.
+/// Not Send or Sync: the native handle is explicitly serialized.
+pub struct CudaDecoder {
+    api: ModelApi,
+    handle: NonNull<c_void>,
+    config: crate::Config,
+    position: usize,
+    _thread_local: PhantomData<Rc<()>>,
+}
+
+impl CudaDecoder {
+    /// # Safety
+    /// The caller must trust the selected native library and its ABI.
+    pub(crate) unsafe fn upload(path: &Path, model: &crate::Model, device: i32) -> Result<Self> {
+        if device < 0 {
+            return Err("device index must be nonnegative".into());
+        }
+        let api = unsafe { ModelApi::load(path)? };
+        let config = model.config;
+        let handle = unsafe {
+            (api.create)(
+                config.vocab as i32,
+                config.width as i32,
+                config.context as i32,
+                device,
+                model.weights.as_ptr(),
+                model.weights.len(),
+            )
+        };
+        let handle = NonNull::new(handle).ok_or_else(|| api.error())?;
+        Ok(Self { api, handle, config, position: 0, _thread_local: PhantomData })
+    }
+
+    pub fn position(&self) -> usize {
+        self.position
+    }
+
+    /// Discard the active context without reallocating model weights or KV.
+    pub fn reset(&mut self) -> Result<()> {
+        if unsafe { (self.api.reset)(self.handle.as_ptr()) } != 0 {
+            return Err(self.api.error());
+        }
+        self.position = 0;
+        Ok(())
+    }
+
+    /// Append one token and return vocabulary logits and CUDA event milliseconds.
+    pub fn push(&mut self, token: usize) -> Result<(Vec<f32>, f32)> {
+        if token >= self.config.vocab || self.position >= self.config.context {
+            return Err("token or cache capacity outside model bounds".into());
+        }
+        let mut logits = vec![0.0; self.config.vocab];
+        let mut ms = 0.0;
+        let rc = unsafe { (self.api.push)(self.handle.as_ptr(), token as i32, logits.as_mut_ptr(), logits.len(), &mut ms) };
+        if rc != 0 {
+            return Err(self.api.error());
+        }
+        self.position += 1;
+        // A successful native call has advanced its position even if an
+        // incompatible native implementation were to return invalid values.
+        if !ms.is_finite() || ms < 0.0 || logits.iter().any(|x| !x.is_finite()) {
+            return Err("invalid CUDA model timing or logits; reset the decoder".into());
+        }
+        Ok((logits, ms))
+    }
+}
+
+impl Drop for CudaDecoder {
+    fn drop(&mut self) {
+        unsafe { (self.api.destroy)(self.handle.as_ptr()) }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -236,4 +358,50 @@ mod tests {
             assert!(ms >= 0.);
         }
     }
+
+    #[test]
+    fn unavailable_model_library_is_explicit_error() {
+        let model = crate::Model::new(crate::Config { vocab: 5, width: 8, context: 16 }, 42).unwrap();
+        assert!(unsafe { model.cuda_cache(Path::new("/nonexistent/qore_titan.so"), 0) }.is_err());
+        assert!(unsafe { model.cuda_cache(Path::new("/nonexistent/qore_titan.so"), -1) }.is_err());
+    }
+
+    #[test]
+    fn actual_gpu_model_logits_if_configured() {
+        let Some(path) = std::env::var_os("QORE_TITAN_TEST_LIBRARY") else { return };
+        // Odd dimensions, tile-boundary crossings, trained weights, checkpoint
+        // roundtrip and the maximum supported shape all exercise distinct paths.
+        for config in [
+            crate::Config { vocab: 37, width: 17, context: 130 },
+            crate::Config { vocab: 512, width: 128, context: 256 },
+        ] {
+            let mut model = crate::Model::new(config, 17).unwrap();
+            {
+                let mut trainer = model.trainer();
+                for _ in 0..12 {
+                    trainer.train(&[0, 1, 2], 3, 0.003).unwrap();
+                }
+            }
+            let model = crate::Model::from_json(&model.to_json().unwrap()).unwrap();
+            let mut gpu = unsafe { model.cuda_cache(Path::new(&path), 0) }.unwrap();
+            let mut cpu = model.cache();
+            assert!(gpu.push(config.vocab).is_err());
+            assert_eq!(gpu.position(), 0);
+            for i in 0..config.context {
+                let token = (i * 7 + 3) % config.vocab;
+                let expected = cpu.push(token).unwrap();
+                let (actual, ms) = gpu.push(token).unwrap();
+                assert_eq!(gpu.position(), i + 1);
+                assert!(ms.is_finite() && ms >= 0.0);
+                assert!(actual.iter().zip(&expected).all(|(a, b)| (a - b).abs() <= 0.0005 * (1.0 + b.abs())));
+            }
+            assert!(gpu.push(0).is_err());
+            gpu.reset().unwrap();
+            assert_eq!(gpu.position(), 0);
+            let (actual, _) = gpu.push(2).unwrap();
+            let expected = model.predict(&[2]).unwrap();
+            assert!(actual.iter().zip(expected).all(|(a, b)| (a - b).abs() <= 0.0005 * (1.0 + b.abs())));
+        }
+    }
+
 }

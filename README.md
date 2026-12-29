@@ -104,8 +104,9 @@ and accepts an optional learning rate after the step count (default 0.003); the 
 uncached logits and reports timings. The optional Q8 K/V cache stores signed int8 rows with per-row scales and
 performs direct quantized grouped-query attention with runtime-detected AVX2
 and portable scalar fallback. Titan also supports an opt-in native CUDA
-grouped-query decode kernel. The toy model itself remains CPU-only; no
-production language model or Veyra checkpoint compatibility is claimed.
+grouped-query decode kernel and full FP32 inference extension for the small
+Genesis checkpoint model. Training remains CPU-only; no production language
+model or Veyra checkpoint compatibility is claimed.
 
 ## Bounded property verification and systems operators
 
@@ -142,7 +143,23 @@ validated six shapes on a Tesla T4; see the [raw measured results](benchmarks/re
 A [second Kaggle run](https://www.kaggle.com/code/qevora/qore-titan-rust-integration)
 verified the Rust CLI on hardware, with identical synthetic inputs on CPU
 and GPU; [raw results](benchmarks/results/titan-rust-t4-20261229.json).
-This is a single decode-layer experiment, not a complete model backend.
+These measured results are a single decode-layer experiment, not a complete model benchmark.
+
+The optional Genesis inference extension uploads a schema-1 checkpoint once,
+keeps its full weights and growing KV cache on GPU, and executes embedding,
+Q/K/V projection, attention, output projection, residual FFN and vocabulary
+projection on the device. It is FP32 only and bounded by the current research
+model configuration (up to 512 vocabulary IDs, width 128, context 256).
+
+```sh
+./target/release/qore-ai train examples/neural-toy.json toy.json 200
+./target/release/qore-ai infer-cuda ./libqore_titan.so toy.json 0,1,2 3 0
+./target/release/qore-ai bench-model-cuda ./libqore_titan.so toy.json 0,1,2,3 10 0
+```
+
+The full-model command reports CPU cached versus GPU end-to-end token latency,
+all-logit numerical agreement and GPU-event timing. It is not an LLM-scale
+benchmark; only the toy model's inference is implemented on CUDA.
 
 ## Model benchmarking
 
@@ -173,7 +190,7 @@ compile-only/exact-task accuracy. See [benchmark documentation](docs/benchmarks.
 | `qore_codegen` | backend trait, Cranelift, C runtime |
 | `qorec`, `qore` | compiler driver and CLI |
 | `qore_client` | local persistent compiler protocol client |
-| `qore_neural` | experimental CPU neural engine, optional CUDA attention and `qore-ai` CLI |
+| `qore_neural` | experimental neural engine, optional CUDA attention and Genesis inference, `qore-ai` CLI |
 
 ## Testing
 

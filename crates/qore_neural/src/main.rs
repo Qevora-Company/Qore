@@ -6,7 +6,7 @@ use std::io::{Read, Write};
 use std::process::ExitCode;
 use std::time::Instant;
 
-const USAGE: &str = "qore-ai train <dataset.json> <new-checkpoint.json> [steps] [learning-rate]\nqore-ai infer <checkpoint.json> <comma-separated-token-ids> [steps]\nqore-ai bench <checkpoint.json> <comma-separated-token-ids>\nqore-ai bench-attention <context> [repetitions] [workers]\nqore-ai bench-q8 <context> [repetitions] [workers]\nqore-ai bench-cuda <trusted-libqore_titan.so> <context> [repetitions] [device]";
+const USAGE: &str = "qore-ai train <dataset.json> <new-checkpoint.json> [steps] [learning-rate]\nqore-ai infer <checkpoint.json> <comma-separated-token-ids> [steps]\nqore-ai bench <checkpoint.json> <comma-separated-token-ids>\nqore-ai bench-attention <context> [repetitions] [workers]\nqore-ai bench-q8 <context> [repetitions] [workers]\nqore-ai bench-cuda <trusted-libqore_titan.so> <context> [repetitions] [device]\nqore-ai infer-cuda <trusted-libqore_titan.so> <checkpoint.json> <token-ids> [steps] [device]\nqore-ai bench-model-cuda <trusted-libqore_titan.so> <checkpoint.json> <token-ids> [repetitions] [device]";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -297,6 +297,123 @@ fn bench_cuda(_args: &[String]) -> Result<()> {
     Err("Titan CUDA dynamic loading is currently supported on Linux only".into())
 }
 
+#[cfg(target_os = "linux")]
+fn infer_cuda(args: &[String]) -> Result<()> {
+    let model = Model::from_json(&read(&args[2])?)?;
+    let prompt = tokens(&args[3])?;
+    let n = steps(args.get(4), 1, model.config().context)?;
+    if prompt.is_empty() || prompt.len().saturating_add(n - 1) > model.config().context ||
+        prompt.iter().any(|&t| t >= model.config().vocab) {
+        return Err("invalid prompt or generation exceeds context".into());
+    }
+    let device = args.get(5).map_or(Ok(0), |v| v.parse::<i32>().map_err(|e| e.to_string()))?;
+    let mut cache = unsafe { model.cuda_cache(std::path::Path::new(&args[1]), device)? };
+    let mut logits = Vec::new();
+    let mut kernel_ms = 0.0;
+    let start = Instant::now();
+    for token in prompt {
+        let (out, ms) = cache.push(token)?;
+        logits = out;
+        kernel_ms += f64::from(ms);
+    }
+    let mut generated = Vec::new();
+    for i in 0..n {
+        let token = greedy(&logits)?;
+        generated.push(token);
+        if i + 1 < n {
+            let (out, ms) = cache.push(token)?;
+            logits = out;
+            kernel_ms += f64::from(ms);
+        }
+    }
+    println!("{}", json!({"schema":1,"engine":"titan-cuda-genesis","device_index":device,
+        "generated_token_ids":generated,"kernel_ms":kernel_ms,"host_roundtrip_ms":start.elapsed().as_secs_f64()*1000.0}));
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn bench_model_cuda(args: &[String]) -> Result<()> {
+    let model = Model::from_json(&read(&args[2])?)?;
+    let sequence = tokens(&args[3])?;
+    // Validate once before starting GPU work; include cached CPU decoder as baseline.
+    model.predict(&sequence)?;
+    let repetitions = steps(args.get(4), 10, 50)?;
+    let device = args.get(5).map_or(Ok(0), |v| v.parse::<i32>().map_err(|e| e.to_string()))?;
+    let start = Instant::now();
+    let mut gpu = unsafe { model.cuda_cache(std::path::Path::new(&args[1]), device)? };
+    let upload_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let cpu_pass = || -> Result<Vec<Vec<f32>>> {
+        let mut cpu = model.cache();
+        sequence.iter().map(|&token| cpu.push(token)).collect()
+    };
+    let gpu_pass = |gpu: &mut qore_neural::cuda::CudaDecoder| -> Result<(Vec<Vec<f32>>, f64)> {
+        gpu.reset()?;
+        let mut kernel_ms = 0.0;
+        let mut outputs = Vec::new();
+        for &token in &sequence {
+            let (out, ms) = gpu.push(token)?;
+            outputs.push(out);
+            kernel_ms += f64::from(ms);
+        }
+        Ok((outputs, kernel_ms))
+    };
+    let expected = cpu_pass()?;
+    let (actual, _) = gpu_pass(&mut gpu)?;
+    let mut max_error = 0.0_f32;
+    let mut worst_scaled_error = 0.0_f32;
+    let mut top1 = 0;
+    for (a, b) in actual.iter().zip(&expected) {
+        for (&a, &b) in a.iter().zip(b) {
+            max_error = max_error.max((a - b).abs());
+            worst_scaled_error = worst_scaled_error.max((a - b).abs() / (1.0 + b.abs()));
+        }
+        top1 += usize::from(greedy(a)? == greedy(b)?);
+    }
+    if worst_scaled_error > 0.0005 {
+        return Err(format!("CUDA full-model logits mismatch: {worst_scaled_error}"));
+    }
+    let mut cpu_ms = Vec::new();
+    let mut gpu_ms = Vec::new();
+    let mut kernel_ms = Vec::new();
+    for i in 0..repetitions {
+        for use_gpu in [i % 2 == 0, i % 2 != 0] {
+            let start = Instant::now();
+            if use_gpu {
+                let (outputs, ms) = gpu_pass(&mut gpu)?;
+                std::hint::black_box(outputs);
+                gpu_ms.push(start.elapsed().as_secs_f64() * 1000.0);
+                kernel_ms.push(ms);
+            } else {
+                std::hint::black_box(cpu_pass()?);
+                cpu_ms.push(start.elapsed().as_secs_f64() * 1000.0);
+            }
+        }
+    }
+    let stats = |mut times: Vec<f64>| {
+        times.sort_by(f64::total_cmp);
+        let median = (times[(times.len() - 1) / 2] + times[times.len() / 2]) / 2.0;
+        json!({"median_ms":median,"p95_ms":times[(95*times.len()).div_ceil(100)-1],
+            "tokens_per_second":sequence.len() as f64*1000.0/median,"samples_ms":times})
+    };
+    println!("{}", json!({"schema":1,"benchmark":"genesis_schema1_full_model_inference",
+        "full_model":true,"research_model":true,"device_index":device,"dtype":"f32",
+        "config":model.config(),"parameters":model.parameters(),"tokens":sequence.len(),
+        "repetitions":repetitions,"warmup":1,"upload_ms":upload_ms,"max_absolute_logit_error":max_error,
+        "max_scaled_logit_error":worst_scaled_error,"top1_agreements":top1,
+        "cpu_cached":stats(cpu_ms),"gpu_host_roundtrip":stats(gpu_ms),"gpu_kernel":stats(kernel_ms)}));
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn infer_cuda(_args: &[String]) -> Result<()> {
+    Err("Titan CUDA dynamic loading is currently supported on Linux only".into())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn bench_model_cuda(_args: &[String]) -> Result<()> {
+    Err("Titan CUDA dynamic loading is currently supported on Linux only".into())
+}
+
 fn run() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     match (args.first().map(String::as_str), args.len()) {
@@ -306,6 +423,8 @@ fn run() -> Result<()> {
         (Some("bench-attention"), 2..=4) => bench_attention(&args),
         (Some("bench-q8"), 2..=4) => bench_q8(&args),
         (Some("bench-cuda"), 3..=5) => bench_cuda(&args),
+        (Some("infer-cuda"), 4..=6) => infer_cuda(&args),
+        (Some("bench-model-cuda"), 4..=6) => bench_model_cuda(&args),
         (Some("--help" | "-h"), 1) => {
             println!("{USAGE}");
             Ok(())

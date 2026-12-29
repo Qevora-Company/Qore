@@ -196,3 +196,141 @@ extern "C" int qore_titan_decode(void* handle, const float* query, size_t count,
 }
 
 extern "C" void qore_titan_destroy(void* handle) { delete static_cast<Cache*>(handle); }
+
+// Genesis checkpoint inference extension to ABI 1. All weights, intermediates,
+// and growing K/V rows stay on one device; only the token ID and final logits
+// cross the host boundary. The weight layout is the schema-1 Rust checkpoint.
+namespace {
+struct Model {
+    Cache cache;
+    int vocab=0, width=0, capacity=0;
+    float *weights=nullptr, *x=nullptr, *residual=nullptr, *ff=nullptr,
+          *hidden=nullptr, *logits=nullptr;
+    size_t pos=0, q=0, k=0, v=0, o=0, ff1=0, ff2=0, head=0;
+    ~Model() {
+        cudaSetDevice(cache.device);
+        cudaFree(weights); cudaFree(x); cudaFree(residual);
+        cudaFree(ff); cudaFree(hidden); cudaFree(logits);
+    }
+};
+
+__global__ void embed_token(const float* weights, size_t pos, int token,
+                            int position, int d, float* x) {
+    int j=threadIdx.x;
+    if (j<d) x[j]=weights[token*d+j]+weights[pos+position*d+j];
+}
+
+// Three independent projections in one launch. The cache's single-head layout
+// is [position][dimension]; newly written K/V rows do not overwrite the prefix.
+__global__ void project_qkv(const float* x, const float* weights, size_t q_offset,
+                            size_t k_offset, size_t v_offset, int d, int position,
+                            float* q, float* k, float* v) {
+    int j=blockIdx.x*blockDim.x+threadIdx.x;
+    if (j>=3*d) return;
+    int group=j/d, col=j%d;
+    size_t offset=group==0?q_offset:group==1?k_offset:v_offset;
+    float sum=0.0f;
+    for (int i=0;i<d;++i) sum=fmaf(x[i],weights[offset+i*d+col],sum);
+    if (group==0) q[col]=sum;
+    else if (group==1) k[position*d+col]=sum;
+    else v[position*d+col]=sum;
+}
+
+// Row-vector times matrix, optional residual and tanh. Each thread computes
+// one output column; adjacent lanes access contiguous columns of each row.
+__global__ void model_linear(const float* x, const float* weights, size_t offset,
+                             int input, int output, const float* skip, bool activation,
+                             float* y) {
+    int col=blockIdx.x*blockDim.x+threadIdx.x;
+    if (col>=output) return;
+    float sum=0.0f;
+    for (int i=0;i<input;++i) sum=fmaf(x[i],weights[offset+i*output+col],sum);
+    if (skip) sum+=skip[col];
+    y[col]=activation?tanhf(sum):sum;
+}
+}
+
+extern "C" void* qore_titan_model_create(int vocab, int width, int context,
+                                         int device, const float* weights, size_t count) {
+    Model* m=nullptr;
+    try {
+        if (vocab<2 || vocab>512 || width<2 || width>128 || context<2 ||
+            context>256 || device<0) throw std::runtime_error("invalid model shape or device");
+        size_t d=width, square=d*d;
+        size_t expected=static_cast<size_t>(vocab)*d*2+static_cast<size_t>(context)*d+6*square;
+        if (count!=expected || !finite(weights,count))
+            throw std::runtime_error("invalid model weight count or nonfinite weights");
+        check(cudaSetDevice(device),"model device");
+        m=new Model();
+        auto& c=m->cache;
+        c.device=device; c.s={1,1,0,width,0};
+        m->vocab=vocab; m->width=width; m->capacity=context;
+        m->pos=static_cast<size_t>(vocab)*d;
+        m->q=m->pos+context*d; m->k=m->q+square; m->v=m->k+square;
+        m->o=m->v+square; m->ff1=m->o+square; m->ff2=m->ff1+square; m->head=m->ff2+square;
+        upload(m->weights,weights,count);
+        allocate(c.k,context*d); allocate(c.v,context*d);
+        allocate(c.query,d); allocate(c.result,d);
+        size_t tiles=(context+TILE-1)/TILE;
+        allocate(c.partials,tiles*d); allocate(c.stats,tiles*2);
+        allocate(m->x,d); allocate(m->residual,d); allocate(m->ff,d); allocate(m->hidden,d);
+        allocate(m->logits,static_cast<size_t>(vocab));
+        check(cudaEventCreate(&c.start),"model start event");
+        check(cudaEventCreate(&c.stop),"model stop event");
+        error[0]=0;
+        return m;
+    } catch (const std::exception& e) { fail(e.what()); delete m; return nullptr; }
+}
+
+extern "C" int qore_titan_model_reset(void* handle) {
+    try {
+        auto* m=static_cast<Model*>(handle);
+        if (!m) throw std::runtime_error("null model handle");
+        // Every push synchronizes before publishing a new context length.
+        m->cache.s.n=0; m->cache.s.tiles=0;
+        error[0]=0;
+        return 0;
+    } catch (const std::exception& e) { fail(e.what()); return -1; }
+}
+
+extern "C" int qore_titan_model_push(void* handle, int token, float* logits,
+                                     size_t count, float* kernel_ms) {
+    try {
+        auto* m=static_cast<Model*>(handle);
+        if (!m || token<0 || token>=m->vocab || m->cache.s.n>=m->capacity ||
+            count!=static_cast<size_t>(m->vocab) || !logits || !kernel_ms)
+            throw std::runtime_error("invalid token, context capacity or output buffer");
+        auto& c=m->cache;
+        const int d=m->width, position=c.s.n;
+        Shape s=c.s; s.n=position+1; s.tiles=(s.n+TILE-1)/TILE;
+        check(cudaSetDevice(c.device),"model device");
+        check(cudaEventRecord(c.start),"model start");
+        embed_token<<<1,THREADS>>>(m->weights,m->pos,token,position,d,m->x);
+        check(cudaGetLastError(),"embedding launch");
+        project_qkv<<<(3*d+THREADS-1)/THREADS,THREADS>>>(m->x,m->weights,m->q,m->k,m->v,d,position,c.query,c.k,c.v);
+        check(cudaGetLastError(),"QKV launch");
+        split_decode<false><<<dim3(1,s.tiles),THREADS>>>(s,c.k,c.v,nullptr,nullptr,nullptr,nullptr,c.query,c.partials,c.stats);
+        check(cudaGetLastError(),"model attention launch");
+        merge_decode<<<1,THREADS>>>(s,c.partials,c.stats,c.result);
+        check(cudaGetLastError(),"model attention merge");
+        model_linear<<<1,THREADS>>>(c.result,m->weights,m->o,d,d,m->x,false,m->residual);
+        check(cudaGetLastError(),"attention output launch");
+        model_linear<<<1,THREADS>>>(m->residual,m->weights,m->ff1,d,d,nullptr,true,m->ff);
+        check(cudaGetLastError(),"FFN activation launch");
+        model_linear<<<1,THREADS>>>(m->ff,m->weights,m->ff2,d,d,m->residual,false,m->hidden);
+        check(cudaGetLastError(),"FFN output launch");
+        model_linear<<<(m->vocab+THREADS-1)/THREADS,THREADS>>>(m->hidden,m->weights,m->head,d,m->vocab,nullptr,false,m->logits);
+        check(cudaGetLastError(),"vocabulary projection launch");
+        check(cudaEventRecord(c.stop),"model stop");
+        check(cudaEventSynchronize(c.stop),"model execution");
+        check(cudaEventElapsedTime(kernel_ms,c.start,c.stop),"model timing");
+        check(cudaMemcpy(logits,m->logits,count*sizeof(float),cudaMemcpyDeviceToHost),"logits download");
+        if (!finite(logits,count) || !std::isfinite(*kernel_ms) || *kernel_ms<0)
+            throw std::runtime_error("nonfinite model output or timing");
+        c.s=s;
+        error[0]=0;
+        return 0;
+    } catch (const std::exception& e) { fail(e.what()); return -1; }
+}
+
+extern "C" void qore_titan_model_destroy(void* handle) { delete static_cast<Model*>(handle); }
