@@ -1,0 +1,31 @@
+// Lists of two megabytes and more keep their elements in mappings of their own.
+fn filled(n: int, by: int) -> vec[int] {
+    var v: vec[int] = []
+    for i in 0..n { v.push(i * by) }
+    v
+}
+fn sum(v: &vec[int]) -> int {
+    var total = 0
+    for x in v { total += x }
+    total
+}
+fn main() {
+    var a = filled(1000000, 3)
+    print("{a.len()} {a.capacity()} {sum(&a)} {heap_bytes()}")
+    var b = a.clone()
+    b[999999] = 5
+    print("{a[999999]} {b[999999]} {b.capacity()} {heap_bytes()}")
+    a = filled(300000, 1)
+    print("{sum(&a)} {heap_bytes()}")
+    for round in 0..6 {
+        let c = filled(200000 + round * 150000, round)
+        if round % 2 == 1 { print("{sum(&c)} {heap_bytes()}") }
+    }
+    var flags: vec[bool] = []
+    flags.reserve(3000000)
+    for i in 0..5000000 { flags.push(i % 2 == 0) }
+    print("{flags.len()} {flags.capacity()} {flags[4999998]} {heap_bytes()}")
+    var t: text = ""
+    for i in 0..700000 { t.append("word") }
+    print("{t.len()} {t.capacity()} {heap_bytes()}")
+}

@@ -1,0 +1,33 @@
+priv fn step(from: Vec<f64>, mut to: Vec<f64>, n: u64) {
+    for y in 1..n - 1 {
+        for x in 1..n - 1 {
+            let i: u64 = y * n + x
+            to[i] = from[i] + 0.1 * (from[i - 1] + from[i + 1] + from[i - n] + from[i + n] - 4.0 * from[i])
+        }
+    }
+}
+priv fn work() -> f64 {
+    let n: u64 = 600
+    let a = Vec.new<f64>()
+    let b = Vec.new<f64>()
+    let k: i64 = 0
+    for _ in 0..n * n {
+        a.push((k % 97).to_f64())
+        b.push((k % 97).to_f64())
+        k += 1
+    }
+    for _ in 0..200 {
+        step(a, mut b, n)
+        step(b, mut a, n)
+    }
+    let sum: f64 = 0.0
+    for i in 0..n * n { sum += a[i] }
+    sum
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let result = work()
+        std.sys.Stdio.write_out("$result\n")?
+    }
+}

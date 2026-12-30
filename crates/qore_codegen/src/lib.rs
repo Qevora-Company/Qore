@@ -2,6 +2,7 @@
 //! file; LLVM or MLIR backends would implement the same trait.
 
 pub mod c;
+mod counted;
 mod cranelift;
 mod inline;
 mod slots;

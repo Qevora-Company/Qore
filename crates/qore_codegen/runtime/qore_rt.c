@@ -1,9 +1,15 @@
 /* Minimal Qore runtime, compiled and linked into every program. */
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE 1 /* mremap */
+#endif
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(__linux__) && defined(__LP64__)
+#include <sys/mman.h>
+#endif
 
 /* Release builds compile this file together with the program, where the short
  * append path is worth copying into every caller. */
@@ -239,6 +245,100 @@ static void count_header(const qore_str *at) {
     heap_bytes += sizeof(qore_heap);
 }
 
+/* Element storage of `size` bytes. */
+#if defined(__linux__) && defined(__LP64__)
+/* From this size on, storage lies in a mapping of its own that starts at a huge
+ * page boundary and asks for huge pages, which makes access in random order much
+ * cheaper. It grows by moving page tables, not bytes. */
+#define QORE_LARGE ((size_t)2 * 1024 * 1024)
+
+/* Elements start at a different offset in each mapping. If all lists started at
+ * the same one, equal indexes in two lists would compete for the same place in
+ * the processor's caches. */
+#define QORE_SHIFT ((size_t)4096 + 256)
+#define QORE_SHIFTS 16
+
+/* The last large mapping that was freed, so a loop that makes and drops a big
+ * list does not return its memory to the system every time. */
+static unsigned char *spare;
+static size_t spare_size;
+
+static size_t large_offset(const unsigned char *p) { return (uintptr_t)p & (QORE_LARGE - 1); }
+
+/* The whole mapping behind `size` bytes that start at `offset`. */
+static size_t mapped_size(size_t offset, size_t size) {
+    const size_t page = 64 * 1024; /* the largest page size in common use */
+    return (offset + size + page - 1) & ~(page - 1);
+}
+
+static void storage_free(unsigned char *p, size_t size) {
+    if (size < QORE_LARGE) {
+        free(p);
+        return;
+    }
+    size = mapped_size(large_offset(p), size);
+    p -= large_offset(p);
+    if (size > spare_size) {
+        unsigned char *smaller = spare;
+        size_t smaller_size = spare_size;
+        spare = p;
+        spare_size = size;
+        p = smaller;
+        size = smaller_size;
+    }
+    if (size) munmap(p, size);
+}
+
+static QORE_COLD unsigned char *large_storage(unsigned char *old, size_t old_size, size_t size) {
+    static size_t count;
+    int moves = old_size >= QORE_LARGE;
+    size_t offset = moves ? large_offset(old) : count++ % QORE_SHIFTS * QORE_SHIFT;
+    unsigned char *p;
+    size = mapped_size(offset, size);
+    if (!moves && spare_size >= size) {
+        p = spare;
+        if (spare_size > size) munmap(p + size, spare_size - size);
+        spare = NULL;
+        spare_size = 0;
+    } else {
+        size_t room = size + QORE_LARGE;
+        void *map = mmap(NULL, room, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+        if (map == MAP_FAILED) return NULL;
+        size_t before = (0 - (uintptr_t)map) & (QORE_LARGE - 1);
+        p = (unsigned char *)map + before;
+        if (before) munmap(map, before);
+        munmap(p + size, QORE_LARGE - before);
+        if (moves &&
+            mremap(old - offset, mapped_size(offset, old_size), size, MREMAP_MAYMOVE | MREMAP_FIXED, p) == MAP_FAILED) {
+            munmap(p, size);
+            return NULL;
+        }
+        madvise(p, size, MADV_HUGEPAGE); /* only advice: it may fail */
+    }
+    p += offset;
+    if (!moves) {
+        if (old_size) memcpy(p, old, old_size);
+        free(old);
+    }
+    return p;
+}
+
+static unsigned char *storage_resize(unsigned char *old, size_t old_size, size_t size) {
+    if (size >= QORE_LARGE) return large_storage(old, old_size, size);
+    return (unsigned char *)realloc(old, size);
+}
+#else
+static void storage_free(unsigned char *p, size_t size) {
+    (void)size;
+    free(p);
+}
+
+static unsigned char *storage_resize(unsigned char *old, size_t old_size, size_t size) {
+    (void)old_size;
+    return (unsigned char *)realloc(old, size);
+}
+#endif
+
 static qore_heap *heap_create(size_t width, const qore_str *at) {
     count_header(at);
     qore_heap *h = (qore_heap *)calloc(1, sizeof *h);
@@ -262,7 +362,7 @@ static QORE_COLD void grow_elements(qore_heap *h, size_t need, const qore_str *a
         if (delta > QORE_HEAP_LIMIT - heap_bytes)
             heap_fail("heap allocation limit exceeded", at);
     }
-    unsigned char *p = (unsigned char *)realloc(h->data, cap * h->width);
+    unsigned char *p = storage_resize(h->data, h->cap * h->width, cap * h->width);
     if (!p) heap_fail("heap allocation failed", at);
     h->data = p;
     h->cap = cap;
@@ -281,7 +381,7 @@ qore_heap *qore_vec_new(int64_t width, const qore_str *at) {
 void qore_heap_drop(qore_heap *h) {
     if (!h) return;
     heap_bytes -= sizeof *h + h->cap * h->width;
-    free(h->data);
+    storage_free(h->data, h->cap * h->width);
     free(h);
 }
 

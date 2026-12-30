@@ -13,6 +13,7 @@
 //! - Memory holding a `qore_heap *` is only accessed as such, so writing an
 //!   element cannot change which list a reference leads to either.
 
+use crate::counted::{self, Counted, Fixed, Linear};
 use crate::cranelift::{constant_ints, mersenne_mask, width, Check, MAX_FRAME_BYTES};
 use crate::{slots, steady, RUNTIME_C};
 use qore_ir::{BinaryOp, Element, Function, Inst, Module, Reg, RegType, RuntimeFn, Scalar, Terminator, UnaryOp};
@@ -131,7 +132,7 @@ QORE_INLINE void reserve_local(qore_heap *h, word count, const qore_str *at) {
 QORE_INLINE void drop_local(qore_heap *h) {
     if (!h->width) return;
     heap_bytes -= sizeof *h + h->cap * h->width;
-    free(h->data);
+    storage_free(h->data, h->cap * h->width);
 }
 
 static inline word pop_index(qore_heap *h, const qore_str *at) {
@@ -222,6 +223,32 @@ fn unrolling(index: usize, f: &Function) -> u32 {
     levels
 }
 
+/// Whether neither the variable `slot` nor the length of its list changes in
+/// the blocks of `body`.
+fn keeps_length(f: &Function, plan: &slots::Plan, local: &LocalLists, slot: usize, body: &[usize]) -> bool {
+    use RuntimeFn::*;
+    let insts = || body.iter().flat_map(|&n| &f.blocks[n].insts);
+    insts().all(|inst| match *inst {
+        Inst::Store { addr, .. } => plan.addresses[addr as usize] != Some(slot),
+        Inst::Call { .. } => local.slots[slot].is_some(),
+        Inst::Runtime { function: HeapLen | HeapCapacity | VecGet(_) | VecSet(_) | VecAddr(_) | HeapBytes, .. } => true,
+        // Other names for the list exist only if it can leave the function.
+        Inst::Runtime { ref args, .. } => local.slots[slot].is_some() && !args.iter().any(|&a| local.regs[a as usize] == Some(slot as u32)),
+        _ => true,
+    })
+}
+
+/// By register: the variable that a list was read from.
+fn heap_variables(f: &Function, plan: &slots::Plan) -> Vec<Option<usize>> {
+    let mut variables = vec![None; f.regs.len()];
+    for inst in f.blocks.iter().flat_map(|b| &b.insts) {
+        if let Inst::Load { dst, addr, .. } = *inst {
+            variables[dst as usize] = plan.addresses[addr as usize].filter(|&slot| plan.types[slot] == Some(RegType::Heap));
+        }
+    }
+    variables
+}
+
 fn prototype(out: &mut String, name: &str, f: &Function) {
     let _ = write!(out, "{} {name}(", f.ret.map_or("void", c_type));
     for (i, &t) in f.params.iter().enumerate() {
@@ -244,6 +271,11 @@ struct FunctionWriter<'a> {
     /// Steady lists that this function does not pass on.
     unshared: Vec<bool>,
     local: LocalLists,
+    /// By register: the variable that a list was read from.
+    variables: Vec<Option<usize>>,
+    counted: Counted,
+    /// The loop whose test up front covers the instruction being written.
+    covered: Option<usize>,
     own: (usize, String),
 }
 
@@ -364,13 +396,22 @@ impl<'a> FunctionWriter<'a> {
                 args.iter().filter(|&&a| (a as usize) < ir.params.len()).for_each(|&a| unshared[a as usize] = false);
             }
         }
+        let constants = constant_ints(ir);
+        let local = local_lists(ir, &plan);
+        let variables = heap_variables(ir, &plan);
+        let counted = counted::analyze(ir, &plan, &constants, |list, body| {
+            lists[list as usize].is_some() || variables[list as usize].is_some_and(|slot| keeps_length(ir, &plan, &local, slot, body))
+        });
         FunctionWriter {
             ir,
             out,
-            local: local_lists(ir, &plan),
+            local,
+            variables,
+            counted,
+            covered: None,
             unshared,
             plan,
-            constants: constant_ints(ir),
+            constants,
             places,
             pointers,
             lists,
@@ -485,11 +526,19 @@ impl<'a> FunctionWriter<'a> {
             let restrict = if self.unshared[p as usize] { "restrict " } else { "" };
             let _ = writeln!(self.out, "unsigned char *const {restrict}data{p} = list{p}->data;");
         }
+        for n in 0..self.counted.loops.len() {
+            let _ = writeln!(self.out, "_Bool fast{n};");
+        }
         self.out.push_str("goto b0;\n");
         for (n, block) in ir.blocks.iter().enumerate() {
             let _ = writeln!(self.out, "b{n}:;");
-            for inst in &block.insts {
+            for (at, inst) in block.insts.iter().enumerate() {
+                self.covered = self.counted.accesses.get(&(n, at)).copied();
                 self.inst(inst);
+            }
+            if let Some(&id) = self.counted.entries.get(&n) {
+                let test = self.loop_test(id);
+                self.line(&test);
             }
             let line = match block.terminator {
                 Terminator::Jump(t) => format!("goto b{t};"),
@@ -504,6 +553,61 @@ impl<'a> FunctionWriter<'a> {
         }
         self.out.push_str("}\n");
         Ok(())
+    }
+
+    /// Decide in front of a loop whether it can run without some checks.
+    fn loop_test(&self, id: usize) -> String {
+        let this = &self.counted.loops[id];
+        let fixed = |v: Fixed| match v {
+            Fixed::Reg(r) => self.value(r),
+            Fixed::Slot(s) => format!("s{s}"),
+        };
+        let (k, step, end) = (format!("s{}", this.index), fixed(this.step), fixed(this.end));
+        let less = if this.inclusive { "<=" } else { "<" };
+        let mut test = format!("fast{id} = {step} >= 1 && {k} {less} {end} && {end} <= INT64_MAX - {step};\n");
+        if !this.accesses.is_empty() {
+            // Every value for the first `k` and for the last one possible.
+            let _ = write!(test, "if (fast{id}) {{ word first = {k}, last = {end} - {}; ", u8::from(!this.inclusive));
+            let value = |v: Linear, side: &str| match v {
+                Linear::Index => side.to_string(),
+                Linear::Fixed(v) => fixed(v),
+                Linear::Node(n) => format!("{side}{n}"),
+            };
+            for (n, node) in this.nodes.iter().enumerate() {
+                let op = match node.op {
+                    BinaryOp::SubI => "sub",
+                    BinaryOp::MulI => "mul",
+                    _ => "add",
+                };
+                let _ = write!(test, "word first{n}, last{n}; ");
+                for side in ["first", "last"] {
+                    let (a, b) = (value(node.lhs, side), value(node.rhs, side));
+                    let _ = write!(test, "fast{id} &= !__builtin_{op}_overflow({a}, {b}, &{side}{n}); ");
+                }
+            }
+            let mut tested = std::collections::HashSet::new();
+            for &(list, index) in &this.accesses {
+                let length = match (self.lists[list as usize], self.variables[list as usize]) {
+                    (Some(p), _) => format!("len{p}"),
+                    (None, Some(slot)) if self.local.slots[slot].is_some() => format!("s{slot}.len"),
+                    (None, Some(slot)) => format!("(s{slot} ? s{slot}->len : 0)"),
+                    (None, None) => "0".into(),
+                };
+                for side in ["first", "last"] {
+                    let line = format!("fast{id} &= (uword){} < {length}; ", value(index, side));
+                    if !tested.contains(&line) {
+                        test.push_str(&line);
+                        tested.insert(line);
+                    }
+                }
+            }
+            test.push_str("}\n");
+        }
+        for &(slot, most) in &this.counters {
+            let rounds = format!("(uword){end} - (uword){k} + {}", u8::from(this.inclusive));
+            let _ = writeln!(test, "fast{id} = fast{id} && {rounds} <= ((uword)INT64_MAX - (uword)s{slot}) / {most};");
+        }
+        test
     }
 
     fn line(&mut self, text: &str) {
@@ -623,6 +727,16 @@ impl<'a> FunctionWriter<'a> {
             GtI | GtF => simple(">"),
             GeI | GeF => simple(">="),
         };
+        if let Some(id) = self.counted.sums[dst as usize] {
+            // Signed overflow is undefined in C, but the test has ruled it out.
+            let sign = match op {
+                SubI => "-",
+                MulI => "*",
+                _ => "+",
+            };
+            let _ = writeln!(self.out, "if (fast{id}) r{dst} = {a} {sign} {b}; else {{ {line} }}");
+            return;
+        }
         self.line(&line);
     }
 
@@ -657,6 +771,12 @@ impl<'a> FunctionWriter<'a> {
         }
     }
 
+    fn check_index(&mut self, list: Reg, index: &str, at: &str) {
+        let unless = self.covered.map_or(String::new(), |id| format!("if (!fast{id}) "));
+        let length = self.length(list);
+        let _ = writeln!(self.out, "{unless}check_index({length}, {index}, {at});");
+    }
+
     fn runtime(&mut self, dst: Option<Reg>, function: RuntimeFn, args: &[Reg]) {
         let values: Vec<String> = args.iter().map(|&a| self.value(a)).collect();
         let heap = |n: usize| values[n].clone();
@@ -670,7 +790,7 @@ impl<'a> FunctionWriter<'a> {
             RuntimeFn::HeapCapacity => format!("{result}(word){}->cap;", heap(0)),
             RuntimeFn::HeapClear => format!("{}->len = 0;", heap(0)),
             RuntimeFn::VecAddr(e) | RuntimeFn::VecGet(e) => {
-                let _ = writeln!(self.out, "check_index({}, {}, {});", self.length(args[0]), values[1], text(2));
+                self.check_index(args[0], &values[1], &text(2));
                 let Some(dst) = dst else { return };
                 let mut at = self.load_element(dst, args[0], &values[1], e);
                 if function == RuntimeFn::VecAddr(Element::Word) {
@@ -679,7 +799,7 @@ impl<'a> FunctionWriter<'a> {
                 format!("{result}{at};")
             }
             RuntimeFn::VecSet(e) => {
-                let _ = writeln!(self.out, "check_index({}, {}, {});", self.length(args[0]), values[1], text(3));
+                self.check_index(args[0], &values[1], &text(3));
                 self.store_element(args[0], &values[1], e, args[2]);
                 return;
             }

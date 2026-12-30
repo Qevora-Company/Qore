@@ -1,0 +1,19 @@
+fn steps(start: int) -> int {
+    var n = start
+    var count = 0
+    while n != 1 {
+        if n % 2 == 0 { n = n / 2 } else { n = n * 3 + 1 }
+        count += 1
+    }
+    count
+}
+fn main() {
+    var best = 0
+    var at = 0
+    for i in 1..2000000 {
+        let s = steps(i)
+        if s > best { best = s
+            at = i }
+    }
+    print(at * 1000 + best)
+}

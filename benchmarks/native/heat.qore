@@ -1,0 +1,24 @@
+fn step(from: &vec[float], to: &mut vec[float], n: int) {
+    for y in 1..n - 1 {
+        for x in 1..n - 1 {
+            let i = y * n + x
+            to[i] = from[i] + 0.1 * (from[i - 1] + from[i + 1] + from[i - n] + from[i + n] - 4.0 * from[i])
+        }
+    }
+}
+fn main() {
+    let n = 600
+    var a: vec[float] = []
+    var b: vec[float] = []
+    for i in 0..n * n {
+        a.push(float(i % 97))
+        b.push(float(i % 97))
+    }
+    for t in 0..200 {
+        step(&a, &mut b, n)
+        step(&b, &mut a, n)
+    }
+    var sum = 0.0
+    for i in 0..n * n { sum += a[i] }
+    print("{sum:.3}")
+}

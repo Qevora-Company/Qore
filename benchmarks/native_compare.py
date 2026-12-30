@@ -31,7 +31,7 @@ def same_form(name, output):
     values = output.split()
     if name == "sort" and len(values) == 2:
         return str(int(values[0]) * 10**9 + int(values[1]))
-    digits = {"matrix": 3, "nbody": 7}.get(name)
+    digits = {"heat": 3, "matrix": 3, "nbody": 7}.get(name)
     return " ".join(values) if digits is None else f"{float(values[0]):.{digits}f}"
 
 

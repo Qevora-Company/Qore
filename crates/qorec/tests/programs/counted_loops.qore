@@ -1,0 +1,124 @@
+// Release builds test some loops once, before they start, instead of in every
+// round. Results and panics must not change.
+struct Pair { a: int, b: float }
+fn count(v: &vec[bool], from: int, to: int) -> int {
+    var c = 0
+    for k in from..to { if v[k] { c += 1 } }
+    c
+}
+fn total(v: &vec[int], from: int, to: int, step: int) -> int {
+    var sum = 0
+    var k = from
+    while k < to {
+        sum += v[k]
+        k += step
+    }
+    sum
+}
+fn upto(v: &vec[int], last: int) -> int {
+    var sum = 0
+    for k in 0..=last { sum += v[k] }
+    sum
+}
+fn add(a: &mut vec[float], b: &vec[float], n: int) {
+    for i in 0..n { a[i] += b[i] * 2.0 }
+}
+fn both(n: int) -> int {
+    var c = 0
+    var d = 5
+    for i in 0..n {
+        if i % 3 == 0 { c += 2 } else { d += 1 }
+        c += 1
+        if c > 40 { break }
+    }
+    c * 1000 + d
+}
+fn squares(n: int) -> vec[int] {
+    var from: vec[int] = []
+    for i in 0..n { from.push(i) }
+    var to: vec[int] = []
+    for i in 0..n { to.push(from[i] * from[i]) }
+    to
+}
+fn shrinking() -> int {
+    var v: vec[int] = [1, 2, 3, 4, 5, 6]
+    var sum = 0
+    var i = 0
+    while i < v.len() {
+        sum += v[i]
+        if i == 2 { v.pop() }
+        i += 1
+    }
+    sum
+}
+fn pairs() -> float {
+    var v: vec[Pair] = []
+    for i in 0..10 { v.push(Pair { a: i, b: 0.5 }) }
+    var sum = 0.0
+    for i in 0..10 { v[i].a += 1 }
+    for i in 2..10 { sum += float(v[i].a) * v[i].b }
+    sum
+}
+fn near_the_top(start: int) -> int {
+    var c = start
+    for i in 0..5 { c += 1 }
+    c
+}
+fn last_numbers() -> int {
+    let top = 9223372036854775807
+    var c = 0
+    for i in top - 3..top { c += 1 }
+    var k = top - 10
+    while k < top - 2 { k += 4
+        c += 1 }
+    c
+}
+fn nested(v: &vec[bool]) -> int {
+    var c = 0
+    for r in 0..3 { for k in 0..v.len() { if v[k] { c += 1 } } }
+    c
+}
+fn smooth(from: &vec[float], to: &mut vec[float], n: int) {
+    for y in 1..n - 1 {
+        for x in 1..n - 1 {
+            let i = y * n + x
+            to[i] = (from[i - 1] + from[i + 1] + from[i - n] + from[i + n]) / 4.0
+        }
+    }
+}
+fn backwards(v: &vec[int]) -> int {
+    var sum = 0
+    for i in 0..v.len() { sum = sum * 3 % 1000003 + v[v.len() - 1 - i] }
+    sum
+}
+fn window(v: &vec[int], n: int) -> int {
+    var best = 0
+    for i in 0..n - 3 {
+        let j = i * 2 - i
+        if i % 2 == 0 { best += v[j + 3] - v[j] } else { best -= v[i] }
+    }
+    best
+}
+fn main() {
+    var v: vec[bool] = []
+    for i in 0..100 { v.push(i % 7 == 0) }
+    print("{count(&v, 0, 100)} {count(&v, 50, 99)} {count(&v, 200, 100)} {nested(&v)}")
+    let w = squares(50)
+    print("{total(&w, 0, 50, 1)} {total(&w, 1, 50, 7)} {total(&w, 9, 3, -1)} {upto(&w, 49)} {upto(&w, -1)}")
+    var a: vec[float] = [1.0; 9]
+    let b: vec[float] = [0.25; 9]
+    add(&mut a, &b, 9)
+    add(&mut a, &b, 3)
+    print("{a}")
+    print("{both(5)} {both(100)} {both(0)}")
+    print("{shrinking()} {pairs()} {near_the_top(9223372036854775802)} {last_numbers()}")
+    var c = 0
+    for k in 0..w.len() { if w[k] % 2 == 0 { c += 1 } }
+    print(c)
+    var grid: vec[float] = []
+    for i in 0..64 { grid.push(float(i * i % 11)) }
+    var next = grid.clone()
+    smooth(&grid, &mut next, 8)
+    print("{next}")
+    print("{backwards(&w)} {window(&w, 50)} {window(&w, 2)}")
+}
