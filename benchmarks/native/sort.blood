@@ -1,0 +1,45 @@
+priv fn less(a: i64, b: i64) -> bool { a < b }
+priv fn sift(mut v: Vec<i64>, start: u64, end: u64) {
+    let root: u64 = start
+    while root * 2 + 1 < end {
+        let child: u64 = root * 2 + 1
+        if child + 1 < end && less(v[child], v[child + 1]) { child += 1 }
+        let a: i64 = v[root]
+        let b: i64 = v[child]
+        if !less(a, b) { return }
+        v[root] = b
+        v[child] = a
+        root = child
+    }
+}
+priv fn work() -> i64 {
+    let n: u64 = 2000000
+    let v = Vec.new<i64>()
+    let x: i64 = 7
+    for _ in 0..n {
+        x = (x * 48271 + 1) % 2147483647
+        v.push(x)
+    }
+    let s: u64 = n / 2
+    while s > 0 {
+        s -= 1
+        sift(mut v, s, n)
+    }
+    let e: u64 = n
+    while e > 1 {
+        e -= 1
+        let a: i64 = v[0]
+        let b: i64 = v[e]
+        v[0] = b
+        v[e] = a
+        sift(mut v, 0, e)
+    }
+    v[0] * 1000000000 + v[n / 2]
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let result = work()
+        std.sys.Stdio.write_out("$result\n")?
+    }
+}

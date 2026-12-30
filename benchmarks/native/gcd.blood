@@ -1,0 +1,28 @@
+priv fn gcd(x: i64, y: i64) -> i64 {
+    let a: i64 = x
+    let b: i64 = y
+    while b != 0 {
+        let r = a % b
+        a = b
+        b = r
+    }
+    a
+}
+priv fn work() -> i64 {
+    let x: i64 = 7
+    let total: i64 = 0
+    let i: i64 = 0
+    while i < 5000000 {
+        x = (x * 48271 + 1) % 2147483647
+        total += gcd(x, i + 1)
+        i += 1
+    }
+    total
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let result = work()
+        std.sys.Stdio.write_out("$result\n")?
+    }
+}

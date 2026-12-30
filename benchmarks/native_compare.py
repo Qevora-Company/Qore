@@ -1,11 +1,15 @@
-"""Time equivalent Qore and Rust programs from benchmarks/native.
+"""Time equivalent Qore, Rust and, if asked, Blood programs from benchmarks/native.
 
 Qore is built both ways, and Rust with and without overflow checks: `rust` is
-its release default, `rust_checked` makes the same checks as Qore. Every binary must print the same output. Samples are process wall time and include
-startup; results are exploratory and depend on the machine.
+its release default, `rust_checked` makes the same checks as Qore. `native`
+variants may use every feature of this processor. Blood's own default needs
+AVX2; `blood_generic` does not. Every binary must print the same result.
+Samples are process wall time and include startup; results are exploratory and
+depend on the machine.
 """
 import argparse
 import json
+import os
 import pathlib
 import platform
 import statistics
@@ -22,23 +26,55 @@ def timed(args):
     return output, (time.perf_counter_ns() - start) / 1e6
 
 
-def compare(compilers, repeat, work):
+def same_form(name, output):
+    """Blood prints floats with other digits and the two results of `sort` as one."""
+    values = output.split()
+    if name == "sort" and len(values) == 2:
+        return str(int(values[0]) * 10**9 + int(values[1]))
+    digits = {"matrix": 3, "nbody": 7}.get(name)
+    return " ".join(values) if digits is None else f"{float(values[0]):.{digits}f}"
+
+
+def build_blood(blood, source, cpu, work, output):
+    package = work / f"{source.stem}-package"
+    (package / "src").mkdir(parents=True, exist_ok=True)
+    (package / "src/main.blood").write_text(source.with_suffix(".blood").read_text())
+    (package / "package.blood").write_text(
+        'Package {\n    name: "bench"\n    version: "0.1.0"\n    src: "src"\n    entry: "main"\n}\n'
+    )
+    env = {**os.environ, **({"BLOOD_CPU": cpu} if cpu else {})}
+    start = time.perf_counter_ns()
+    command = [blood, "build", "--release", ".", "-o", str(output)]
+    subprocess.run(command, cwd=package, env=env, check=True, capture_output=True)
+    return (time.perf_counter_ns() - start) / 1e6
+
+
+def compare(compilers, repeat, work, blood=None):
     report = {}
     for source in sorted(PROGRAMS.glob("*.qore")):
         binaries, builds = {}, {}
         for name, compiler in compilers.items():
             binaries[name] = work / f"{source.stem}-{name}"
             _, builds[name] = timed([*compiler, source, "-o", binaries[name]])
-        for name, flags in (("rust", []), ("rust_checked", ["-C", "overflow-checks=on"])):
+        checked, native = ["-C", "overflow-checks=on"], ["-C", "target-cpu=native"]
+        for name, flags in (
+            ("rust", []),
+            ("rust_native", native),
+            ("rust_checked", checked),
+            ("rust_checked_native", checked + native),
+        ):
             binaries[name] = work / f"{source.stem}-{name}"
             _, builds[name] = timed(["rustc", "-O", *flags, source.with_suffix(".rs"), "-o", binaries[name]])
+        for name, cpu in (("blood", None), ("blood_generic", "generic")) if blood else ():
+            binaries[name] = work / f"{source.stem}-{name}"
+            builds[name] = build_blood(blood, source, cpu, work, binaries[name])
         samples = {name: [] for name in binaries}
         outputs = set()
         # Interleave variants so machine noise affects all of them.
         for _ in range(repeat):
             for name, binary in binaries.items():
                 output, ms = timed([binary])
-                outputs.add(output)
+                outputs.add(same_form(source.stem, output))
                 samples[name].append(ms)
         if len(outputs) != 1:
             raise RuntimeError(f"{source.stem}: outputs differ: {outputs}")
@@ -53,17 +89,22 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--qore", required=True)
     parser.add_argument("--baseline-qore", help="an older compiler to compare against")
+    parser.add_argument("--blood", help="the Blood compiler, to include it")
     parser.add_argument("--repeat", type=int, default=9)
     parser.add_argument("--output", type=pathlib.Path)
     args = parser.parse_args()
     qore = pathlib.Path(args.qore).resolve()
-    compilers = {"qore": [qore, "build"], "qore_release": [qore, "build", "--release"]}
+    compilers = {
+        "qore": [qore, "build"],
+        "qore_release": [qore, "build", "--release"],
+        "qore_native": [qore, "build", "--native"],
+    }
     if args.baseline_qore:
         compilers["qore_baseline"] = [pathlib.Path(args.baseline_qore).resolve(), "build"]
     with tempfile.TemporaryDirectory() as work:
-        results = compare(compilers, args.repeat, pathlib.Path(work))
+        results = compare(compilers, args.repeat, pathlib.Path(work), args.blood)
     rustc = subprocess.run(["rustc", "--version"], check=True, capture_output=True, text=True).stdout.strip()
-    report = {"schema": 2, "host": platform.platform(), "rust": rustc, "repeat": args.repeat, "results": results}
+    report = {"schema": 3, "host": platform.platform(), "rust": rustc, "repeat": args.repeat, "results": results}
     if args.output:
         args.output.write_text(json.dumps(report, indent=2) + "\n")
     for name, row in results.items():

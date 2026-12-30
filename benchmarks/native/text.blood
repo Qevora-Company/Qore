@@ -1,0 +1,12 @@
+priv fn work() -> i64 {
+    let t = ""
+    for _ in 0..20000000 { t.push("ab") }
+    t.len().to_i64()
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let result = work()
+        std.sys.Stdio.write_out("$result\n")?
+    }
+}

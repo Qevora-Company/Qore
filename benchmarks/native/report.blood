@@ -1,0 +1,20 @@
+priv fn work() -> i64 {
+    let t = std.bytes.Bytes.new()
+    let i: i64 = 0
+    while i < 3000000 {
+        t.push_str("item ")
+        t.push_i64(i * 7)
+        t.push_str(" of group ")
+        t.push_i64(i % 13)
+        t.push_str(", ")
+        i += 1
+    }
+    t.len().to_i64()
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let result = work()
+        std.sys.Stdio.write_out("$result\n")?
+    }
+}
