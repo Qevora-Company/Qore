@@ -16,10 +16,10 @@ pub(super) fn hex(data: &[u8]) -> String {
         bytes.push(0);
     }
     bytes.extend_from_slice(&(data.len() as u64 * 8).to_be_bytes());
-    for block in bytes.chunks_exact(64) {
+    for block in bytes.as_chunks::<64>().0 {
         let mut w = [0u32; 64];
-        for (slot, chunk) in w.iter_mut().zip(block.chunks_exact(4)) {
-            *slot = u32::from_be_bytes(chunk.try_into().expect("four bytes"));
+        for (slot, chunk) in w.iter_mut().zip(block.as_chunks::<4>().0) {
+            *slot = u32::from_be_bytes(*chunk);
         }
         for i in 16..64 {
             let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);

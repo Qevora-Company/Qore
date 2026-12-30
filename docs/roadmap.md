@@ -63,6 +63,6 @@ features until the integration is validated.
 
 The current compiler does not yet provide nested heap ownership (scoped vectors, owned text and by-value function transfers are implemented),
 trait bounds, traits, concurrency, a full dependency graph,
-package management, whole-language/compiler formal verification or production-scale GPU training/inference. The small Genesis model supports full FP32 CUDA inference but not GPU training. Dense Qwen3 support is CPU-only, token-ID based and limited to 1B parameters.
-The finite-domain and full-width bitwise property provers cover only their documented subsets. See the language and interface
+a remote package registry/version solver, whole-language/compiler formal verification or production-scale native GPU training/inference. Offline exact-version vendored package management and a bundled stdlib preview exist; the optional PyTorch/PEFT CUDA integration is separate from native Qore. The small Genesis model supports full FP32 CUDA inference but not GPU training. Dense Qwen3 support is CPU-only, token-ID based and limited to 1B parameters.
+Disjoint call-scoped projection borrows and nonvacuous symbolic preconditions extend the checked subsets. The finite-domain and full-width bitwise property provers cover only their documented subsets. See the language and interface
 specifications for what is supported today.

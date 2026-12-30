@@ -102,6 +102,7 @@ def train(args):
     validation = records(args.validation, "text")
     if set(training) & set(validation):
         raise ValueError("training and validation texts overlap")
+    base_parameters = sum(p.numel() for p in base.parameters())
     config = LoraConfig(r=args.rank, lora_alpha=args.rank*2, lora_dropout=0.0,
                         target_modules=["q_proj","v_proj"], task_type="CAUSAL_LM")
     model = get_peft_model(base, config)
@@ -127,13 +128,18 @@ def train(args):
         losses = []
         with torch.no_grad():
             for i in range(0,len(texts),args.batch):
-                losses.append((float(loss(texts[i:i+args.batch])),len(texts[i:i+args.batch])))
+                inputs, labels = batch(texts[i:i+args.batch])
+                with torch.autocast("cuda", dtype=dtype):
+                    out = model(**inputs, labels=labels, use_cache=False)
+                tokens = int((labels[:, 1:] != -100).sum())
+                losses.append((float(out.loss), tokens))
         return sum(v*n for v,n in losses)/sum(n for _,n in losses)
     initial_train, initial_eval = evaluate(training), evaluate(validation)
     torch.cuda.reset_peak_memory_stats()
     torch.cuda.synchronize()
     started = time.perf_counter_ns()
     values = []
+    updates = 0
     model.train()
     for step in range(args.steps):
         chunk = [training[(step*args.batch+i)%len(training)] for i in range(args.batch)]
@@ -143,13 +149,19 @@ def train(args):
             raise RuntimeError("nonfinite training loss")
         scaler.scale(value).backward()
         scaler.unscale_(optimizer)
-        torch.nn.utils.clip_grad_norm_(params, 1.0)
+        norm = torch.nn.utils.clip_grad_norm_(params, 1.0)
+        if not scaler.is_enabled() and not torch.isfinite(norm):
+            raise RuntimeError("nonfinite gradient")
+        previous_scale = scaler.get_scale()
         scaler.step(optimizer)
         scaler.update()
+        updates += int(scaler.get_scale() >= previous_scale)
         values.append(float(value.detach()))
     torch.cuda.synchronize()
     elapsed = (time.perf_counter_ns()-started)/1e6
     peak = torch.cuda.max_memory_allocated()
+    if updates == 0:
+        raise RuntimeError("all optimizer updates were skipped")
     final_train, final_eval = evaluate(training), evaluate(validation)
     destination = Path(args.adapter_out)
     destination.mkdir(parents=True, exist_ok=False)
@@ -169,7 +181,7 @@ def train(args):
     if not torch.allclose(before, after, atol=0.02, rtol=0.003):
         raise RuntimeError(f"adapter reload mismatch: {delta}")
     emit(args, {**header(torch,args,dtype), "operation":"lora_training", "steps": args.steps,
-                "base_parameters": sum(p.numel() for p in base.parameters()),
+                "base_parameters": base_parameters, "optimizer_updates":updates,"skipped_updates":args.steps-updates,
                 "trainable_parameters": sum(p.numel() for p in params), "training_examples":len(training),
                 "validation_examples":len(validation), "initial_train_loss":initial_train,
                 "final_train_loss":final_train, "initial_validation_loss":initial_eval,
