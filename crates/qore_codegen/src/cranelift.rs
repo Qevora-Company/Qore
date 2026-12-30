@@ -1,12 +1,12 @@
 //! Cranelift backend.
 
-use crate::Backend;
+use crate::{slots, Backend};
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{
     self as clif, types, AbiParam, InstBuilder, MemFlagsData, Signature, StackSlotData, StackSlotKind, TrapCode, Value,
 };
 use cranelift_codegen::settings::{self, Configurable};
-use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
+use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_module::{default_libcall_names, DataDescription, DataId, FuncId, Linkage, Module};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use qore_ir::{BinaryOp, Inst, RegType, RuntimeFn, Terminator, UnaryOp};
@@ -162,6 +162,7 @@ impl Backend for CraneliftBackend {
                 strings: &strings,
                 regs: vec![None; f.regs.len()],
                 slots: Vec::new(),
+                slot_plan: slots::analyze(f),
             }
             .run()?;
             module.define_function(functions[n], &mut context).map_err(|e| format!("code generation failed in `{}`: {e:?}", f.name))?;
@@ -190,6 +191,12 @@ impl Backend for CraneliftBackend {
     }
 }
 
+#[derive(Clone, Copy)]
+enum LocalStorage {
+    Stack(clif::StackSlot),
+    Ssa(Variable),
+}
+
 struct Translator<'a, 'b> {
     module: &'a mut ObjectModule,
     builder: FunctionBuilder<'b>,
@@ -198,7 +205,8 @@ struct Translator<'a, 'b> {
     functions: &'a [FuncId],
     strings: &'a [DataId],
     regs: Vec<Option<Value>>,
-    slots: Vec<clif::StackSlot>,
+    slots: Vec<LocalStorage>,
+    slot_plan: slots::Plan,
 }
 
 /// Blocks reachable from the entry, in reverse postorder, so that every
@@ -240,9 +248,14 @@ impl Translator<'_, '_> {
         if frame > MAX_FRAME_BYTES {
             return Err(format!("`{}` needs a {frame}-byte stack frame; the limit is {MAX_FRAME_BYTES}", self.ir.name));
         }
-        for &words in &self.ir.slots {
-            let size = words.max(1) * 8;
-            self.slots.push(self.builder.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, size, 3)));
+        for (index, &words) in self.ir.slots.iter().enumerate() {
+            let storage = if let Some(ty) = self.slot_plan.types[index] {
+                LocalStorage::Ssa(self.builder.declare_var(clif_type(ty)))
+            } else {
+                let size = words.max(1) * 8;
+                LocalStorage::Stack(self.builder.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, size, 3)))
+            };
+            self.slots.push(storage);
         }
         let order = reverse_postorder(self.ir);
         let blocks: Vec<clif::Block> = self.ir.blocks.iter().map(|_| self.builder.create_block()).collect();
@@ -320,6 +333,14 @@ impl Translator<'_, '_> {
         self.builder.ins().iadd_imm_u(base, i64::from(words) * 8)
     }
 
+    fn promoted(&self, addr: u32) -> Option<Variable> {
+        let slot = self.slot_plan.addresses[addr as usize]?;
+        match self.slots[slot] {
+            LocalStorage::Ssa(var) => Some(var),
+            LocalStorage::Stack(_) => None,
+        }
+    }
+
     fn inst(&mut self, inst: &Inst) -> Result<(), String> {
         let flags = MemFlagsData::trusted();
         match *inst {
@@ -327,7 +348,11 @@ impl Translator<'_, '_> {
             Inst::ConstFloat { dst, value } => self.regs[dst as usize] = Some(self.builder.ins().f64const(value)),
             Inst::ConstStr { dst, index } => self.regs[dst as usize] = Some(self.string(index)),
             Inst::SlotAddr { dst, slot } => {
-                self.regs[dst as usize] = Some(self.builder.ins().stack_addr(types::I64, self.slots[slot as usize], 0))
+                if let LocalStorage::Stack(slot) = self.slots[slot as usize] {
+                    self.regs[dst as usize] = Some(self.builder.ins().stack_addr(types::I64, slot, 0));
+                }
+                // A promoted address is never materialized. The analysis
+                // proved only direct loads/stores can reference it.
             }
             Inst::Offset { dst, base, words } => {
                 let base = self.get(base)?;
@@ -345,16 +370,27 @@ impl Translator<'_, '_> {
                 self.regs[dst as usize] = Some(self.builder.ins().iadd(base, offset));
             }
             Inst::Load { dst, addr, offset } => {
-                let addr = self.get(addr)?;
-                let at = self.address(addr, offset);
-                let ty = clif_type(self.ir.regs[dst as usize]);
-                self.regs[dst as usize] = Some(self.builder.ins().load(ty, flags, at, 0));
+                let result = if let Some(var) = self.promoted(addr) {
+                    debug_assert_eq!(offset, 0);
+                    self.builder.use_var(var)
+                } else {
+                    let addr = self.get(addr)?;
+                    let at = self.address(addr, offset);
+                    let ty = clif_type(self.ir.regs[dst as usize]);
+                    self.builder.ins().load(ty, flags, at, 0)
+                };
+                self.regs[dst as usize] = Some(result);
             }
             Inst::Store { addr, offset, value } => {
-                let addr = self.get(addr)?;
-                let at = self.address(addr, offset);
                 let value = self.get(value)?;
-                self.builder.ins().store(flags, value, at, 0);
+                if let Some(var) = self.promoted(addr) {
+                    debug_assert_eq!(offset, 0);
+                    self.builder.def_var(var, value);
+                } else {
+                    let addr = self.get(addr)?;
+                    let at = self.address(addr, offset);
+                    self.builder.ins().store(flags, value, at, 0);
+                }
             }
             Inst::Copy { dst, src, words } => {
                 let dst = self.get(dst)?;

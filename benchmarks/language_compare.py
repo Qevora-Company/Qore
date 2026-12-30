@@ -92,6 +92,8 @@ def benchmark(args):
     root = args.output.resolve().parent / "language-work"
     root.mkdir(parents=True, exist_ok=True)
     tools = {"qore":str(args.qore.resolve()), "rust":shutil.which("rustc"), "blood":shutil.which("blood")}
+    if args.baseline_qore:
+        tools["qore_baseline"] = str(args.baseline_qore.resolve())
     reports = []
     versions = {}
     for lang, exe in tools.items():
@@ -112,9 +114,9 @@ def benchmark(args):
                 errors[language] = "compiler unavailable"
                 continue
             try:
-                if language == "qore":
+                if language in ("qore", "qore_baseline"):
                     src = path / "main.qore"
-                    src.write_text(source(language, workload, n))
+                    src.write_text(source("qore", workload, n))
                     cmd = [exe, "build", src, "-o", binary]
                 elif language == "rust":
                     src = path / "main.rs"
@@ -159,6 +161,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--qore",type=pathlib.Path,required=True)
     parser.add_argument("--output",type=pathlib.Path,required=True)
+    parser.add_argument("--baseline-qore",type=pathlib.Path,help="optional previous Qore binary; same source and checked semantics")
     parser.add_argument("--lcg-iters",type=int,default=8000000)
     parser.add_argument("--gcd-iters",type=int,default=1500000)
     parser.add_argument("--reps",type=int,default=9)
