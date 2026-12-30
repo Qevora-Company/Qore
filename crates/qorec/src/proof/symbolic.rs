@@ -362,10 +362,16 @@ pub(super) fn prove(program: &Program, map: &SourceMap, symbol: &str, assumption
         return Err(Error::Other("symbolic proof supports at most 8 parameters and 128 local bindings".into()));
     }
     let precondition = if let Some(name) = assumption {
-        let (index, pre) = program.functions.iter().enumerate().find(|(_, f)| f.name == name)
+        let (index, pre) = program
+            .functions
+            .iter()
+            .enumerate()
+            .find(|(_, f)| f.name == name)
             .ok_or_else(|| Error::Other(format!("unknown precondition {name}")))?;
         let inputs = &pre.locals[..pre.params];
-        if pre.ret != Type::Bool || inputs.len() != params.len() || pre.locals.len() > 128
+        if pre.ret != Type::Bool
+            || inputs.len() != params.len()
+            || pre.locals.len() > 128
             || inputs.iter().zip(params).any(|(a, b)| a.ty != b.ty || matches!(a.kind, LocalKind::Ref { .. }))
         {
             return Err(Error::Other("precondition must have the same scalar parameter types and bool return as the property".into()));
@@ -443,11 +449,8 @@ pub(super) fn prove(program: &Program, map: &SourceMap, symbol: &str, assumption
                 .collect();
             let ir = qore_ir::lower(program, map);
             let mut fuel = Fuel { case: 0, total: 0 };
-            let allowed = if let Some((pre_id, _)) = precondition {
-                execute(program, &ir, pre_id, &args, &mut fuel, 0)
-            } else {
-                Ok(Some(1))
-            };
+            let allowed =
+                if let Some((pre_id, _)) = precondition { execute(program, &ir, pre_id, &args, &mut fuel, 0) } else { Ok(Some(1)) };
             let reason = match allowed {
                 Err(Failure::Counterexample(reason)) => Some(format!("precondition trapped: {reason}")),
                 Ok(Some(1)) => match execute(program, &ir, id, &args, &mut fuel, 0) {

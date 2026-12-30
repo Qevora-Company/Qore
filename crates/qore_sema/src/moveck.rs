@@ -94,7 +94,14 @@ struct Checker<'a> {
 pub fn check(program: &Program) -> Vec<Diagnostic> {
     let mut errors = Vec::new();
     for function in &program.functions {
-        let mut c = Checker { function, state: Some(HashSet::new()), loops: Vec::new(), errors: Vec::new(), moved_in_args: Vec::new(), active: Vec::new() };
+        let mut c = Checker {
+            function,
+            state: Some(HashSet::new()),
+            loops: Vec::new(),
+            errors: Vec::new(),
+            moved_in_args: Vec::new(),
+            active: Vec::new(),
+        };
         c.block(&function.body);
         errors.append(&mut c.errors);
     }
@@ -239,7 +246,16 @@ impl Checker<'_> {
                 for arg in args {
                     self.expr(arg);
                 }
-                if matches!(builtin, Builtin::VecPush | Builtin::VecSet | Builtin::VecPop | Builtin::HeapReserve | Builtin::HeapClear | Builtin::TextAppend | Builtin::TextAppendText) {
+                if matches!(
+                    builtin,
+                    Builtin::VecPush
+                        | Builtin::VecSet
+                        | Builtin::VecPop
+                        | Builtin::HeapReserve
+                        | Builtin::HeapClear
+                        | Builtin::TextAppend
+                        | Builtin::TextAppendText
+                ) {
                     if let Some(place) = args.first() {
                         self.access(place, true);
                     }
@@ -283,7 +299,11 @@ impl Checker<'_> {
         if let Some(place) = Place::of(e) {
             if self.active.iter().any(|(other, exclusive)| (mutable || *exclusive) && place.overlaps(other)) {
                 let name = &self.function.locals[place.root].name;
-                self.errors.push(Diagnostic::new("E0303", e.span, format!("overlapping access to {name} while borrowed by an enclosing call")));
+                self.errors.push(Diagnostic::new(
+                    "E0303",
+                    e.span,
+                    format!("overlapping access to {name} while borrowed by an enclosing call"),
+                ));
             }
         }
     }

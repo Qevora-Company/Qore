@@ -119,14 +119,18 @@ fn main() {}
 fn full_width_contracts_are_nonvacuous_and_replay_failures() {
     let temp = qorec::TempDir::new().unwrap();
     let root = temp.path().join("contract.qore");
-    std::fs::write(&root, r#"
+    std::fs::write(
+        &root,
+        r#"
 fn safe(x: int) -> bool { x < 9223372036854775807 }
 fn impossible(x: int) -> bool { x != x }
 fn unsafe_pre(x: int) -> bool { x + 1 > x }
 fn increment(x: int) -> bool { x + 1 > x }
 fn bad(x: int) -> bool { x == 0 }
 fn main() {}
-"#).unwrap();
+"#,
+    )
+    .unwrap();
     let good = qorec::proof::prove_contract(&root, "increment", "safe").unwrap();
     assert_eq!(good["status"], "proved");
     assert_eq!(good["assumption_nonempty"], true);
