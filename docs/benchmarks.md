@@ -463,5 +463,9 @@ Differences under about 5% are within the noise of this machine. Building took
 programs, not a language ranking, and Blood was not measured here.
 [Raw report](../benchmarks/results/qore-release-native-20261230.json).
 
+Both kinds of build give the same output and the same panics. The exception is a
+program that recurses without end: it runs out of stack in a normal build, while
+a release build may turn the calls into a loop.
+
 GCC (`QORE_CC=gcc`) notices that `fib` repeats its own work and finishes it in
 about 2 ms, but it is slower than clang on `matrix` and `nbody`.
