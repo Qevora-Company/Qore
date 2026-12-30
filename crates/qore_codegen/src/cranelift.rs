@@ -558,7 +558,11 @@ impl Translator<'_, '_> {
         let is_minus_one = self.builder.ins().icmp_imm(IntCC::Equal, b, -1);
         let overflow = self.builder.ins().band(is_min, is_minus_one);
         self.check(overflow, Check::Overflow, site);
-        if divide { self.builder.ins().sdiv(a, b) } else { self.builder.ins().srem(a, b) }
+        if divide {
+            self.builder.ins().sdiv(a, b)
+        } else {
+            self.builder.ins().srem(a, b)
+        }
     }
 
     fn binary(&mut self, op: BinaryOp, a: Value, b: Value, site: usize, dynamic_divisor: bool) -> Value {
