@@ -1,0 +1,43 @@
+// Qore's bundled, checked standard-library preview.
+pub fn min(a: int, b: int) -> int { if a < b { a } else { b } }
+pub fn max(a: int, b: int) -> int { if a > b { a } else { b } }
+pub fn clamp(n: int, low: int, high: int) -> int {
+    assert(low <= high)
+    min(max(n, low), high)
+}
+pub fn abs(n: int) -> int { if n < 0 { -n } else { n } }
+pub fn gcd(a: int, b: int) -> int {
+    assert(a >= 0 && b >= 0)
+    var x = a
+    var y = b
+    while y != 0 {
+        let r = x % y
+        x = y
+        y = r
+    }
+    x
+}
+pub fn is_power_of_two(n: int) -> bool { n > 0 && (n & (n - 1)) == 0 }
+pub fn pow(base: int, exponent: int) -> int {
+    assert(exponent >= 0)
+    var result = 1
+    var x = base
+    var n = exponent
+    while n > 0 {
+        if (n & 1) != 0 { result *= x }
+        n >>= 1
+        if n != 0 { x *= x }
+    }
+    result
+}
+pub fn vector_sum(xs: &vec[int]) -> int {
+    var total = 0
+    for i in 0..len(xs) { total += vec_get(xs, i) }
+    total
+}
+pub fn vector_contains(xs: &vec[int], n: int) -> bool {
+    for i in 0..len(xs) {
+        if vec_get(xs, i) == n { return true }
+    }
+    false
+}

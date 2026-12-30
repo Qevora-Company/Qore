@@ -7,7 +7,9 @@ use std::process::{Command, ExitCode};
 
 const USAGE: &str = "usage:
   qore new <directory>
-  qore build <file.qore> [-o <path>]
+  qore lock <project-directory>
+  qore build <file.qore | project-directory> [-o <path>]
+  qore run|check <project-directory>
   qore run|check|inspect <file.qore>
   qore impact <file.qore> --symbol <name>
   qore search <file.qore> --query <text> [--limit <n>]
@@ -30,6 +32,8 @@ fn new_project(dir: &Path) -> Result<(), Error> {
     std::fs::create_dir(dir).map_err(io)?;
     let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(dir.join("main.qore")).map_err(io)?;
     file.write_all(b"fn main() {\n    print(\"Hello from Qore!\")\n}\n").map_err(io)?;
+    drop(file);
+    qorec::package::init(dir)?;
     println!("Created {}", dir.display());
     Ok(())
 }
@@ -53,7 +57,7 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
             qorec::lsp::serve(std::io::stdin().lock(), std::io::stdout().lock())?;
             return Ok(ExitCode::SUCCESS);
         }
-        "new" | "build" | "run" | "check" | "inspect" | "impact" | "search" | "context" | "profile" | "session" | "verify" | "prove"
+        "new" | "lock" | "build" | "run" | "check" | "inspect" | "impact" | "search" | "context" | "profile" | "session" | "verify" | "prove"
         | "optimize-report" => {}
         _ => return Err(usage()),
     }
@@ -108,8 +112,25 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
     {
         return Err(usage());
     }
+    if input.is_dir() && matches!(command.as_str(), "build" | "run" | "check") {
+        if output.is_some() {
+            return Err(Error::Other("package outputs use build/<package-name>".into()));
+        }
+        if command == "check" {
+            qorec::package::check(&input)?;
+        } else {
+            let executable = qorec::package::build(&input)?;
+            if command == "run" {
+                let status = Command::new(executable).status().map_err(|e| Error::Other(format!("cannot run package: {e}")))?;
+                return Ok(status.code().map_or(ExitCode::FAILURE, |code| ExitCode::from(code as u8)));
+            }
+            println!("{}", executable.display());
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
     match command.as_str() {
         "new" => new_project(&input)?,
+        "lock" => qorec::package::lock(&input)?,
         "optimize-report" => println!("{}", qorec::optimization_report(&input)?),
         "session" => qorec::omega::serve(input, source, std::io::stdin().lock(), std::io::stdout().lock())?,
         "prove" => {
