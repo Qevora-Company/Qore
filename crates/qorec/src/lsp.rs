@@ -306,8 +306,8 @@ mod tests {
     }
     #[test]
     fn rejects_duplicate_and_unbounded_headers() {
-        assert!(read_frame(&mut b"Content-Length: 2\r\nContent-Length: 2\r\n\r\n{}"[..]).is_err());
-        assert!(read_frame(&mut b"Content-Length: 999999999999\r\n\r\n"[..]).is_err());
+        assert!(read_frame(&mut std::io::Cursor::new(b"Content-Length: 2\r\nContent-Length: 2\r\n\r\n{}")).is_err());
+        assert!(read_frame(&mut std::io::Cursor::new(b"Content-Length: 999999999999\r\n\r\n")).is_err());
         let bad = vec![b'x'; MAX_HEADER + 1];
         assert!(read_frame(&mut bad.as_slice()).is_err());
     }
