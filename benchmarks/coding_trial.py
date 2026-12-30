@@ -4,6 +4,7 @@ Run only code you trust, or run this entire evaluator inside an isolated VM.
 Process timeouts are not a sandbox. Task generation and scoring use no AI.
 """
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -129,6 +130,9 @@ def main():
     parser.add_argument("--qore", type=pathlib.Path)
     parser.add_argument("--submissions", type=pathlib.Path)
     parser.add_argument("--participant", default="anonymous")
+    parser.add_argument("--compiler-commit", help="record the source revision used to build the compiler")
+    parser.add_argument("--authoring-seconds", type=float, help="externally measured authoring time, or omit")
+    parser.add_argument("--attempt", type=int, default=1)
     parser.add_argument("--seed", type=int, default=20261230)
     parser.add_argument("--random-cases", type=int, default=32)
     parser.add_argument("--timeout", type=int, default=30)
@@ -141,13 +145,20 @@ def main():
         return
     if not (args.qore and args.submissions and args.output):
         parser.error("evaluation requires --qore --submissions --output")
-    if not args.qore.is_file() or not 1 <= args.random_cases <= 128 or not 1 <= args.timeout <= 300:
+    if (not args.qore.is_file() or not 1 <= args.random_cases <= 128 or not 1 <= args.timeout <= 300
+            or args.attempt < 1 or (args.authoring_seconds is not None and (not math.isfinite(args.authoring_seconds) or args.authoring_seconds < 0))):
         parser.error("invalid executable, random-case count or timeout")
     qore = args.qore.resolve()
     version = subprocess.run([str(qore), "--version"], capture_output=True, text=True, timeout=args.timeout, check=True).stdout.strip()
     results = {task: evaluate_task(qore, args.submissions/(task+".qore"), case_set(task, args.seed, args.random_cases), args.timeout)
                for task in TASKS}
-    report = {"schema": 1, "participant": args.participant, "compiler_version": version, "seed": args.seed,
+    hasher = hashlib.sha256()
+    with qore.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024*1024), b""):
+            hasher.update(chunk)
+    digest = hasher.hexdigest()
+    report = {"schema": 1, "participant": args.participant, "compiler_version": version, "compiler_sha256": digest,
+              "compiler_commit": args.compiler_commit, "authoring_seconds": args.authoring_seconds, "attempt": args.attempt, "seed": args.seed,
               "random_cases": args.random_cases, "tasks_passed": sum(r["status"] == "pass" for r in results.values()),
               "tasks_total": len(TASKS), "cases_passed": sum(r["passed"] for r in results.values()),
               "cases_total": sum(r["cases"] for r in results.values()), "results": results,

@@ -26,7 +26,9 @@ Example (Linux; Windows use `target/release/qore.exe`):
     python benchmarks/coding_trial.py --qore target/release/qore --submissions submissions/claude --participant claude --seed 47291 --output claude.json
 
 The report records tasks passed, individual test cases passed, compile and
-native process wall times, and errors. Every task has edge-heavy and
+native process wall times, compiler executable SHA-256, and errors. Optional
+`--compiler-commit`, `--authoring-seconds`, and `--attempt` record externally
+measured information; the harness does not infer it. Every task has edge-heavy and
 seed-generated cases from independent Python oracles. A wrong number of
 printed lines, compilation failure, nonzero exit or timeout cannot earn a
 task pass. The trial does not measure authoring time, token usage, or

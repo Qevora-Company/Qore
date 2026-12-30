@@ -76,18 +76,77 @@ fn success(id: &Value, result: Value) -> Value {
     json!({"jsonrpc":"2.0","id":id,"result":result})
 }
 
-fn position(text: &str, offset: u32) -> Value {
-    let mut end = (offset as usize).min(text.len());
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    let before = &text[..end];
-    let line = before.bytes().filter(|&b| b == b'\n').count();
-    let character = before.rsplit('\n').next().unwrap_or("").encode_utf16().count();
-    json!({"line":line,"character":character})
+// Build once per document snapshot, then resolve byte offsets in logarithmic
+// time plus at most one short UTF-8 segment. This avoids rescanning a large
+// file for every symbol or diagnostic (especially long generated lines).
+const POSITION_STRIDE: usize = 128;
+
+#[derive(Clone, Copy, Default)]
+struct Position {
+    line: usize,
+    character: usize,
+    after_cr: bool,
 }
-fn range(text: &str, span: Span) -> Value {
-    json!({"start":position(text,span.start),"end":position(text,span.end.max(span.start))})
+
+impl Position {
+    fn advance(&mut self, ch: char) {
+        match ch {
+            '\r' => {
+                self.line += 1;
+                self.character = 0;
+                self.after_cr = true;
+            }
+            '\n' => {
+                if !self.after_cr {
+                    self.line += 1;
+                }
+                self.character = 0;
+                self.after_cr = false;
+            }
+            _ => {
+                self.character += ch.len_utf16();
+                self.after_cr = false;
+            }
+        }
+    }
+}
+
+struct PositionIndex<'a> {
+    text: &'a str,
+    checkpoints: Vec<(usize, Position)>,
+}
+
+impl<'a> PositionIndex<'a> {
+    fn new(text: &'a str) -> Self {
+        let mut position = Position::default();
+        let mut checkpoints = vec![(0, position)];
+        let mut last = 0;
+        for (offset, ch) in text.char_indices() {
+            if offset - last >= POSITION_STRIDE {
+                checkpoints.push((offset, position));
+                last = offset;
+            }
+            position.advance(ch);
+        }
+        Self { text, checkpoints }
+    }
+
+    fn at(&self, offset: u32) -> Value {
+        let mut end = (offset as usize).min(self.text.len());
+        while !self.text.is_char_boundary(end) {
+            end -= 1;
+        }
+        let checkpoint = self.checkpoints.partition_point(|&(offset, _)| offset <= end) - 1;
+        let (start, mut pos) = self.checkpoints[checkpoint];
+        for ch in self.text[start..end].chars() {
+            pos.advance(ch);
+        }
+        json!({"line":pos.line,"character":pos.character})
+    }
+
+    fn range(&self, span: Span) -> Value {
+        json!({"start":self.at(span.start),"end":self.at(span.end.max(span.start))})
+    }
 }
 
 struct Document {
@@ -97,7 +156,7 @@ struct Document {
     symbols: Vec<Value>,
 }
 
-fn collect_symbols(items: &[Item], text: &str, uri: &str, container: Option<&str>, out: &mut Vec<Value>) {
+fn collect_symbols(items: &[Item], positions: &PositionIndex<'_>, uri: &str, container: Option<&str>, out: &mut Vec<Value>) {
     for item in items {
         if out.len() >= MAX_SYMBOLS {
             return;
@@ -109,14 +168,14 @@ fn collect_symbols(items: &[Item], text: &str, uri: &str, container: Option<&str
             ItemKind::Const { .. } => 14,
             ItemKind::Module { .. } => 2,
         };
-        let mut symbol = json!({"name":item.name.name,"kind":kind,"location":{"uri":uri,"range":range(text,item.name.span)}});
+        let mut symbol = json!({"name":item.name.name,"kind":kind,"location":{"uri":uri,"range":positions.range(item.name.span)}});
         if let Some(name) = container {
             symbol["containerName"] = json!(name);
         }
         out.push(symbol);
         if let ItemKind::Module { items: Some(children) } = &item.kind {
             let name = container.map_or_else(|| item.name.name.clone(), |p| format!("{p}::{}", item.name.name));
-            collect_symbols(children, text, uri, Some(&name), out);
+            collect_symbols(children, positions, uri, Some(&name), out);
         }
     }
 }
@@ -125,10 +184,11 @@ impl Document {
     fn new(uri: &str, text: String, version: i64) -> Self {
         // Parse once. Syntax symbols remain available when semantic checking
         // fails, while diagnostics are from the same compiler frontend.
+        let positions = PositionIndex::new(&text);
         let mut symbols = Vec::new();
         let errors = match qore_syntax::parse(0, &text) {
             Ok(items) => {
-                collect_symbols(&items, &text, uri, None, &mut symbols);
+                collect_symbols(&items, &positions, uri, None, &mut symbols);
                 qore_sema::analyze(&items).err().unwrap_or_default()
             }
             Err(errors) => errors,
@@ -141,7 +201,7 @@ impl Document {
                     Some(note) => format!("{}\n{}", d.message, note),
                     None => d.message,
                 };
-                json!({"range":range(&text,d.span),"severity":1,"code":d.code,"source":"qore","message":message})
+                json!({"range":positions.range(d.span),"severity":1,"code":d.code,"source":"qore","message":message})
             })
             .collect();
         Self { text, version, diagnostics, symbols }
@@ -253,7 +313,7 @@ pub fn serve(mut input: impl BufRead, mut output: impl Write) -> Result<()> {
             // Discard stale analysis so an oversized edit cannot report old
             // symbols/diagnostics as if they described the current buffer.
             documents.remove(uri);
-            let message = json!({"range":range("",Span::default()),"severity":1,"source":"qore","message":"Qore LSP document memory limit exceeded; close and reopen after reducing size"});
+            let message = json!({"range":PositionIndex::new("").range(Span::default()),"severity":1,"source":"qore","message":"Qore LSP document memory limit exceeded; close and reopen after reducing size"});
             publish(&mut output, uri, Some(version), &[message])?;
             continue;
         }
@@ -269,8 +329,31 @@ mod tests {
     use super::*;
     #[test]
     fn utf16_offsets_use_code_units_not_bytes() {
-        assert_eq!(position("a😀b\nλ", 5), json!({"line":0,"character":3}));
-        assert_eq!(position("a😀b\nλ", 9), json!({"line":1,"character":1}));
+        assert_eq!(PositionIndex::new("a😀b\nλ").at(5), json!({"line":0,"character":3}));
+        assert_eq!(PositionIndex::new("a😀b\nλ").at(9), json!({"line":1,"character":1}));
+    }
+    #[test]
+    fn position_index_matches_sequential_utf16_oracle_at_boundaries() {
+        let text = format!("{}\r\n😀{}\rλ\n{}", "a".repeat(127), "😀".repeat(90), "z".repeat(260));
+        let index = PositionIndex::new(&text);
+        let (mut line, mut column, mut previous_cr) = (0, 0, false);
+        for (offset, ch) in text.char_indices() {
+            assert_eq!(index.at(offset as u32), json!({"line":line,"character":column}));
+            for middle in 1..ch.len_utf8() {
+                assert_eq!(index.at((offset + middle) as u32), json!({"line":line,"character":column}));
+            }
+            if ch == '\r' || ch == '\n' {
+                if ch == '\r' || !previous_cr {
+                    line += 1;
+                }
+                column = 0;
+            } else {
+                column += ch.len_utf16();
+            }
+            previous_cr = ch == '\r';
+        }
+        assert_eq!(index.at(u32::MAX), json!({"line":line,"character":column}));
+        assert!(index.checkpoints.windows(2).all(|w| w[1].0 - w[0].0 <= POSITION_STRIDE + 3));
     }
     #[test]
     fn framing_and_lifecycle_with_unsaved_edits() {

@@ -41,3 +41,9 @@ vim.api.nvim_create_autocmd("FileType", {
 
 The editor configuration is an example, not a bundled or marketplace-published
 extension. The protocol implementation is tested with framed JSON-RPC messages.
+
+The server constructs a single bounded UTF-16 byte-position index per
+source snapshot. Symbol/diagnostic ranges no longer require whole-document
+rescans; lookups use binary search and a short UTF-8 segment. CRLF and LF
+positions and surrogate pairs are tested. This is not yet measured
+end-to-end editor latency or workspace-level incremental checking.
