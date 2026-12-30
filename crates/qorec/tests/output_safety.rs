@@ -58,3 +58,25 @@ fn symlink_to_source_is_rejected() {
     assert!(qorec::write_object(&root, &alias).is_err());
     assert_eq!(std::fs::read_to_string(&root).unwrap(), source);
 }
+
+#[test]
+fn native_runtime_and_source_fallback_produce_the_same_result() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("main.qore");
+    let program = "fn main() { print(42)\n print(\"runtime parity\") }\n";
+    std::fs::write(&root, program).unwrap();
+    for source_mode in [false, true] {
+        let executable = dir.path().join(if cfg!(windows) { "runtime.exe" } else { "runtime" });
+        let mut compiler = Command::new(env!("CARGO_BIN_EXE_qorec"));
+        compiler.arg(&root).arg("-o").arg(&executable);
+        if source_mode {
+            compiler.env("QORE_RUNTIME_SOURCE", "1");
+        } else {
+            compiler.env_remove("QORE_RUNTIME_SOURCE");
+        }
+        assert!(compiler.status().unwrap().success());
+        let output = Command::new(executable).output().unwrap();
+        assert!(output.status.success());
+        assert_eq!(String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n"), "42\nruntime parity\n");
+    }
+}

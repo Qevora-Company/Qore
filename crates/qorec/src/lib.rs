@@ -17,6 +17,9 @@ pub mod semantic;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+// Empty on unsupported targets or if a host C compiler was unavailable.
+const RUNTIME_OBJECT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/qore-runtime.o"));
+
 /// Stack needed to compile the most deeply nested program the parser accepts.
 pub const STACK_BYTES: usize = 32 << 20;
 
@@ -333,20 +336,34 @@ pub fn build(root: &Path, output: &Path) -> Result<(), Error> {
     let object = object_for_output(root, output)?;
     let temp = output_temp(output)?;
     let object_path = temp.path().join(if cfg!(windows) { "program.obj" } else { "program.o" });
-    let runtime_path = temp.path().join("qore_rt.c");
     let executable = temp.path().join(if cfg!(windows) { "program.exe" } else { "program" });
     let io = |e: std::io::Error| Error::Other(e.to_string());
     std::fs::write(&object_path, object).map_err(io)?;
-    std::fs::write(&runtime_path, RUNTIME_C).map_err(io)?;
     let cc = linker()?;
-    let result = Command::new(&cc)
-        .arg("-O2")
-        .arg(&object_path)
-        .arg(&runtime_path)
-        .arg("-o")
-        .arg(&executable)
-        .output()
-        .map_err(|e| Error::Other(format!("cannot run `{}`: {e}", cc.to_string_lossy())))?;
+    let link = |runtime_path: &Path| {
+        Command::new(&cc)
+            .arg("-O2")
+            .arg(&object_path)
+            .arg(runtime_path)
+            .arg("-o")
+            .arg(&executable)
+            .output()
+            .map_err(|e| Error::Other(format!("cannot run `{}`: {e}", cc.to_string_lossy())))
+    };
+    // Custom wrappers (for example sanitizers), cross targets and explicit
+    // source mode must compile the C runtime with the requested toolchain.
+    if !RUNTIME_OBJECT.is_empty() && std::env::var_os("QORE_CC").is_none() && std::env::var_os("QORE_RUNTIME_SOURCE").is_none() {
+        let runtime_path = temp.path().join("qore-runtime.o");
+        std::fs::write(&runtime_path, RUNTIME_OBJECT).map_err(io)?;
+        if link(&runtime_path).is_ok_and(|result| result.status.success()) {
+            return publish(&executable, output);
+        }
+        // A different host distribution/linker may not accept the embedded
+        // object. Retry from C source instead of requiring a cached ABI.
+    }
+    let runtime_path = temp.path().join("qore_rt.c");
+    std::fs::write(&runtime_path, RUNTIME_C).map_err(io)?;
+    let result = link(&runtime_path)?;
     if !result.status.success() {
         return Err(Error::Other(format!("linking failed:\n{}", String::from_utf8_lossy(&result.stderr))));
     }

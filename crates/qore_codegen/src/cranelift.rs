@@ -163,6 +163,7 @@ impl Backend for CraneliftBackend {
                 regs: vec![None; f.regs.len()],
                 slots: Vec::new(),
                 slot_plan: slots::analyze(f),
+                constant_ints: constant_ints(f),
             }
             .run()?;
             module.define_function(functions[n], &mut context).map_err(|e| format!("code generation failed in `{}`: {e:?}", f.name))?;
@@ -207,6 +208,21 @@ struct Translator<'a, 'b> {
     regs: Vec<Option<Value>>,
     slots: Vec<LocalStorage>,
     slot_plan: slots::Plan,
+    constant_ints: Vec<bool>,
+}
+
+/// IR registers are single-assignment. Do not add a dynamic-width guard to
+/// literal divisors: the backend can strength-reduce constants directly.
+fn constant_ints(f: &qore_ir::Function) -> Vec<bool> {
+    let mut constants = vec![false; f.regs.len()];
+    for block in &f.blocks {
+        for inst in &block.insts {
+            if let Inst::ConstInt { dst, .. } = *inst {
+                constants[dst as usize] = true;
+            }
+        }
+    }
+    constants
 }
 
 /// Blocks reachable from the entry, in reverse postorder, so that every
@@ -424,7 +440,8 @@ impl Translator<'_, '_> {
             Inst::Binary { dst, op, lhs, rhs, site } => {
                 let a = self.get(lhs)?;
                 let b = self.get(rhs)?;
-                self.regs[dst as usize] = Some(self.binary(op, a, b, site));
+                let dynamic_divisor = !self.constant_ints[rhs as usize];
+                self.regs[dst as usize] = Some(self.binary(op, a, b, site, dynamic_divisor));
             }
             Inst::Unary { dst, op, src, site } => {
                 let v = self.get(src)?;
@@ -501,7 +518,50 @@ impl Translator<'_, '_> {
         Ok(())
     }
 
-    fn binary(&mut self, op: BinaryOp, a: Value, b: Value, site: usize) -> Value {
+    /// On x86-64, 32-bit unsigned division can be much faster than 64-bit
+    /// signed division. A single unsigned range check proves both values fit
+    /// u32, not merely that their low bits fit. Negative and wide operands
+    /// always take the original checked path. Never change the zero/overflow
+    /// trap contract or narrow a literal divisor.
+    fn checked_division(&mut self, divide: bool, a: Value, b: Value, site: usize, dynamic_divisor: bool) -> Value {
+        let by_zero = self.builder.ins().icmp_imm(IntCC::Equal, b, 0);
+        self.check(by_zero, Check::DivideByZero, site);
+        if !cfg!(target_arch = "x86_64") || !dynamic_divisor {
+            return self.wide_division(divide, a, b, site);
+        }
+
+        let combined = self.builder.ins().bor(a, b);
+        let small = self.builder.ins().icmp_imm(IntCC::UnsignedLessThanOrEqual, combined, i64::from(u32::MAX));
+        let narrow = self.builder.create_block();
+        let wide = self.builder.create_block();
+        let join = self.builder.create_block();
+        self.builder.append_block_param(join, types::I64);
+        self.builder.ins().brif(small, narrow, &[], wide, &[]);
+
+        self.builder.switch_to_block(narrow);
+        let low_a = self.builder.ins().ireduce(types::I32, a);
+        let low_b = self.builder.ins().ireduce(types::I32, b);
+        let low_result = if divide { self.builder.ins().udiv(low_a, low_b) } else { self.builder.ins().urem(low_a, low_b) };
+        let result = self.builder.ins().uextend(types::I64, low_result);
+        self.builder.ins().jump(join, &[result.into()]);
+
+        self.builder.switch_to_block(wide);
+        let result = self.wide_division(divide, a, b, site);
+        self.builder.ins().jump(join, &[result.into()]);
+        self.builder.switch_to_block(join);
+        self.builder.block_params(join)[0]
+    }
+
+    /// Called only after the original divisor was checked for zero.
+    fn wide_division(&mut self, divide: bool, a: Value, b: Value, site: usize) -> Value {
+        let is_min = self.builder.ins().icmp_imm(IntCC::Equal, a, i64::MIN);
+        let is_minus_one = self.builder.ins().icmp_imm(IntCC::Equal, b, -1);
+        let overflow = self.builder.ins().band(is_min, is_minus_one);
+        self.check(overflow, Check::Overflow, site);
+        if divide { self.builder.ins().sdiv(a, b) } else { self.builder.ins().srem(a, b) }
+    }
+
+    fn binary(&mut self, op: BinaryOp, a: Value, b: Value, site: usize, dynamic_divisor: bool) -> Value {
         use BinaryOp::*;
         let int_cc = match op {
             EqI => Some(IntCC::Equal),
@@ -539,22 +599,7 @@ impl Translator<'_, '_> {
                 self.check(overflow, Check::Overflow, site);
                 value
             }
-            DivI | RemI => {
-                let zero = self.int(0);
-                let by_zero = self.builder.ins().icmp(IntCC::Equal, b, zero);
-                self.check(by_zero, Check::DivideByZero, site);
-                let min = self.int(i64::MIN);
-                let minus_one = self.int(-1);
-                let is_min = self.builder.ins().icmp(IntCC::Equal, a, min);
-                let is_minus_one = self.builder.ins().icmp(IntCC::Equal, b, minus_one);
-                let overflow = self.builder.ins().band(is_min, is_minus_one);
-                self.check(overflow, Check::Overflow, site);
-                if op == DivI {
-                    self.builder.ins().sdiv(a, b)
-                } else {
-                    self.builder.ins().srem(a, b)
-                }
-            }
+            DivI | RemI => self.checked_division(op == DivI, a, b, site, dynamic_divisor),
             BitAndI => self.builder.ins().band(a, b),
             BitOrI => self.builder.ins().bor(a, b),
             BitXorI => self.builder.ins().bxor(a, b),
