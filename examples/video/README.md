@@ -22,13 +22,13 @@ again: Qore prints both sides of the comparison.
 ## Speed claims you can make
 
 Use the measured numbers in [docs/benchmarks.md](../../docs/benchmarks.md), and
-say what was measured. On eight small programs, on a Kaggle machine:
+say what was measured. On twelve small programs, on a Kaggle machine, with
+`--native` builds and anything within 5% counted as a tie:
 
-- Against Blood, `--native` builds were 2 times as fast on recursive calls, about
-  1.6 times on building text and 1.5 times on writing numbers into text. Four were
-  within 5%, and Blood was 13% faster on a prime sieve.
-- Against Rust's default, `--native` builds were over 2 times as fast on both text
-  programs, 1.5 times on recursive calls and 1.1 times on matrices. The other four
-  were within 5%. Rust's default also skips the overflow checks that Qore makes.
+- Against Blood, Qore was faster on six and tied on six. It was over 2 times as fast
+  on recursive calls and on both text programs.
+- Against Rust's default, Qore was faster on eight, tied on three and slower on one
+  (Collatz sequences, by 39%). It was about 3 times as fast on both text programs.
+  Rust's default also skips the overflow checks that Qore makes.
 
 "Faster than Blood and Rust at everything" is not true today.

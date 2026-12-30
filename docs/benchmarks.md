@@ -478,29 +478,51 @@ about 2 ms, but it is slower than clang on `matrix` and `nbody`.
 
 ### Qore, Rust and Blood (2026-12-30)
 
-The same eight programs, also written in Blood 0.0.28, on a Kaggle CPU notebook:
-Xeon at 2.20 GHz, 4 CPUs, clang 18.1.3, rustc 1.101.0. Medians of eleven interleaved
-runs. Blood's default needs a processor with AVX2, as `--native` does here, so those
-two are compared. `--release` and Blood's generic build run on any x86-64 processor.
-Below 1.00 means that Qore was faster. All results matched.
+Twelve programs, written the same way in Qore, Rust and Blood 0.0.28, on a Kaggle
+CPU notebook: Xeon at 2.20 GHz, 4 CPUs, clang 18.1.3, rustc 1.101.0. Medians of eleven
+interleaved runs. Blood's default needs a processor with AVX2, as `--native` does
+here, so those two are compared. `--release` and Blood's generic build run on any
+x86-64 processor. "Rust" is its release default, which skips the overflow checks
+that Qore and Blood make. Below 1.00 means that Qore was faster. All results matched.
 
 | Workload | `--release` | `--native` | Blood | Blood, generic | Rust | Rust, checked | native vs Blood | native vs Rust |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| fib: recursive calls | 184.8 ms | 183.0 ms | 374.1 ms | 369.0 ms | 282.4 ms | 372.8 ms | 0.49 | 0.65 |
-| gcd: 5M greatest common divisors | 765.3 ms | 765.9 ms | 773.9 ms | 767.8 ms | 770.2 ms | 775.4 ms | 0.99 | 0.99 |
-| matrix: 700 by 700 `float` matrix product | 173.5 ms | 150.2 ms | 143.7 ms | 192.9 ms | 168.8 ms | 693.6 ms | 1.05 | 0.89 |
-| nbody: 5M steps of five bodies | 291.9 ms | 281.2 ms | 277.0 ms | 296.4 ms | 270.9 ms | 273.4 ms | 1.02 | 1.04 |
-| report: text with 6M numbers written in it | 131.1 ms | 133.0 ms | 200.3 ms | 190.8 ms | 291.3 ms | 294.9 ms | 0.66 | 0.46 |
-| sieve: 20M-element `vec[bool]` | 288.6 ms | 280.9 ms | 249.0 ms | 256.5 ms | 293.0 ms | 304.8 ms | 1.13 | 0.96 |
-| sort: heapsort of 2M integers | 545.7 ms | 548.1 ms | 552.4 ms | 575.3 ms | 527.3 ms | 636.3 ms | 0.99 | 1.04 |
-| text: 20M two-byte appends | 53.5 ms | 53.6 ms | 84.9 ms | 106.5 ms | 119.6 ms | 121.7 ms | 0.63 | 0.45 |
+| collatz: longest sequence below 2M | 465.5 ms | 481.8 ms | 817.4 ms | 869.0 ms | 345.7 ms | 969.3 ms | 0.59 | 1.39 |
+| escape: Mandelbrot step counts | 271.0 ms | 268.6 ms | 261.1 ms | 262.1 ms | 264.6 ms | 273.1 ms | 1.03 | 1.02 |
+| fib: recursive calls | 180.5 ms | 173.3 ms | 368.3 ms | 368.9 ms | 280.7 ms | 369.0 ms | 0.47 | 0.62 |
+| gcd: 5M greatest common divisors | 759.1 ms | 762.0 ms | 764.3 ms | 757.5 ms | 764.2 ms | 764.4 ms | 1.00 | 1.00 |
+| heat: 400 steps on a 600 by 600 grid | 139.4 ms | 114.5 ms | 120.4 ms | 149.9 ms | 181.9 ms | 181.7 ms | 0.95 | 0.63 |
+| lcs: longest common subsequence of 12,000 items | 713.8 ms | 716.9 ms | 698.0 ms | 671.2 ms | 847.4 ms | 656.0 ms | 1.03 | 0.85 |
+| matrix: 700 by 700 `float` matrix product | 158.3 ms | 134.2 ms | 136.4 ms | 194.3 ms | 167.7 ms | 685.0 ms | 0.98 | 0.80 |
+| nbody: 5M steps of five bodies | 282.9 ms | 263.8 ms | 268.8 ms | 278.5 ms | 262.8 ms | 263.4 ms | 0.98 | 1.00 |
+| report: text with 6M numbers written in it | 102.4 ms | 103.9 ms | 216.5 ms | 184.4 ms | 296.6 ms | 289.7 ms | 0.48 | 0.35 |
+| sieve: 20M-element `vec[bool]` | 195.0 ms | 168.6 ms | 237.8 ms | 240.4 ms | 258.3 ms | 276.0 ms | 0.71 | 0.65 |
+| sort: heapsort of 2M integers | 466.3 ms | 445.3 ms | 537.1 ms | 533.7 ms | 493.4 ms | 604.9 ms | 0.83 | 0.90 |
+| text: 20M two-byte appends | 31.9 ms | 33.6 ms | 96.3 ms | 118.2 ms | 116.4 ms | 119.0 ms | 0.35 | 0.29 |
 
-Qore is well ahead of Blood on three, within 5% on four, and 13% behind on `sieve`.
-Treat anything under 5% as a tie: this is a shared machine. An earlier run
-the same day lost four of the eight to Blood, and the compiler was then improved
-with these same programs in view, so they flatter Qore somewhat. The Blood versions
-were written for this comparison by a newcomer to Blood; its experts may do better.
-[Raw report](../benchmarks/results/qore-rust-blood-kaggle-20261230.json).
+Counting anything within 5% as a tie, Qore was faster than Blood on six and tied on
+six. It was faster than Rust on eight, tied on three, and 39% slower on `collatz`,
+where Rust saves the most by not checking for overflow.
+
+Keep in mind:
+
+- The compiler was improved with these programs in view. The last four to be added,
+  `collatz`, `escape`, `heat` and `lcs`, were written as a fresh test. At first `heat`
+  took over four times as long as Rust on another machine, and `collatz` took 2.5
+  times as long here. Both led to general improvements. Other programs may still hit
+  cases like these.
+- The Blood versions were written by a newcomer to Blood.
+- Rust can also be built for one processor; the raw report has those times.
+
+What made the difference since the [first race](../benchmarks/results/qore-rust-blood-kaggle-20261230.json),
+which Qore lost to Blood on `sieve`:
+
+- Loops over lists test their bounds and counters once, before they start, and keep
+  every check if that test fails.
+- Lists of 2 MiB and more use huge memory pages and grow without copying.
+- A choice between two small results no longer needs a branch.
+
+[Raw report](../benchmarks/results/qore-rust-blood-kaggle-12-20261230.json).
 Reproduce with Blood on the path:
 
     python benchmarks/native_compare.py --qore target/release/qore --blood blood
