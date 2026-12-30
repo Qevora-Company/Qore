@@ -29,6 +29,14 @@ typedef unsigned long long uword;
 _Static_assert(sizeof(word) == 8 && sizeof(double) == 8, "words are 8 bytes");
 
 #define UNLIKELY(x) __builtin_expect(!!(x), 0)
+#define LIKELY(x) __builtin_expect(!!(x), 1)
+/* Keep the compiler from using what it knows about a variable. */
+#define HIDE(x) __asm__("" : "+r"(x))
+#ifdef __clang__
+#define PICK(c, a, b) (__builtin_unpredictable(c) ? (a) : (b))
+#else
+#define PICK(c, a, b) ((c) ? (a) : (b))
+#endif
 #define CHECK(bad, code, site) \
     do { if (UNLIKELY(bad)) { qore_trap((code), (site)); __builtin_unreachable(); } } while (0)
 /* GCC makes worse loops when it knows more about indexes. */
@@ -277,6 +285,15 @@ struct FunctionWriter<'a> {
     /// The loop whose test up front covers the instruction being written.
     covered: Option<usize>,
     own: (usize, String),
+}
+
+/// One side of a choice between two values.
+struct Arm {
+    slot: usize,
+    value: Reg,
+    next: u32,
+    /// A variable, and the lowest and highest value for which nothing overflows.
+    range: Option<(usize, i64, i64)>,
 }
 
 /// Lists that never leave the function that creates them need no separate
@@ -543,6 +560,7 @@ impl<'a> FunctionWriter<'a> {
             let line = match block.terminator {
                 Terminator::Jump(t) => format!("goto b{t};"),
                 Terminator::Branch { cond, then, otherwise } => {
+                    self.choice(cond, then as usize, otherwise as usize);
                     format!("if ({}) goto b{then}; else goto b{otherwise};", self.value(cond))
                 }
                 Terminator::Return(Some(v)) => format!("return {};", self.value(v)),
@@ -553,6 +571,99 @@ impl<'a> FunctionWriter<'a> {
         }
         self.out.push_str("}\n");
         Ok(())
+    }
+
+    /// `if c { x = a } else { x = b }` with only a little arithmetic in `a` and
+    /// `b`. C compilers like to compute both and pick one, which avoids
+    /// mispredicted branches, but the overflow checks stop them. Do it here, and
+    /// go through the branches after all if any of it could overflow.
+    fn choice(&mut self, cond: Reg, then: usize, otherwise: usize) {
+        let (Some(a), Some(b)) = (self.arm(then), self.arm(otherwise)) else { return };
+        if a.slot != b.slot || a.next != b.next || then == otherwise || self.constants[cond as usize].is_some() {
+            return;
+        }
+        let mut test = String::from("1");
+        for (slot, low, high) in [a.range, b.range].into_iter().flatten() {
+            let _ = write!(test, " && (uword)s{slot} - (uword){} <= {}ULL", int_literal(low), high.wrapping_sub(low) as u64);
+        }
+        let _ = writeln!(self.out, "{{ _Bool fits = {test};");
+        for inst in [then, otherwise].iter().flat_map(|&n| &self.ir.blocks[n].insts) {
+            match *inst {
+                Inst::Binary { dst, op: op @ (BinaryOp::AddI | BinaryOp::SubI | BinaryOp::MulI), lhs, rhs, .. } => {
+                    let sign = match op {
+                        BinaryOp::SubI => "-",
+                        BinaryOp::MulI => "*",
+                        _ => "+",
+                    };
+                    let _ = writeln!(self.out, "r{dst} = (word)((uword){} {sign} (uword){});", self.value(lhs), self.value(rhs));
+                }
+                Inst::Store { .. } => {}
+                _ => self.inst(inst),
+            }
+        }
+        let (c, x, y) = (self.value(cond), self.value(a.value), self.value(b.value));
+        let _ = writeln!(self.out, "if (LIKELY(fits)) {{ s{} = PICK({c}, {x}, {y}); goto b{}; }} }}", a.slot, a.next);
+        // Without this, the compiler merges both ways and branches again.
+        let _ = writeln!(self.out, "HIDE({c});");
+    }
+
+    /// What a block does, if it only sets a variable to the result of a little
+    /// arithmetic that has no side effects.
+    fn arm(&self, block: usize) -> Option<Arm> {
+        const MAX_OPERATIONS: usize = 3;
+        let Terminator::Jump(next) = self.ir.blocks[block].terminator else { return None };
+        let (last, insts) = self.ir.blocks[block].insts.split_last()?;
+        let Inst::Store { addr, value, .. } = *last else { return None };
+        let slot = self.promoted(addr).filter(|&slot| self.plan.types[slot] == Some(RegType::I64))?;
+        // Registers with the value `scale * variable + offset`.
+        let mut lines: Vec<(Reg, i128, i128)> = Vec::new();
+        let mut range: Option<(usize, i64, i64)> = None;
+        let mut operations = 0;
+        for inst in insts {
+            match *inst {
+                Inst::ConstInt { .. } | Inst::SlotAddr { .. } => {}
+                Inst::Load { dst, addr, .. } => {
+                    let from = self.promoted(addr).filter(|&from| self.plan.types[from] == Some(RegType::I64))?;
+                    if range.get_or_insert((from, i64::MIN, i64::MAX)).0 != from {
+                        return None;
+                    }
+                    lines.push((dst, 1, 0));
+                }
+                Inst::Binary { dst, op, lhs, rhs, .. } => {
+                    operations += 1;
+                    let line = |r: Reg| match self.constants[r as usize] {
+                        Some(v) => Some((0, i128::from(v))),
+                        None => lines.iter().find(|l| l.0 == r).map(|l| (l.1, l.2)),
+                    };
+                    let (scale, offset) = match op {
+                        // Cheap, and without a check.
+                        BinaryOp::DivI if self.constants[rhs as usize].is_some_and(|by| by > 0 && by.count_ones() == 1) => continue,
+                        BinaryOp::BitAndI | BinaryOp::BitOrI | BinaryOp::BitXorI => continue,
+                        BinaryOp::AddI => (line(lhs)?.0 + line(rhs)?.0, line(lhs)?.1 + line(rhs)?.1),
+                        BinaryOp::SubI => (line(lhs)?.0 - line(rhs)?.0, line(lhs)?.1 - line(rhs)?.1),
+                        BinaryOp::MulI => match (line(lhs)?, line(rhs)?) {
+                            ((0, by), (scale, offset)) | ((scale, offset), (0, by)) => (scale.checked_mul(by)?, offset.checked_mul(by)?),
+                            _ => return None,
+                        },
+                        _ => return None,
+                    };
+                    // Which values of the variable keep this in range?
+                    let small = i128::from(i32::MAX);
+                    if !(1..=small).contains(&scale) || !(-small..=small).contains(&offset) {
+                        return None;
+                    }
+                    let (_, low, high) = range.as_mut()?;
+                    let (min, max) = (i128::from(i64::MIN) - offset, i128::from(i64::MAX) - offset);
+                    // Rounded towards zero, which is towards the inside.
+                    *low = (*low).max(i64::try_from(min / scale).unwrap_or(i64::MIN));
+                    *high = (*high).min(i64::try_from(max / scale).unwrap_or(i64::MAX));
+                    lines.push((dst, scale, offset));
+                }
+                _ => return None,
+            }
+        }
+        let range = range.filter(|r| (r.1, r.2) != (i64::MIN, i64::MAX));
+        (1..=MAX_OPERATIONS).contains(&operations).then_some(Arm { slot, value, next, range })
     }
 
     /// Decide in front of a loop whether it can run without some checks.
