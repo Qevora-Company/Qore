@@ -47,3 +47,23 @@ source snapshot. Symbol/diagnostic ranges no longer require whole-document
 rescans; lookups use binary search and a short UTF-8 segment. CRLF and LF
 positions and surrogate pairs are tested. This is not yet measured
 end-to-end editor latency or workspace-level incremental checking.
+
+### Measured full-snapshot responsiveness (2026-12-30)
+
+[Raw report](../benchmarks/results/qore-lsp-indexed-20261230.json) compares
+two verified Linux CI release binaries over nine interleaved runs of a
+session with 1,801 function declarations and 197,609 UTF-8 document bytes.
+The full session includes startup, initialize, document open, full-text
+edit, two document-symbol requests, and shutdown. The decoded JSON replies
+were exactly equal for all trials and both revisions.
+
+| Previous full-snapshot LSP | Indexed LSP |
+|---:|---:|
+| 804.690 ms | 117.479 ms |
+
+Median session wall time fell by 85.4% (6.85x). This is a large generated
+single-file workload, not per-keystroke latency or a workspace-wide
+benchmark. Reproduce from the repository:
+
+    python tools/lsp_latency.py --baseline /path/to/old/qore --candidate /path/to/new/qore --baseline-commit OLD_SHA --candidate-commit NEW_SHA --output editor-latency.json
+
