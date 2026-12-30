@@ -62,3 +62,44 @@ fn rejects_symlinked_package_file() {
     std::os::unix::fs::symlink(root.join("main.qore"), root.join("other.qore")).unwrap();
     assert!(package::lock(root).is_err());
 }
+
+#[test]
+fn bundled_heapsort_and_binary_search_match_oracles() {
+    use std::fmt::Write as _;
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    let mut source = "mod std\nfn main() {\n".to_string();
+    let mut expected = String::new();
+    let mut random = 919u64;
+    for n in 0..24 {
+        writeln!(source, "var v{n}: vec[int] = vec_new()").unwrap();
+        let mut values = Vec::new();
+        for i in 0..n {
+            random = random.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let value = match i % 7 {
+                0 => i64::MIN,
+                1 => i64::MAX,
+                _ => (random % 31) as i64 - 15,
+            };
+            values.push(value);
+            writeln!(source, "vec_push(v{n}, {value})").unwrap();
+        }
+        writeln!(source, "std::vector_sort(&mut v{n})").unwrap();
+        writeln!(source, "for i{n} in 0..len(v{n}) {{ print(vec_get(v{n}, i{n})) }}").unwrap();
+        values.sort_unstable();
+        for value in &values {
+            writeln!(expected, "{value}").unwrap();
+        }
+        for target in [i64::MIN, -5, 0, 5, i64::MAX] {
+            writeln!(source, "print(std::vector_binary_search(&v{n}, {target}))").unwrap();
+            let found = values.iter().position(|&v| v == target).map_or(-1, |i| i as i64);
+            writeln!(expected, "{found}").unwrap();
+        }
+    }
+    source.push_str("}\n");
+    put(root, "main.qore", &source);
+    package::init(root).unwrap();
+    let output = Command::new(package::build(root).unwrap()).output().unwrap();
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n"), expected);
+}

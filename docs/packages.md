@@ -53,6 +53,9 @@ In a package, declare `mod std` and call these checked functions:
 | pow | checked integer exponentiation, nonnegative exponent |
 | vector_sum | checked sum of a borrowed vec[int] |
 | vector_contains | membership in a borrowed vec[int] |
+| vector_sort | in-place O(n log n) heapsort on vec[int] |
+| vector_lower_bound | first index >= target in ascending vec[int] |
+| vector_binary_search | first matching index, or -1; input must be sorted |
 
 The bundled module can also be used by vendored libraries with `mod std`.
 This is a standard-library foundation, not a complete Rust-sized stdlib;
