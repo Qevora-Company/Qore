@@ -298,10 +298,16 @@ const example = async (name) => {
   if (!reply.ok) throw new Error(`${name}: ${reply.status}`);
   return reply.text();
 };
+let chosen = 0;
 async function choose(name) {
+  const mine = ++chosen;
   tabs.forEach((t) => t.setAttribute("aria-pressed", t.dataset.example === name));
   if (running) halt();
-  try { show(await example(name)); } catch { health.textContent = "This program could not be loaded. Check your connection."; return; }
+  let source;
+  try { source = await example(name); } catch { /* Reported below. */ }
+  if (mine !== chosen) return;
+  if (source === undefined) { health.textContent = "This program could not be loaded. Check your connection."; return; }
+  show(source);
   run();
 }
 tabs.forEach((t) => t.addEventListener("click", () => choose(t.dataset.example)));
@@ -313,6 +319,7 @@ function shared() {
 }
 /** Someone else's program is shown, but runs only when asked to. */
 function open(source) {
+  chosen++;
   tabs.forEach((t) => t.setAttribute("aria-pressed", false));
   if (running) halt();
   clear();
@@ -325,7 +332,7 @@ const given = shared();
 if (given !== undefined) open(given);
 else {
   // The compiler loads when the playground is near.
-  const near = new IntersectionObserver(([e]) => { if (e.isIntersecting) { near.disconnect(); choose("donut"); } }, { rootMargin: "400px" });
+  const near = new IntersectionObserver(([e]) => { if (e.isIntersecting) { near.disconnect(); if (!chosen) choose("donut"); } }, { rootMargin: "400px" });
   near.observe($("play"));
 }
 addEventListener("hashchange", () => { const source = shared(); if (source !== undefined) open(source); });
