@@ -15,6 +15,7 @@ const USAGE: &str = "usage:
   qore profile <file.qore> [--iterations <n>]
   qore session <file.qore> [--source]
   qore lsp
+  qore optimize-report <file.qore>
   qore verify <file.qore>
   qore prove <file.qore> --symbol <bool-property> [--min <int> --max <int> | --all-bits | --symbolic]
   options: --message-format human|json, --help, --version";
@@ -46,11 +47,13 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
             return Ok(ExitCode::SUCCESS);
         }
         "lsp" => {
-            if args.next().is_some() { return Err(usage()); }
-            qorec::lsp::serve(std::io::stdin().lock(),std::io::stdout().lock())?;
+            if args.next().is_some() {
+                return Err(usage());
+            }
+            qorec::lsp::serve(std::io::stdin().lock(), std::io::stdout().lock())?;
             return Ok(ExitCode::SUCCESS);
         }
-        "new" | "build" | "run" | "check" | "inspect" | "impact" | "search" | "context" | "profile" | "session" | "verify" | "prove" => {}
+        "new" | "build" | "run" | "check" | "inspect" | "impact" | "search" | "context" | "profile" | "session" | "verify" | "prove" | "optimize-report" => {}
         _ => return Err(usage()),
     }
     let (mut input, mut output, mut symbol, mut query) = (None, None, None, None);
@@ -106,6 +109,7 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
     }
     match command.as_str() {
         "new" => new_project(&input)?,
+        "optimize-report" => println!("{}", qorec::optimization_report(&input)?),
         "session" => qorec::omega::serve(input, source, std::io::stdin().lock(), std::io::stdout().lock())?,
         "prove" => {
             let symbol = symbol.ok_or_else(usage)?;

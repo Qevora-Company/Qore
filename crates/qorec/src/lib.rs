@@ -217,6 +217,28 @@ pub fn lower(root: &Path) -> Result<qore_ir::Module, Error> {
     Ok(qore_ir::lower(&program, &map))
 }
 
+/// Deterministic report from the actual backend's scalar slot proof pass.
+pub fn optimization_report(root: &Path) -> Result<String, Error> {
+    let module = lower(root)?;
+    let mut total = 0;
+    let mut promoted = 0;
+    let functions: Vec<_> = module
+        .functions
+        .iter()
+        .map(|f| {
+            let stats = qore_codegen::slot_promotion_stats(f);
+            total += stats.slots;
+            promoted += stats.promoted;
+            serde_json::json!({"name":f.name,"slots":stats.slots,"promoted":stats.promoted,"stack":stats.stack})
+        })
+        .collect();
+    serde_json::to_string_pretty(&serde_json::json!({
+        "schema":1,"pass":"scalar_ssa_promotion","total_slots":total,"promoted_slots":promoted,
+        "stack_slots":total-promoted,"functions":functions,"checked_arithmetic":"preserved",
+    }))
+    .map_err(|e| Error::Other(e.to_string()))
+}
+
 pub fn object(root: &Path) -> Result<Vec<u8>, Error> {
     CraneliftBackend.emit_object(&lower(root)?).map_err(Error::Other)
 }

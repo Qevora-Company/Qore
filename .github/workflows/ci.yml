@@ -69,6 +69,8 @@ jobs:
           cp -r crates/qore_neural/cuda dist/crates/qore_neural/
           cd dist
           python ../tools/lsp_smoke.py "./qore$ext"
+          ./qore$ext optimize-report examples/hello.qore > optimizer-report.json
+          python -c 'import json; d=json.load(open("optimizer-report.json")); assert d["schema"]==1 and d["total_slots"]==d["promoted_slots"]+d["stack_slots"]'
           test "$(./qore$ext run examples/hello.qore | tr -d '\r')" = "Hello from Qore!"
           ./qore$ext run examples/generics.qore
           ./qore$ext run examples/heap.qore

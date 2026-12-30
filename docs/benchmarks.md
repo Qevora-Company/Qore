@@ -272,3 +272,27 @@ token append preserved the KV state; reset reproduced the same tokens.
 Session startup included model loading (1.532 s in this single run).
 This validates local process reuse, not concurrent serving or multi-user
 throughput.
+
+### Scalar SSA optimization: before/after on the same CPU VM (2026-12-30)
+
+[Raw samples and exact source commits](../benchmarks/results/qore-ssa-rust-blood-20261230.json)
+and [Kaggle notebook](https://www.kaggle.com/code/qevora/qore-hypercompiler-ssa-vs-rust-and-blood).
+Nine randomized repetitions per binary; native program startup included.
+All four binaries matched the independent checksums and the optimized
+compiler passed the notebook's codegen and native language tests.
+
+| Workload | Baseline Qore ms | SSA Qore ms | Rust ms | Blood ms |
+|---|---:|---:|---:|---:|
+| LCG, 8M | 60.012 | 51.455 | 45.448 | 43.001 |
+| GCD, 1.5M | 372.501 | 321.213 | 212.178 | 212.771 |
+
+Qore latency decreased by 14.3% and 13.8%, respectively. Rust and Blood
+remain faster on both measured workloads. This is not a general language
+ranking. Scalar locals proven nonescaping and initialized are represented
+as SSA variables; addressable locals retain stack storage and checked
+arithmetic is unchanged. Inspect the same analysis without code generation:
+
+    qore optimize-report examples/tour.qore
+
+The JSON report counts promoted and retained slots, per function and in total.
+It is an analysis report, not a timing prediction.
