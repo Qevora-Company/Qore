@@ -11,6 +11,11 @@ const SEEDS: &[&str] = &[
     include_str!("programs/heap.qore"),
     include_str!("programs/heap_transfer.qore"),
     include_str!("programs/generic_types.qore"),
+    include_str!("programs/methods.qore"),
+    include_str!("programs/lists.qore"),
+    include_str!("programs/text_values.qore"),
+    include_str!("programs/inference.qore"),
+    include_str!("../../../examples/video/tour.qore"),
 ];
 
 const FRAGMENTS: &[&str] = &[
@@ -58,6 +63,15 @@ const FRAGMENTS: &[&str] = &[
     " while ",
     " for ",
     " in ",
+    "impl ",
+    "self",
+    "Self",
+    "\"{x}\"",
+    ".len()",
+    ".push(",
+    ".clone()",
+    ": vec[int] = []",
+    "T",
     " loop ",
     " return ",
     " break ",

@@ -346,7 +346,7 @@ impl Checker<'_> {
             if mutable && self.frozen.iter().any(|other| place.overlaps(other)) {
                 let name = &self.function.locals[place.root].name;
                 let d = Diagnostic::new("E0303", e.span, format!("cannot change `{name}` while it is being read"));
-                self.errors.push(d.with_note("a list cannot change while a loop goes through it; use an index loop instead"));
+                self.errors.push(d.with_note("it must stay as it is until the loop or element that uses it is done"));
             }
             if self.active.iter().any(|(other, exclusive)| (mutable || *exclusive) && place.overlaps(other)) {
                 let name = &self.function.locals[place.root].name;
