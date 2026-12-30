@@ -1,0 +1,68 @@
+// A tour of Qore. Run it with `qore run`, and its tests with `qore test`.
+
+struct Player { name: str, wins: int, games: int }
+
+impl Player {
+    fn new(name: str) -> Self { Self { name: name, wins: 0, games: 0 } }
+
+    fn play(&mut self, won: bool) {
+        self.games += 1
+        if won { self.wins += 1 }
+    }
+
+    fn rate(&self) -> float {
+        if self.games == 0 { 0.0 } else { float(self.wins) / float(self.games) }
+    }
+}
+
+enum Rank { Rookie, Pro(int), Legend }
+
+fn rank(p: &Player) -> Rank {
+    if p.wins >= 3 { Rank::Legend } else if p.wins > 0 { Rank::Pro(p.wins) } else { Rank::Rookie }
+}
+
+// Works for a list of anything.
+fn last[T](list: &vec[T]) -> T { clone(list[list.len() - 1]) }
+
+fn badge(rank: Rank) -> text {
+    match rank {
+        Rank::Rookie => "new here"
+        Rank::Pro(wins) => "pro with {wins} wins"
+        Rank::Legend => "a legend"
+    }
+}
+
+fn main() {
+    var players: vec[Player] = []
+    for name in ["Ada", "Grace", "Linus"] { players.push(Player::new(name)) }
+
+    for round in 0..4 {
+        for i in 0..players.len() {
+            players[i].play(round >= i * 2)
+        }
+    }
+
+    for p in players {
+        print("{p.name} won {p.wins} of {p.games} ({p.rate() * 100.0:.0}%), {badge(rank(p))}")
+    }
+
+    print("Last player: {last(&players)}")
+    let scores: vec[int] = [90, 72, 85]
+    print("Last score: {last(&scores)}")
+}
+
+test "a new player has no wins" {
+    assert(Player::new("Ada").rate() == 0.0)
+}
+
+test "winning raises the rate" {
+    var p = Player::new("Ada")
+    p.play(true)
+    p.play(false)
+    assert(p.rate() == 0.5)
+}
+
+test "three wins make a legend" {
+    let p = Player { name: "Ada", wins: 3, games: 3 }
+    assert(badge(rank(&p)) == "a legend")
+}

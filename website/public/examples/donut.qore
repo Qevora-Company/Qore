@@ -1,0 +1,93 @@
+// A spinning donut, drawn with letters. Every number here is worked
+// out by Qore: there is no graphics library underneath.
+
+const WIDTH: int = 60
+const HEIGHT: int = 28
+const FRAMES: int = 90
+const TURN: float = 6.283185307179586
+
+// An angle, kept as its sine and cosine.
+struct Angle { sin: float, cos: float }
+
+impl Angle {
+    fn new(x: float) -> Self {
+        var term = x
+        var sin = 0.0
+        var cos = 1.0
+        for n in 1..15 {
+            if n % 2 == 1 { sin += term } else { cos += term }
+            term = if n % 2 == 1 { -term * x / float(n + 1) } else { term * x / float(n + 1) }
+        }
+        Self { sin: sin, cos: cos }
+    }
+
+    fn plus(&self, by: &Angle) -> Angle {
+        Angle {
+            sin: self.sin * by.cos + self.cos * by.sin,
+            cos: self.cos * by.cos - self.sin * by.sin,
+        }
+    }
+}
+
+fn frame(a: &Angle, b: &Angle) {
+    var light = [0; 1680]
+    var near = [0.0; 1680]
+    let around = Angle::new(TURN / 150.0)
+    let along = Angle::new(TURN / 60.0)
+
+    var ring = Angle::new(0.0)
+    for j in 0..60 {
+        let r = ring.cos + 2.0
+        var p = Angle::new(0.0)
+        for i in 0..150 {
+            let t = p.sin * r * a.cos - ring.sin * a.sin
+            let depth = 1.0 / (p.sin * r * a.sin + ring.sin * a.cos + 5.0)
+            let x = int(30.0 + 28.0 * depth * (p.cos * r * b.cos - t * b.sin))
+            let y = int(14.0 + 14.0 * depth * (p.cos * r * b.sin + t * b.cos))
+            if x >= 0 && x < WIDTH && y >= 0 && y < HEIGHT {
+                let at = y * WIDTH + x
+                if depth > near[at] {
+                    near[at] = depth
+                    let front = ring.sin * a.sin - p.sin * ring.cos * a.cos
+                    let top = p.sin * ring.cos * a.sin + ring.sin * a.cos
+                    let facing = front * b.cos - top - p.cos * ring.cos * b.sin
+                    light[at] = if facing > 0.0 { 1 + int(facing * 7.0) } else { 1 }
+                }
+            }
+            p = p.plus(&around)
+        }
+        ring = ring.plus(&along)
+    }
+
+    write("\x1b[H")
+    for y in 0..HEIGHT {
+        for x in 0..WIDTH { write(shade(light[y * WIDTH + x])) }
+        print("")
+    }
+}
+
+fn shade(light: int) -> str {
+    match light {
+        0 => " "
+        1 => "."
+        2 => "-"
+        3 => ":"
+        4 => "="
+        5 => "+"
+        6 => "*"
+        7 => "%"
+        8 => "#"
+        _ => "@"
+    }
+}
+
+fn main() {
+    let step = Angle::new(TURN / float(FRAMES))
+    var a = Angle::new(1.0)
+    var b = Angle::new(0.0)
+    for n in 0..FRAMES {
+        frame(&a, &b)
+        a = a.plus(&step)
+        b = b.plus(&step)
+    }
+}
