@@ -366,3 +366,30 @@ The [CI functional coding trial](../benchmarks/results/qore-coding-trial-referen
 passed all 6 tasks and all 230 cases with known reference submissions.
 This demonstrates the evaluator and compiler work together, not a score
 for a human, Claude, Veyra, or any other model.
+
+#### Mersenne remainder native optimization (2026-12-30)
+
+Paired, randomized runs using verified Linux CI binaries, baseline
+`4b26afc88e456fef68cf7e409a552e82427120bc`, candidate
+`4a05657a642fc9e1d687f22a57eda19d35b2fd1e`. All build outputs and
+runtime checksums matched independent references. Both runs used the
+same shared Intel Xeon Platinum 8370C workspace VM.
+
+| Workload | First baseline ms (9) | First candidate ms (9) | Repeat baseline ms (15) | Repeat candidate ms (15) |
+|---|---:|---:|---:|---:|
+| Hello build | 52.282 | 71.354 | 50.696 | 54.717 |
+| LCG | 78.321 | 74.838 | 85.363 | 80.502 |
+| GCD | 257.996 | 196.506 | 196.389 | 210.190 |
+| Wide signed remainder | 28.693 | 28.944 | 27.951 | 28.016 |
+
+LCG median latency decreased 4.4% and 5.7%; the GCD results conflict,
+wide signed remainder was nearly unchanged, and build latency increased.
+The shared VM is noisy; neither universal speedup nor statistical
+significance is established. The narrow native lowering avoids integer
+remainder division for the applicable literal divisors and preserves
+signed semantics, including the minimum i64 value.
+
+Raw data: [first run](../benchmarks/results/qore-mersenne-local-first-20261230.json),
+[repeat](../benchmarks/results/qore-mersenne-local-repeat-20261230.json).
+The [Kaggle three-language rerun](https://www.kaggle.com/code/qevora/qore-mersenne-native-performance)
+was submitted separately; no results are asserted until it completes.

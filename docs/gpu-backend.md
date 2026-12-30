@@ -36,3 +36,9 @@ evidence of improved general coding quality or scalable full pretraining.
 Batch size and context must fit the GPU. Multi-GPU distribution, native
 GPU training, production serving, support for all architectures, and
 quality/scaling evaluation remain open work.
+
+Validation status (2026-12-30): local dataset and argument tests passed;
+[the Kaggle Qwen3 CUDA/LoRA notebook](https://www.kaggle.com/code/qevora/qore-real-qwen3-gpu-lora-training)
+was created, but a retry was rejected with "Maximum batch GPU session count
+of 2 reached." No successful execution, trained adapter, throughput or
+production-scale result for this backend has been verified yet.
