@@ -10,7 +10,7 @@ pub use lower::lower;
 
 use serde::Serialize;
 
-pub const IR_SCHEMA_VERSION: u32 = 3;
+pub const IR_SCHEMA_VERSION: u32 = 4;
 
 pub type Reg = u32;
 pub type BlockId = u32;
@@ -62,14 +62,28 @@ pub enum UnaryOp {
     IntToFloat,
     /// Traps if the value is NaN or outside the range of `int`.
     FloatToInt,
+    SqrtF,
 }
 
-/// Storage of one vector element. Registers always hold a full word.
+/// Storage of one vector element. Registers hold a scalar element as a full
+/// word, and a larger element as its address.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub enum Element {
     /// `bool`, stored as 0 or 1.
     Byte,
     Word,
+    /// A struct, array or enum of this many words.
+    Words(u32),
+}
+
+/// Values the runtime can print and append.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub enum Scalar {
+    Int,
+    Float,
+    Bool,
+    Str,
+    Text,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -78,8 +92,15 @@ pub enum RuntimeFn {
     PrintFloat,
     PrintBool,
     PrintStr,
+    /// `(float, decimals)`.
+    PrintFixed,
     StrEq,
     Panic,
+    /// `(text, site)`.
+    PanicText,
+    /// `(value, side)`: a value to show if the program panics next. Side 0 is
+    /// the left of a comparison, 1 the right.
+    Note(Scalar),
     /// `(site) -> vector`.
     VecNew(Element),
     HeapDrop,
@@ -91,16 +112,28 @@ pub enum RuntimeFn {
     HeapClear,
     /// `(vector, value, site)`. The element is passed directly.
     VecPush(Element),
+    /// `(vector, index, site) -> address`, valid until the vector changes.
+    VecAddr(Element),
     /// `(vector, index, site) -> element`, typed by the destination register.
     VecGet(Element),
     /// `(vector, index, value, site)`.
     VecSet(Element),
-    /// `(vector, site) -> element`.
+    /// `(vector, site) -> element`. The address of a larger element is valid
+    /// until the vector changes.
     VecPop(Element),
     TextNew,
     TextAppend,
     TextAppendText,
+    /// `(text, value, site)`.
+    TextAppendInt,
+    TextAppendFloat,
+    TextAppendBool,
+    /// `(text, float, decimals, site)`.
+    TextAppendFixed,
+    /// `(text, str)`.
     TextEq,
+    /// `(text, text)`.
+    TextEqText,
     PrintText,
 }
 

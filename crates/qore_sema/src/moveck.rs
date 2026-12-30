@@ -7,7 +7,7 @@ use crate::check::root_local;
 use crate::hir::*;
 use qore_diag::{Diagnostic, Span};
 use qore_syntax::ast::BinOp;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Locals that may have been moved. `None` means the point is unreachable.
 type State = Option<HashSet<usize>>;
@@ -54,6 +54,7 @@ impl Place {
                 let mut place = Self::of(base)?;
                 let projection = match (&base.ty, &index.kind) {
                     (Type::Array(_, n), ExprKind::Int(i)) if *i >= 0 && *i < i64::from(*n) => Projection::Index(*i),
+                    (Type::Vec(_), ExprKind::Int(i)) if *i >= 0 => Projection::Index(*i),
                     _ => Projection::Unknown,
                 };
                 place.path.push(projection);
@@ -89,6 +90,19 @@ struct Checker<'a> {
     /// One set per argument being evaluated: locals it moves.
     moved_in_args: Vec<HashSet<usize>>,
     active: Vec<(Place, bool)>,
+    /// Lists that must stay as they are: those being looped over, and those
+    /// holding an element whose own index is still being computed.
+    frozen: Vec<Place>,
+    moved_at: HashMap<usize, Span>,
+}
+
+/// Is `e` inside an element of a vector, whose address dies if it grows?
+fn in_vector(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Index(base, _) => matches!(base.ty, Type::Vec(_)) || in_vector(base),
+        ExprKind::Field(base, _) => in_vector(base),
+        _ => false,
+    }
 }
 
 pub fn check(program: &Program) -> Vec<Diagnostic> {
@@ -101,6 +115,8 @@ pub fn check(program: &Program) -> Vec<Diagnostic> {
             errors: Vec::new(),
             moved_in_args: Vec::new(),
             active: Vec::new(),
+            frozen: Vec::new(),
+            moved_at: HashMap::new(),
         };
         c.block(&function.body);
         errors.append(&mut c.errors);
@@ -112,7 +128,13 @@ impl Checker<'_> {
     fn used(&mut self, id: usize, span: Span) {
         if self.state.as_ref().is_some_and(|s| s.contains(&id)) {
             let name = &self.function.locals[id].name;
-            self.errors.push(Diagnostic::new("E0302", span, format!("use of moved value `{name}`")));
+            let mut d = Diagnostic::new("E0302", span, format!("use of moved value `{name}`"));
+            if let Some(&at) = self.moved_at.get(&id) {
+                let (before, after) = (Span { end: at.start, ..at }, Span { start: at.end, ..at });
+                let message = if at == span { "moved here, in an earlier pass of the loop" } else { "moved here" };
+                d = d.with_related(at, message).with_fix("copy it with `clone`", vec![(before, "clone(".into()), (after, ")".into())]);
+            }
+            self.errors.push(d);
         }
     }
 
@@ -146,15 +168,27 @@ impl Checker<'_> {
                 }
             }
             Stmt::Expr(e) => self.expr(e),
-            Stmt::While { cond, body } => self.repeat(Some(cond), None, body),
-            Stmt::For { var, start, end, body, .. } => {
+            Stmt::While { cond, body } => self.repeat(Some(cond), &[], body),
+            Stmt::For { var, start, end, body, each, .. } => {
                 self.expr(start);
                 self.expr(end);
-                self.repeat(None, Some(*var), body);
+                match each {
+                    Some((item, element)) => {
+                        let list = match &element.kind {
+                            ExprKind::Index(list, _) => Place::of(list),
+                            _ => None,
+                        };
+                        let depth = self.frozen.len();
+                        self.frozen.extend(list);
+                        self.repeat(None, &[*var, *item], body);
+                        self.frozen.truncate(depth);
+                    }
+                    None => self.repeat(None, &[*var], body),
+                }
             }
             Stmt::Loop(body) => {
                 let entry = self.state.clone();
-                let exits = self.fixpoint(entry, None, None, body);
+                let exits = self.fixpoint(entry, None, &[], body);
                 self.state = exits;
             }
             Stmt::Break => {
@@ -179,22 +213,22 @@ impl Checker<'_> {
     }
 
     /// `while` and `for`, which may also exit at the head.
-    fn repeat(&mut self, cond: Option<&Expr>, var: Option<usize>, body: &Block) {
+    fn repeat(&mut self, cond: Option<&Expr>, vars: &[usize], body: &Block) {
         let entry = self.state.clone();
-        let exits = self.fixpoint(entry, cond, var, body);
+        let exits = self.fixpoint(entry, cond, vars, body);
         self.state = exits;
     }
 
     /// Iterate until the state at the loop head stops growing, and return the
-    /// state after the loop. `cond`/`var` are `None` for a plain `loop`.
-    fn fixpoint(&mut self, mut head: State, cond: Option<&Expr>, var: Option<usize>, body: &Block) -> State {
+    /// state after the loop. `cond` and `vars` are empty for a plain `loop`.
+    fn fixpoint(&mut self, mut head: State, cond: Option<&Expr>, vars: &[usize], body: &Block) -> State {
         loop {
             self.state = head.clone();
             if let Some(c) = cond {
                 self.expr(c);
             }
-            let at_exit = if cond.is_some() || var.is_some() { self.state.clone() } else { None };
-            if let Some(v) = var {
+            let at_exit = if cond.is_some() || !vars.is_empty() { self.state.clone() } else { None };
+            for &v in vars {
                 self.init(v);
             }
             self.loops.push(LoopExits::default());
@@ -215,6 +249,11 @@ impl Checker<'_> {
             ExprKind::Local(id) => self.used(*id, e.span),
             ExprKind::Move(id) => {
                 self.used(*id, e.span);
+                if self.frozen.iter().any(|p| p.root == *id) {
+                    let name = &self.function.locals[*id].name;
+                    self.errors.push(Diagnostic::new("E0303", e.span, format!("cannot move `{name}` while it is being read")));
+                }
+                self.moved_at.insert(*id, e.span);
                 if let Some(s) = &mut self.state {
                     s.insert(*id);
                 }
@@ -225,7 +264,12 @@ impl Checker<'_> {
             ExprKind::Field(base, _) => self.expr(base),
             ExprKind::Index(base, index) => {
                 self.expr(base);
+                let depth = self.frozen.len();
+                if in_vector(base) {
+                    self.frozen.extend(Place::of(base));
+                }
                 self.expr(index);
+                self.frozen.truncate(depth);
             }
             ExprKind::StructLit(fields) | ExprKind::Variant(_, fields) => fields.iter().for_each(|f| self.expr(&f.1)),
             ExprKind::Array(elems) => elems.iter().for_each(|x| self.expr(x)),
@@ -255,8 +299,10 @@ impl Checker<'_> {
                         | Builtin::HeapClear
                         | Builtin::TextAppend
                         | Builtin::TextAppendText
+                        | Builtin::Append
                 ) {
-                    if let Some(place) = args.first() {
+                    // The receiver is evaluated last.
+                    if let Some(place) = args.last() {
                         self.access(place, true);
                     }
                 }
@@ -297,6 +343,11 @@ impl Checker<'_> {
 
     fn access(&mut self, e: &Expr, mutable: bool) {
         if let Some(place) = Place::of(e) {
+            if mutable && self.frozen.iter().any(|other| place.overlaps(other)) {
+                let name = &self.function.locals[place.root].name;
+                let d = Diagnostic::new("E0303", e.span, format!("cannot change `{name}` while it is being read"));
+                self.errors.push(d.with_note("a list cannot change while a loop goes through it; use an index loop instead"));
+            }
             if self.active.iter().any(|(other, exclusive)| (mutable || *exclusive) && place.overlaps(other)) {
                 let name = &self.function.locals[place.root].name;
                 self.errors.push(Diagnostic::new(

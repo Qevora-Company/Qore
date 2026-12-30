@@ -1,0 +1,4 @@
+// expect: E0204
+mod m { pub struct P { x: int }
+ impl P { fn make() -> P { P { x: 1 } } } }
+fn main() { let p = m::P::make() }

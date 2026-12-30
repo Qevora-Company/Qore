@@ -65,10 +65,21 @@ struct Builder<'a> {
 }
 
 /// How `vec[T]` stores `T`, given the type of the vector.
-fn element(vector: &Type) -> Element {
+fn element(program: &hir::Program, vector: &Type) -> Element {
     match vector {
         Type::Vec(t) if **t == Type::Bool => Element::Byte,
+        Type::Vec(t) if program.is_aggregate(t) => Element::Words(program.words(t)),
         _ => Element::Word,
+    }
+}
+
+fn scalar(ty: &Type) -> Scalar {
+    match ty {
+        Type::Float => Scalar::Float,
+        Type::Bool => Scalar::Bool,
+        Type::Str => Scalar::Str,
+        Type::Text => Scalar::Text,
+        _ => Scalar::Int,
     }
 }
 
@@ -108,6 +119,9 @@ impl<'a> Builder<'a> {
             let by_ref = matches!(local.kind, LocalKind::Ref { .. });
             let home = if is_param && (by_ref || program.is_aggregate(&local.ty)) {
                 Home::Pointer(b.param(RegType::I64))
+            } else if by_ref {
+                // The loop that declares it points it at each element.
+                Home::Slot(b.slot(0))
             } else {
                 let slot = b.slot(program.words(&local.ty));
                 if is_param {
@@ -346,6 +360,17 @@ impl<'a> Builder<'a> {
             }
             Stmt::Assign { target, op, value } => {
                 let source = self.eval(value);
+                if let (ExprKind::Index(vector, index), None) = (&target.kind, op) {
+                    let element = element(self.program, &vector.ty);
+                    if matches!(vector.ty, Type::Vec(_)) && !matches!(element, Element::Words(_)) {
+                        let Some(index) = self.eval(index) else { return };
+                        let site = self.location(target.span);
+                        let Some(handle) = self.eval(vector) else { return };
+                        let Some(value) = source else { return };
+                        self.runtime(RuntimeFn::VecSet(element), vec![handle, index, value, site], false);
+                        return;
+                    }
+                }
                 let addr = self.place(target);
                 let Some(mut source) = source else { return };
                 if let Some(op) = op {
@@ -388,7 +413,7 @@ impl<'a> Builder<'a> {
                 self.terminate(Terminator::Jump(head));
                 self.current = exit;
             }
-            Stmt::For { var, start, end, inclusive, body } => {
+            Stmt::For { var, start, end, inclusive, body, each } => {
                 let var_addr = self.local_addr(*var);
                 self.into(start, var_addr);
                 let Some(end) = self.eval(end) else { return };
@@ -402,6 +427,15 @@ impl<'a> Builder<'a> {
                 let inner = self.block();
                 self.terminate(Terminator::Branch { cond: more, then: inner, otherwise: exit });
                 self.current = inner;
+                if let Some((item, element)) = each {
+                    if self.program.is_aggregate(&element.ty) {
+                        let at = self.place(element);
+                        self.homes[*item] = Home::Pointer(at);
+                    } else {
+                        let at = self.local_addr(*item);
+                        self.into(element, at);
+                    }
+                }
                 self.loops.push((exit, latch, self.scopes.len()));
                 self.block_into(body, None);
                 self.loops.pop();
@@ -460,6 +494,9 @@ impl<'a> Builder<'a> {
                 let base = self.place(base);
                 self.offset(base, *offset)
             }
+            ExprKind::Index(vector, index) if matches!(vector.ty, Type::Vec(_)) => {
+                self.vector_access(vector, index, e.span, RuntimeFn::VecAddr, RegType::I64)
+            }
             ExprKind::Index(base, index) => {
                 let len = match &base.ty {
                     Type::Array(_, n) => *n,
@@ -479,6 +516,25 @@ impl<'a> Builder<'a> {
                 temp
             }
         }
+    }
+
+    /// Read or point at `vector[index]`. The handle is loaded last, because
+    /// computing the index may call code that replaces the vector.
+    fn vector_access(
+        &mut self,
+        vector: &hir::Expr,
+        index: &hir::Expr,
+        span: Span,
+        function: fn(Element) -> RuntimeFn,
+        ty: RegType,
+    ) -> Reg {
+        let index = self.eval(index).unwrap_or(0);
+        let site = self.location(span);
+        let handle = self.eval(vector).unwrap_or(0);
+        let dst = self.reg(ty);
+        let function = function(element(self.program, &vector.ty));
+        self.emit(Inst::Runtime { dst: Some(dst), function, args: vec![handle, index, site] });
+        dst
     }
 
     /// Scalars yield their value, aggregates the address of a fresh copy, and
@@ -501,6 +557,9 @@ impl<'a> Builder<'a> {
             ExprKind::Bool(v) => Some(self.int(i64::from(*v))),
             ExprKind::Str(s) => Some(self.string(s)),
             ExprKind::Variant(tag, _) => Some(self.int(*tag as i64)),
+            ExprKind::Index(vector, index) if matches!(vector.ty, Type::Vec(_)) => {
+                Some(self.vector_access(vector, index, e.span, RuntimeFn::VecGet, ty))
+            }
             ExprKind::Local(_) | ExprKind::Move(_) | ExprKind::Field(..) | ExprKind::Index(..) => {
                 let addr = self.place(e);
                 if e.ty.is_heap() && matches!(e.kind, ExprKind::Move(_)) {
@@ -560,9 +619,10 @@ impl<'a> Builder<'a> {
                 Some(self.binary(op, lhs, rhs, ty, e.span))
             }
             ExprKind::Call(function, args) => {
-                let regs = self.arguments(args)?;
+                let (regs, borrowed) = self.arguments(args)?;
                 let dst = (!matches!(e.ty, Type::Unit | Type::Never)).then(|| self.reg(ty));
                 self.emit(Inst::Call { dst, function: *function, args: regs });
+                borrowed.into_iter().for_each(|addr| self.drop_addr(addr));
                 dst
             }
             ExprKind::Builtin(builtin, args) => self.builtin(*builtin, args, e),
@@ -617,15 +677,23 @@ impl<'a> Builder<'a> {
             }
             ExprKind::Call(function, args) if aggregate => {
                 let mut regs = vec![dst];
-                let Some(args) = self.arguments(args) else { return };
+                let Some((args, borrowed)) = self.arguments(args) else { return };
                 regs.extend(args);
                 self.emit(Inst::Call { dst: None, function: *function, args: regs });
+                borrowed.into_iter().for_each(|addr| self.drop_addr(addr));
             }
             ExprKind::If { .. } | ExprKind::Match { .. } | ExprKind::Block(_) => self.control(e, Some(dst)),
             ExprKind::Try { .. } if aggregate => {
                 self.try_expr(e, Some(dst));
             }
             ExprKind::Builtin(Builtin::Clone, args) if aggregate => self.into(&args[0], dst),
+            ExprKind::Builtin(builtin, args) if aggregate => {
+                // Only `pop` is left. Its result is still inside the vector.
+                if let Some(src) = self.heap_builtin(*builtin, args, e) {
+                    let words = self.program.words(&e.ty);
+                    self.emit(Inst::Copy { dst, src, words });
+                }
+            }
             _ if aggregate => {
                 let src = self.place(e);
                 let words = self.program.words(&e.ty);
@@ -639,13 +707,16 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn arguments(&mut self, args: &[hir::Arg]) -> Option<Vec<Reg>> {
+    /// Also returns where borrowed heap temporaries are. The caller frees
+    /// them after the call.
+    fn arguments(&mut self, args: &[hir::Arg]) -> Option<(Vec<Reg>, Vec<Reg>)> {
         let mut out = Vec::new();
         let mut pending = Vec::new();
+        let mut borrowed = Vec::new();
         self.scopes.push(Vec::new());
         for a in args {
             match a {
-                hir::Arg::Value(v) if v.ty.is_heap() => {
+                hir::Arg::Value(v) | hir::Arg::Ref { place: v, .. } if v.ty.is_heap() && !matches!(v.kind, ExprKind::Local(_)) => {
                     let addr = self.temp(1);
                     let zero = self.int(0);
                     self.emit(Inst::Store { addr, offset: 0, value: zero });
@@ -655,8 +726,13 @@ impl<'a> Builder<'a> {
                         return None;
                     };
                     self.emit(Inst::Store { addr, offset: 0, value });
-                    out.push(value);
-                    pending.push(addr);
+                    if matches!(a, hir::Arg::Ref { .. }) {
+                        out.push(addr);
+                        borrowed.push(addr);
+                    } else {
+                        out.push(value);
+                        pending.push(addr);
+                    }
                 }
                 hir::Arg::Value(v) => {
                     let Some(value) = self.eval(v) else {
@@ -675,7 +751,7 @@ impl<'a> Builder<'a> {
             self.emit(Inst::Store { addr, offset: 0, value: zero });
         }
         self.scopes.pop();
-        Some(out)
+        Some((out, borrowed))
     }
 
     fn builtin(&mut self, builtin: Builtin, args: &[hir::Expr], e: &hir::Expr) -> Option<Reg> {
@@ -692,6 +768,7 @@ impl<'a> Builder<'a> {
             | Builtin::TextNew
             | Builtin::TextAppend
             | Builtin::TextAppendText
+            | Builtin::Append
             | Builtin::TextEq => return self.heap_builtin(builtin, args, e),
             _ => {}
         }
@@ -699,6 +776,10 @@ impl<'a> Builder<'a> {
         match builtin {
             Builtin::Print | Builtin::Write => {
                 let value = self.eval(arg)?;
+                if let Some(decimals) = args.get(1) {
+                    let decimals = self.eval(decimals)?;
+                    return self.runtime(RuntimeFn::PrintFixed, vec![value, decimals], false);
+                }
                 let newline = self.int(i64::from(builtin == Builtin::Print));
                 let function = match arg.ty {
                     Type::Float => RuntimeFn::PrintFloat,
@@ -735,10 +816,13 @@ impl<'a> Builder<'a> {
                     Some(value)
                 }
             }
-            Builtin::ToFloat | Builtin::ToInt => {
+            Builtin::ToFloat | Builtin::ToInt | Builtin::Sqrt => {
                 let src = self.eval(arg)?;
-                let (op, ty) =
-                    if builtin == Builtin::ToFloat { (UnaryOp::IntToFloat, RegType::F64) } else { (UnaryOp::FloatToInt, RegType::I64) };
+                let (op, ty) = match builtin {
+                    Builtin::ToFloat => (UnaryOp::IntToFloat, RegType::F64),
+                    Builtin::Sqrt => (UnaryOp::SqrtF, RegType::F64),
+                    _ => (UnaryOp::FloatToInt, RegType::I64),
+                };
                 let site = self.site(e.span);
                 let dst = self.reg(ty);
                 self.emit(Inst::Unary { dst, op, src, site });
@@ -746,13 +830,26 @@ impl<'a> Builder<'a> {
             }
             Builtin::Panic => {
                 let message = self.eval(arg)?;
-                self.panic(message, e.span);
+                if arg.ty == Type::Text {
+                    let location = self.location(e.span);
+                    self.runtime(RuntimeFn::PanicText, vec![message, location], false);
+                    self.leave(Terminator::Unreachable);
+                } else {
+                    self.panic(message, e.span);
+                }
                 None
             }
             Builtin::Assert => {
                 let cond = self.eval(arg)?;
                 let (ok, failed) = self.branch(cond);
                 self.current = failed;
+                for (side, value) in args[1..].iter().enumerate() {
+                    // The checker made these places or constants, so reading
+                    // them again is safe.
+                    let shown = self.eval(value)?;
+                    let side = self.int(side as i64);
+                    self.runtime(RuntimeFn::Note(scalar(&value.ty)), vec![shown, side], false);
+                }
                 let message = self.string("assertion failed");
                 self.panic(message, e.span);
                 self.current = ok;
@@ -773,7 +870,7 @@ impl<'a> Builder<'a> {
         }
         let site = self.location(e.span);
         if builtin == VecNew {
-            return self.runtime(RuntimeFn::VecNew(element(&e.ty)), vec![site], true);
+            return self.runtime(RuntimeFn::VecNew(element(self.program, &e.ty)), vec![site], true);
         }
         if builtin == TextNew {
             let source = self.eval(&args[0])?;
@@ -784,23 +881,27 @@ impl<'a> Builder<'a> {
         for arg in &args[..args.len() - 1] {
             values.push(self.eval(arg)?);
         }
-        let vector = &args.last()?.ty;
+        let element = element(self.program, &args.last()?.ty);
         let handle = self.eval(args.last()?)?;
         match builtin {
             VecPush | VecSet => {
                 let value = values.pop()?;
                 let (function, operands) = if builtin == VecPush {
-                    (RuntimeFn::VecPush(element(vector)), vec![handle, value, site])
+                    (RuntimeFn::VecPush(element), vec![handle, value, site])
+                } else if let Element::Words(words) = element {
+                    let dst = self.runtime(RuntimeFn::VecAddr(element), vec![handle, values[0], site], true)?;
+                    self.emit(Inst::Copy { dst, src: value, words });
+                    return None;
                 } else {
-                    (RuntimeFn::VecSet(element(vector)), vec![handle, values[0], value, site])
+                    (RuntimeFn::VecSet(element), vec![handle, values[0], value, site])
                 };
                 self.runtime(function, operands, false)
             }
             VecGet | VecPop => {
                 let (function, args) = if builtin == VecGet {
-                    (RuntimeFn::VecGet(element(vector)), vec![handle, values[0], site])
+                    (RuntimeFn::VecGet(element), vec![handle, values[0], site])
                 } else {
-                    (RuntimeFn::VecPop(element(vector)), vec![handle, site])
+                    (RuntimeFn::VecPop(element), vec![handle, site])
                 };
                 let dst = self.reg(reg_type(self.program, &e.ty));
                 self.emit(Inst::Runtime { dst: Some(dst), function, args });
@@ -811,7 +912,22 @@ impl<'a> Builder<'a> {
             HeapCapacity => self.runtime(RuntimeFn::HeapCapacity, vec![handle], true),
             TextAppend => self.runtime(RuntimeFn::TextAppend, vec![handle, values[0], site], false),
             TextAppendText => self.runtime(RuntimeFn::TextAppendText, vec![handle, values[0], site], false),
-            TextEq => self.runtime(RuntimeFn::TextEq, vec![handle, values[0]], true),
+            Append => {
+                let function = match args[0].ty {
+                    _ if values.len() == 2 => RuntimeFn::TextAppendFixed,
+                    Type::Float => RuntimeFn::TextAppendFloat,
+                    Type::Bool => RuntimeFn::TextAppendBool,
+                    _ => RuntimeFn::TextAppendInt,
+                };
+                let mut operands = vec![handle];
+                operands.extend(values);
+                operands.push(site);
+                self.runtime(function, operands, false)
+            }
+            TextEq => {
+                let function = if args[0].ty == Type::Text { RuntimeFn::TextEqText } else { RuntimeFn::TextEq };
+                self.runtime(function, vec![handle, values[0]], true)
+            }
             _ => unreachable!(),
         }
     }

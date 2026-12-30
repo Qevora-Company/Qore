@@ -4,5 +4,5 @@ pub mod ast;
 mod lexer;
 mod parser;
 
-pub use lexer::{lex, Token, TokenKind};
+pub use lexer::{lex, Part, Token, TokenKind};
 pub use parser::parse;

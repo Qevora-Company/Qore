@@ -1,0 +1,2 @@
+// expect: E0260
+fn main() { let v: vec[text] = [] }

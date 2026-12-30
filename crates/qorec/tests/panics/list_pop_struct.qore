@@ -1,0 +1,6 @@
+// expect: pop from empty vector
+struct P { x: int }
+fn main() {
+    var v: vec[P] = []
+    print(v.pop())
+}

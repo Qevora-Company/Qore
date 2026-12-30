@@ -1,0 +1,2 @@
+// expect: E0260
+fn main() { text_new("temporary").append("x") }

@@ -1,0 +1,4 @@
+// expect: E0202
+enum E { A, B }
+impl E { fn A() { } }
+fn main() { }

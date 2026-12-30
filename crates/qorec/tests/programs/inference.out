@@ -1,0 +1,10 @@
+3
+Pair { a: Pair { a: "x", b: "x" }, b: Pair { a: "x", b: "x" } }
+2 Some(7) 7
+None false
+Ok(2) Err("odd") Err("odd")
+Pair { a: 1, b: "b" }
+Tag { value: Tag { value: 2.5 } }
+[Pair { a: 1, b: true }, Pair { a: 1, b: true }]
+1.5
+Some(8)

@@ -1,0 +1,5 @@
+// expect: E0303
+struct P { xs: [int; 2] }
+fn eat(v: vec[P]) -> int { 0 }
+fn main() { let v: vec[P] = [P { xs: [1, 2] }]
+ print(v[0].xs[eat(v)]) }

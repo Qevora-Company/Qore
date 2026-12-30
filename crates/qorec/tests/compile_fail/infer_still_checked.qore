@@ -1,0 +1,3 @@
+// expect: E0210
+fn pick[T](a: T, n: int) -> T { a }
+fn main() { let s: str = pick(1, 2) }

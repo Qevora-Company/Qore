@@ -123,7 +123,7 @@ impl Program {
 pub enum LocalKind {
     Let,
     Var,
-    /// A borrowed parameter. References only exist as parameters.
+    /// A borrowed parameter, or an element borrowed by a `for` loop.
     Ref {
         mutable: bool,
     },
@@ -175,6 +175,9 @@ pub enum Stmt {
         end: Expr,
         inclusive: bool,
         body: Block,
+        /// `for x in list`: `var` counts elements, and this local holds the
+        /// given element. The list cannot change while the loop runs.
+        each: Option<(usize, Expr)>,
     },
     Loop(Block),
     Break,
@@ -197,7 +200,9 @@ pub enum Builtin {
     Clone,
     ToFloat,
     ToInt,
+    Sqrt,
     Panic,
+    /// The condition, then optionally the two values it compared.
     Assert,
     VecNew,
     HeapBytes,
@@ -211,6 +216,9 @@ pub enum Builtin {
     TextNew,
     TextAppend,
     TextAppendText,
+    /// `(int, float or bool, [decimals], text)`.
+    Append,
+    /// `(str or text, text)`.
     TextEq,
 }
 

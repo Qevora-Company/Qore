@@ -1,0 +1,5 @@
+// expect: E0204
+mod m { pub struct P { x: int }
+ impl P { fn secret(&self) -> int { self.x } } }
+fn main() { let p = m::P { x: 1 }
+ print(p.secret()) }

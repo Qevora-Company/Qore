@@ -134,11 +134,18 @@ impl<'a> Items<'a> {
             let name = qualify(&module, &seg.name);
             let Some(sym) = self.symbols.get(&name) else { return Ok(None) };
             if !absolute && !sym.public && !within(from, &module) {
-                return Err(Diagnostic::new("E0204", seg.span, format!("`{}` is private", seg.name))
-                    .with_note("mark the item `pub` to use it from another module"));
+                return Err(private(seg));
             }
             if i + 1 == segments.len() {
                 return Ok(Some(sym.kind));
+            }
+            if matches!(sym.kind, SymbolKind::Struct(_) | SymbolKind::Enum(_)) && i + 2 == segments.len() {
+                let last = &segments[i + 1];
+                let Some(method) = self.symbols.get(&qualify(&name, &last.name)) else { return Ok(None) };
+                if !absolute && !method.public && !within(from, &module) {
+                    return Err(private(last));
+                }
+                return Ok(Some(method.kind));
             }
             if sym.kind != SymbolKind::Module {
                 return Ok(None);
@@ -146,6 +153,44 @@ impl<'a> Items<'a> {
             module = name;
         }
         Ok(None)
+    }
+}
+
+pub fn private(name: &ast::Ident) -> Diagnostic {
+    Diagnostic::new("E0204", name.span, format!("`{}` is private", name.name)).with_note("mark it `pub` to use it from another module")
+}
+
+/// Every method must belong to a type of its own module.
+pub fn check_methods(items: &Items, errors: &mut Vec<Diagnostic>) {
+    for decl in &items.functions {
+        let Some((ty, method)) = decl.item.name.name.split_once("::") else { continue };
+        let ast::ItemKind::Function(f) = &decl.item.kind else { continue };
+        let span = decl.item.name.span;
+        let owner = items.symbols.get(&qualify(&decl.module, ty)).map(|s| s.kind);
+        let params = match owner {
+            Some(SymbolKind::Struct(id)) => match &items.structs[id].item.kind {
+                ast::ItemKind::Struct { type_params, .. } => type_params,
+                _ => continue,
+            },
+            Some(SymbolKind::Enum(id)) => match &items.enums[id].item.kind {
+                ast::ItemKind::Enum { type_params, variants } => {
+                    if variants.iter().any(|v| v.name.name == method) {
+                        errors.push(Diagnostic::new("E0202", span, format!("`{ty}` already has a variant named `{method}`")));
+                    }
+                    type_params
+                }
+                _ => continue,
+            },
+            _ => {
+                let m = format!("`impl {ty}` needs a struct or enum named `{ty}` in the same module");
+                errors.push(Diagnostic::new("E0211", span, m));
+                continue;
+            }
+        };
+        if f.type_params.len() < params.len() {
+            let names: Vec<_> = params.iter().map(|p| p.name.as_str()).collect();
+            errors.push(Diagnostic::new("E0250", span, format!("`{ty}` is generic; write `impl {ty}[{}]`", names.join(", "))));
+        }
     }
 }
 

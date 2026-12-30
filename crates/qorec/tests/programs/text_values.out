@@ -1,0 +1,21 @@
+Ada is 36 and scored 9.8
+User { name: "Ada", age: 36, score: 9.75 }
+Nothing {}
+Team { lead: User { name: "Ada", age: 36, score: 9.75 }, sizes: [1, 2, 3], state: Busy(4, "x") }
+Ready Nested(Off)
+{braces} 3 true -0.5 in Ada
+Box { value: [1.5] }
+no newline
+Hello, Grace!
+one, many (3)
+start 36 endGrace! (18)
+36
+<1><2>1 2
+true true true true
+0.3333 2 inf
+["a", "b"] [[1], [2]]
+[]
+30.0 1e+16 0.1 123456.789 1e-06
+true
+42
+0

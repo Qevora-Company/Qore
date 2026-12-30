@@ -3,7 +3,7 @@
 use qore_diag::Span;
 use serde::Serialize;
 
-pub const AST_SCHEMA_VERSION: u32 = 4;
+pub const AST_SCHEMA_VERSION: u32 = 5;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Ident {
@@ -30,8 +30,22 @@ pub struct Item {
     pub kind: ItemKind,
 }
 
+/// Test functions are named `test <description>`, which no source name can be.
+pub const TEST_PREFIX: &str = "test ";
+
+/// Remove tests, which are only compiled by `qore test`.
+pub fn strip_tests(items: &mut Vec<Item>) {
+    items.retain(|i| !i.name.name.starts_with(TEST_PREFIX));
+    for item in items {
+        if let ItemKind::Module { items: Some(body) } = &mut item.kind {
+            strip_tests(body);
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub enum ItemKind {
+    /// A method of `T` is the function `T::name`, declared next to `T`.
     Function(Function),
     Struct {
         type_params: Vec<Ident>,
@@ -110,6 +124,7 @@ pub enum StmtKind {
     Expr(Expr),
     While { cond: Expr, body: Block },
     For { var: Ident, start: Expr, end: Expr, inclusive: bool, body: Block },
+    ForEach { var: Ident, iter: Expr, body: Block },
     Loop { body: Block },
     Break,
     Continue,
@@ -157,10 +172,14 @@ pub enum ExprKind {
     Float(f64),
     Bool(bool),
     Str(String),
+    /// `"a {b}"`.
+    Template(Vec<TemplatePart>),
     Path(Path),
     Unary(UnOp, Box<Expr>),
     Binary(BinOp, Box<Expr>, Box<Expr>),
     Call { callee: Path, type_args: Vec<TypeExpr>, args: Vec<Expr> },
+    /// `target` is filled in when a generic method has been specialized.
+    Method { receiver: Box<Expr>, name: Ident, args: Vec<Expr>, target: Option<Path> },
     Struct { path: Path, type_args: Vec<TypeExpr>, fields: Vec<(Ident, Expr)> },
     Array(Vec<Expr>),
     Repeat { value: Box<Expr>, len: Box<Expr> },
@@ -171,6 +190,13 @@ pub enum ExprKind {
     Match { scrutinee: Box<Expr>, arms: Vec<Arm> },
     Block(Block),
     Try(Box<Expr>),
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub enum TemplatePart {
+    Text(String),
+    /// `{value}` or `{value:.2}`, which prints a float with two decimals.
+    Value { expr: Expr, decimals: Option<u8> },
 }
 
 #[derive(Debug, Clone, Serialize)]

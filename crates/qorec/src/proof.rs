@@ -180,6 +180,8 @@ fn execute(program: &Program, ir: &Module, id: usize, args: &[i64], fuel: &mut F
                         _ => return Err(unknown("call result does not match destination")),
                     }
                 }
+                // Values shown by a failing `assert`; the panic that follows decides.
+                Inst::Runtime { function: RuntimeFn::Note(_), .. } => continue,
                 Inst::Runtime { function: RuntimeFn::Panic, args, .. } => {
                     let message = args
                         .first()

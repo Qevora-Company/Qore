@@ -1,0 +1,4 @@
+// expect: E0220
+struct P { x: int }
+impl P { fn grow(&mut self) { self.x += 1 } }
+fn main() { P { x: 1 }.grow() }

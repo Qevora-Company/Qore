@@ -3,9 +3,22 @@
 use crate::consteval::{Consts, Value};
 use crate::hir::*;
 use crate::items::{self, Items, SymbolKind, RESERVED};
-use qore_diag::{Diagnostic, Span};
+use crate::specialize::{Inferred, Instance};
+use qore_diag::{closest, Diagnostic, Span};
 use qore_syntax::ast::{self, BinOp, UnOp};
 use std::collections::{HashMap, HashSet};
+
+mod generic;
+mod method;
+mod show;
+
+/// Why checking did not produce a program.
+pub enum Failure {
+    Errors(Vec<Diagnostic>),
+    /// Some uses of generic items did not write their type arguments. Expand
+    /// the program again with these and check the result.
+    Inferred(Inferred),
+}
 
 struct Signature {
     params: Vec<(Type, LocalKind)>,
@@ -18,8 +31,16 @@ struct Checker<'a> {
     program: Program,
     signatures: Vec<Signature>,
     errors: Vec<Diagnostic>,
+    /// The program as written, with its generic items.
+    templates: &'a Items<'a>,
+    /// Generic types that exist so far: their type, template and arguments.
+    instances: Vec<(Type, String, Vec<Type>)>,
+    requests: Inferred,
     // Per-function state.
+    function: String,
     module: String,
+    /// The `let` keyword of each local declared with one.
+    declared_at: HashMap<usize, Span>,
     locals: Vec<Local>,
     scopes: Vec<HashMap<String, usize>>,
     ret: Type,
@@ -27,7 +48,11 @@ struct Checker<'a> {
     loops: Vec<bool>,
 }
 
-pub fn check_program(root: &[ast::Item]) -> Result<Program, Vec<Diagnostic>> {
+pub fn check_program<'a>(
+    root: &'a [ast::Item],
+    templates: &'a Items<'a>,
+    instances: Option<&HashMap<String, Instance>>,
+) -> Result<Program, Failure> {
     let mut errors = Vec::new();
     let mut items = Items::default();
     items.collect("", root, &mut errors);
@@ -37,7 +62,12 @@ pub fn check_program(root: &[ast::Item]) -> Result<Program, Vec<Diagnostic>> {
         program: Program { structs: Vec::new(), enums: Vec::new(), functions: Vec::new(), main: 0 },
         signatures: Vec::new(),
         errors,
+        templates,
+        instances: Vec::new(),
+        requests: Inferred::new(),
+        function: String::new(),
         module: String::new(),
+        declared_at: HashMap::new(),
         locals: Vec::new(),
         scopes: Vec::new(),
         ret: Type::Unit,
@@ -45,16 +75,24 @@ pub fn check_program(root: &[ast::Item]) -> Result<Program, Vec<Diagnostic>> {
     };
     c.types();
     if !c.errors.is_empty() {
-        return Err(c.errors);
+        return Err(Failure::Errors(c.errors));
+    }
+    if let Some(instances) = instances {
+        c.generic_types(instances);
     }
     c.constants();
     c.signatures();
     if !c.errors.is_empty() {
-        return Err(c.errors);
+        return Err(Failure::Errors(c.errors));
     }
     for id in 0..c.items.functions.len() {
         let f = c.function(id);
         c.program.functions.push(f);
+    }
+    // Code that depends on these is not checked properly yet, so its errors
+    // may be wrong. They come back once the types are known if they are real.
+    if !c.requests.is_empty() {
+        return Err(Failure::Inferred(c.requests));
     }
     match c.items.symbols.get("main").map(|s| s.kind) {
         Some(SymbolKind::Function(id)) => {
@@ -73,12 +111,27 @@ pub fn check_program(root: &[ast::Item]) -> Result<Program, Vec<Diagnostic>> {
     if c.errors.is_empty() {
         Ok(c.program)
     } else {
-        Err(c.errors)
+        Err(Failure::Errors(c.errors))
     }
 }
 
 fn compatible(expected: &Type, actual: &Type) -> bool {
     expected == actual || matches!(actual, Type::Never | Type::Error) || *expected == Type::Error
+}
+
+/// Suggest `function(..)` around the code that `d` points at.
+fn wrap(d: Diagnostic, message: &str, function: &str) -> Diagnostic {
+    let (before, after) = (Span { end: d.span.start, ..d.span }, Span { start: d.span.end, ..d.span });
+    d.with_fix(message, vec![(before, format!("{function}(")), (after, ")".into())])
+}
+
+/// Arguments of a heap operation besides its receiver.
+fn operand_count(b: Builtin) -> usize {
+    match b {
+        Builtin::VecPop | Builtin::HeapClear | Builtin::HeapCapacity => 0,
+        Builtin::VecSet => 2,
+        _ => 1,
+    }
 }
 
 fn is_place(e: &Expr) -> bool {
@@ -117,7 +170,14 @@ impl<'a> Checker<'a> {
     fn expect_type(&mut self, expected: &Type, actual: &Type, span: Span) {
         if !compatible(expected, actual) {
             let m = format!("expected `{}`, found `{}`", self.name(expected), self.name(actual));
-            self.error("E0210", span, m);
+            let d = Diagnostic::new("E0210", span, m);
+            self.errors.push(match (expected, actual) {
+                (Type::Float, Type::Int) => wrap(d, "convert it with `float`", "float"),
+                (Type::Text, Type::Str) => wrap(d, "make a `text` from it", "text_new"),
+                (Type::Int, Type::Float) => d.with_note("`int(x)` drops the part after the point"),
+                (Type::Str, Type::Text) => d.with_note("`str` is fixed text from the source; take a `&text` to accept built text"),
+                _ => d,
+            });
         }
     }
 
@@ -136,11 +196,18 @@ impl<'a> Checker<'a> {
                         _ => {}
                     }
                 }
+                if let Some(names) = self.type_params(module, p) {
+                    let m = format!("`{0}` is generic; write its types, as in `{0}[{1}]`", p.text(), names.join(", "));
+                    self.error("E0250", p.span, m);
+                    return Type::Error;
+                }
                 match self.items.resolve(module, &p.segments) {
                     Ok(Some(SymbolKind::Struct(id))) => Type::Struct(id),
                     Ok(Some(SymbolKind::Enum(id))) => Type::Enum(id),
                     Ok(_) => {
-                        self.error("E0211", p.span, format!("unknown type `{}`", p.text()));
+                        let d = Diagnostic::new("E0211", p.span, format!("unknown type `{}`", p.text()));
+                        let d = d.did_you_mean(p.span, self.similar_type(module, p).as_deref());
+                        self.errors.push(d);
                         Type::Error
                     }
                     Err(d) => {
@@ -155,8 +222,8 @@ impl<'a> Checker<'a> {
             }
             ast::TypeExpr::Vec { elem, span } => {
                 let elem = self.resolve_type(module, elem);
-                if !matches!(elem, Type::Int | Type::Float | Type::Bool | Type::Str | Type::Error) {
-                    self.error("E0260", *span, "vec elements must be int, float, bool or str");
+                if elem.is_heap() {
+                    self.error("E0260", *span, "a `vec` cannot hold `vec` or `text` yet");
                     return Type::Error;
                 }
                 Type::Vec(Box::new(elem))
@@ -317,6 +384,8 @@ impl<'a> Checker<'a> {
         let (module, name, item) = (decl.module.clone(), decl.name.clone(), decl.item);
         let ast::ItemKind::Function(f) = &item.kind else { unreachable!("function table holds functions") };
         self.module = module;
+        self.function.clone_from(&name);
+        self.declared_at.clear();
         self.locals = Vec::new();
         self.scopes = vec![HashMap::new()];
         self.loops = Vec::new();
@@ -326,7 +395,10 @@ impl<'a> Checker<'a> {
             if self.lookup(&p.name.name).is_some() {
                 self.error("E0202", p.name.span, format!("duplicate parameter `{}`", p.name.name));
             }
-            self.declare(&p.name, ty, kind);
+            let id = self.declare(&p.name, ty, kind);
+            if let ast::TypeExpr::Ref { span, .. } = &p.ty {
+                self.declared_at.insert(id, *span);
+            }
         }
         let ret = self.ret.clone();
         let body = self.block(&f.body, Some(&ret));
@@ -402,6 +474,7 @@ impl<'a> Checker<'a> {
                 }
                 let kind = if *mutable { LocalKind::Var } else { LocalKind::Let };
                 let id = self.declare(name, ty, kind);
+                self.declared_at.insert(id, Span { end: s.span.start + 3, ..s.span });
                 (Stmt::Let(id, init), never)
             }
             ast::StmtKind::Assign { target, op, value } => {
@@ -457,8 +530,9 @@ impl<'a> Checker<'a> {
                 let body = self.block(body, Some(&Type::Unit));
                 self.loops.pop();
                 self.scopes.pop();
-                (Stmt::For { var, start, end, inclusive: *inclusive, body }, false)
+                (Stmt::For { var, start, end, inclusive: *inclusive, body, each: None }, false)
             }
+            ast::StmtKind::ForEach { var, iter, body } => (self.for_each(var, iter, body), false),
             ast::StmtKind::Break | ast::StmtKind::Continue => {
                 let is_break = matches!(s.kind, ast::StmtKind::Break);
                 match self.loops.last_mut() {
@@ -484,11 +558,16 @@ impl<'a> Checker<'a> {
             Some(id) => {
                 let local = &self.locals[id];
                 if !matches!(local.kind, LocalKind::Var | LocalKind::Ref { mutable: true }) {
-                    let note = match local.kind {
-                        LocalKind::Ref { .. } => "declare the parameter as `&mut` to allow changes",
-                        _ => "declare it with `var` to allow changes",
+                    let d = Diagnostic::new("E0219", place.span, format!("cannot {action} immutable `{}`", local.name));
+                    let d = match (local.kind, self.declared_at.get(&id)) {
+                        (LocalKind::Ref { .. }, Some(&and)) => {
+                            let after = Span { start: and.start + 1, end: and.start + 1, ..and };
+                            d.with_fix("declare the parameter as `&mut` to allow changes", vec![(after, "mut ".into())])
+                        }
+                        (LocalKind::Ref { .. }, None) => d.with_note("an element of a list being looped over cannot be changed"),
+                        (_, Some(&at)) => d.with_fix("declare it with `var` to allow changes", vec![(at, "var".into())]),
+                        (_, None) => d.with_note("copy it into a `var` first to allow changes"),
                     };
-                    let d = Diagnostic::new("E0219", place.span, format!("cannot {action} immutable `{}`", local.name)).with_note(note);
                     self.errors.push(d);
                 }
             }
@@ -502,18 +581,17 @@ impl<'a> Checker<'a> {
 
     /// Check an expression whose value is consumed.
     fn value(&mut self, e: &ast::Expr, expected: Option<&Type>) -> Expr {
-        let mut out = self.expr(e, expected);
+        let out = self.expr(e, expected);
+        self.consume(out)
+    }
+
+    fn consume(&mut self, mut out: Expr) -> Expr {
         if self.program.is_move(&out.ty) && is_place(&out) {
             match out.kind {
                 ExprKind::Local(id) if !matches!(self.locals[id].kind, LocalKind::Ref { .. }) => out.kind = ExprKind::Move(id),
                 _ => {
-                    let d = Diagnostic::new(
-                        "E0301",
-                        e.span,
-                        format!("cannot move a `{}` out of a borrow, field or element", self.name(&out.ty)),
-                    )
-                    .with_note("use `clone(..)` to copy it");
-                    self.errors.push(d);
+                    let m = format!("cannot move a `{}` out of a borrow, field or element", self.name(&out.ty));
+                    self.errors.push(wrap(Diagnostic::new("E0301", out.span, m), "copy it with `clone`", "clone"));
                 }
             }
         }
@@ -543,8 +621,15 @@ impl<'a> Checker<'a> {
             },
             ast::ExprKind::Float(v) => done(Type::Float, ExprKind::Float(*v)),
             ast::ExprKind::Bool(v) => done(Type::Bool, ExprKind::Bool(*v)),
-            ast::ExprKind::Str(v) => done(Type::Str, ExprKind::Str(v.clone())),
-            ast::ExprKind::Path(p) => self.path(p),
+            ast::ExprKind::Str(v) => {
+                let literal = done(Type::Str, ExprKind::Str(v.clone()));
+                match expected {
+                    Some(Type::Text) => done(Type::Text, ExprKind::Builtin(Builtin::TextNew, vec![literal])),
+                    _ => literal,
+                }
+            }
+            ast::ExprKind::Template(parts) => self.template(parts, span),
+            ast::ExprKind::Path(p) => self.path(p, expected),
             ast::ExprKind::Unary(op, inner) => {
                 if let (UnOp::Neg, ast::ExprKind::Int(v)) = (op, &inner.kind) {
                     return match 0i64.checked_sub_unsigned(*v) {
@@ -566,18 +651,21 @@ impl<'a> Checker<'a> {
             }
             ast::ExprKind::Binary(op, l, r) => self.binary(*op, l, r, span),
             ast::ExprKind::Call { callee, type_args, args } => {
-                if !type_args.is_empty() {
-                    return self.error("E0250", span, "type arguments require a generic function");
-                }
-                self.call(callee, args, expected, span)
+                self.call(callee, type_args, args, expected, span)
+            }
+            ast::ExprKind::Method { receiver, name, args, target } => {
+                self.method(receiver, name, args, target.as_ref(), expected, span)
             }
             ast::ExprKind::Struct { path, type_args, fields } => {
                 if !type_args.is_empty() {
-                    return self.error("E0250", span, "type arguments require a generic struct");
+                    return self.error("E0250", span, "a generic struct needs all or none of its type arguments");
                 }
-                self.struct_lit(path, fields, span)
+                self.struct_lit(path, fields, expected, span)
             }
             ast::ExprKind::Array(elems) => {
+                if let Some(Type::Vec(elem)) = expected {
+                    return self.vec_literal(elem, elems, span);
+                }
                 let mut elem_ty = match expected {
                     Some(Type::Array(t, _)) => Some((**t).clone()),
                     _ => None,
@@ -605,6 +693,9 @@ impl<'a> Checker<'a> {
                 done(ty, ExprKind::Array(out))
             }
             ast::ExprKind::Repeat { value, len } => {
+                if let Some(Type::Vec(elem)) = expected {
+                    return self.vec_repeat(elem, value, len, span);
+                }
                 let elem_ty = match expected {
                     Some(Type::Array(t, _)) => Some((**t).clone()),
                     _ => None,
@@ -633,7 +724,9 @@ impl<'a> Checker<'a> {
                         Some(f) => done(f.ty.clone(), ExprKind::Field(Box::new(base.clone()), f.offset)),
                         None => {
                             let m = format!("`{}` has no field `{}`", self.name(&base.ty), field.name);
-                            self.error("E0224", field.span, m)
+                            let fields = self.program.structs[*id].fields.iter().map(|f| f.name.as_str());
+                            let d = Diagnostic::new("E0224", field.span, m).did_you_mean(field.span, closest(&field.name, fields));
+                            self.report(d)
                         }
                     },
                     Type::Error => done(Type::Error, ExprKind::Unit),
@@ -648,6 +741,14 @@ impl<'a> Checker<'a> {
                 let index = self.expr(index, Some(&Type::Int));
                 self.expect_type(&Type::Int, &index.ty, index.span);
                 match &base.ty {
+                    Type::Vec(elem) => {
+                        let elem = (**elem).clone();
+                        self.with_owner(base, elem, |_, base, ty| Expr {
+                            ty,
+                            span,
+                            kind: ExprKind::Index(Box::new(base), Box::new(index)),
+                        })
+                    }
                     Type::Array(elem, _) => done((**elem).clone(), ExprKind::Index(Box::new(base.clone()), Box::new(index))),
                     Type::Error => done(Type::Error, ExprKind::Unit),
                     other => {
@@ -695,7 +796,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn path(&mut self, p: &ast::Path) -> Expr {
+    fn path(&mut self, p: &ast::Path, expected: Option<&Type>) -> Expr {
         let span = p.span;
         if let [only] = p.segments.as_slice() {
             if let Some(id) = self.lookup(&only.name) {
@@ -718,22 +819,38 @@ impl<'a> Checker<'a> {
                 Err(d) => self.report(d),
             },
             Ok(Some(_)) => self.error("E0226", span, format!("`{}` is not a value", p.text())),
-            Ok(None) => match self.variant(p) {
+            Ok(None) => match self.variant(p, expected) {
                 Some((id, tag)) => {
                     if !self.program.enums[id].variants[tag].fields.is_empty() {
                         return self.error("E0227", span, format!("`{}` needs arguments", p.text()));
                     }
                     Expr { ty: Type::Enum(id), span, kind: ExprKind::Variant(tag, Vec::new()) }
                 }
-                None => self.error("E0228", span, format!("cannot find `{}`", p.text())),
+                None => {
+                    if let Some(id) = self.generic_enum(p) {
+                        return self.infer_variant(id, p, &[], expected, span);
+                    }
+                    let d = Diagnostic::new("E0228", span, format!("cannot find `{}`", p.text()));
+                    let d = d.did_you_mean(span, self.similar_value(p).as_deref());
+                    self.report(d)
+                }
             },
             Err(d) => self.report(d),
         }
     }
 
-    /// Resolve `Enum::Variant`.
-    fn variant(&mut self, p: &ast::Path) -> Option<(usize, usize)> {
+    /// Resolve `Enum::Variant`. If the enum is generic, `expected` may say
+    /// which instance is meant.
+    fn variant(&mut self, p: &ast::Path, expected: Option<&Type>) -> Option<(usize, usize)> {
         let (last, prefix) = p.segments.split_last()?;
+        if let Some(id) = self.generic_enum(p) {
+            let Some(Type::Enum(instance)) = expected.filter(|t| self.instance(t).is_some_and(|(name, _)| *name == self.templates.enums[id].name))
+            else {
+                return None;
+            };
+            let tag = self.program.enums[*instance].variants.iter().position(|v| v.name == last.name)?;
+            return Some((*instance, tag));
+        }
         match self.items.resolve(&self.module, prefix) {
             Ok(Some(SymbolKind::Enum(id))) => {
                 let tag = self.program.enums[id].variants.iter().position(|v| v.name == last.name)?;
@@ -749,7 +866,15 @@ impl<'a> Checker<'a> {
 
     fn binary(&mut self, op: BinOp, l: &ast::Expr, r: &ast::Expr, span: Span) -> Expr {
         let l = self.expr(l, None);
-        let r = self.expr(r, Some(&l.ty));
+        let r = self.expr(r, Some(&l.ty).filter(|t| **t != Type::Text));
+        self.apply(op, l, r, span)
+    }
+
+    /// Apply an operator to checked operands.
+    fn apply(&mut self, op: BinOp, l: Expr, r: Expr, span: Span) -> Expr {
+        if matches!(op, BinOp::Eq | BinOp::Ne) && (l.ty == Type::Text || r.ty == Type::Text) {
+            return self.text_equal(op, l, r, span);
+        }
         let operand = if matches!(l.ty, Type::Never | Type::Error) { r.ty.clone() } else { l.ty.clone() };
         self.expect_type(&operand, &r.ty, r.span);
         let numeric = matches!(operand, Type::Int | Type::Float);
@@ -765,7 +890,11 @@ impl<'a> Checker<'a> {
         };
         if !ok && !matches!(operand, Type::Error | Type::Never) {
             let m = format!("operator is not defined for `{}`", self.name(&operand));
-            return self.error("E0217", span, m);
+            let d = Diagnostic::new("E0217", span, m);
+            return self.report(match operand {
+                Type::Str | Type::Text if op == BinOp::Add => d.with_note("join text by putting values inside a string: `\"{a}{b}\"`"),
+                _ => d,
+            });
         }
         Expr { ty: result, span, kind: ExprKind::Binary(op, Box::new(l), Box::new(r)) }
     }
@@ -790,28 +919,32 @@ impl<'a> Checker<'a> {
             return self.heap_builtin(b, name, args, expected, span);
         }
         if args.len() != 1 {
-            return self.error("E0229", span, format!("`{name}` takes exactly one argument"));
+            let d = Diagnostic::new("E0229", span, format!("`{name}` takes exactly one argument"));
+            return self.report(match b {
+                Builtin::Print | Builtin::Write => d.with_note("put several values inside one string: `print(\"{a} {b}\")`"),
+                _ => d,
+            });
+        }
+        if matches!(b, Builtin::Print | Builtin::Write) {
+            return self.print(b, &args[0], span);
+        }
+        if b == Builtin::Assert {
+            return self.assert(&args[0], span);
         }
         let want = match b {
             Builtin::Panic => Some(&Type::Str),
-            Builtin::Assert => Some(&Type::Bool),
             Builtin::ToFloat => Some(&Type::Int),
             Builtin::ToInt => Some(&Type::Float),
             Builtin::Clone => expected,
             _ => None,
         };
         let arg = self.expr(&args[0], want);
-        if arg.ty.is_heap() && !matches!(arg.kind, ExprKind::Local(_)) {
-            return self.error("E0260", arg.span, "heap operations require a named local or borrowed parameter");
-        }
+        self.unary_builtin(b, arg, span)
+    }
+
+    /// A builtin with one argument that has already been checked.
+    fn unary_builtin(&mut self, b: Builtin, arg: Expr, span: Span) -> Expr {
         let ty = match b {
-            Builtin::Print | Builtin::Write => {
-                if !matches!(arg.ty, Type::Int | Type::Float | Type::Bool | Type::Str | Type::Text | Type::Error | Type::Never) {
-                    let m = format!("cannot print a value of type `{}`", self.name(&arg.ty));
-                    self.error("E0230", arg.span, m);
-                }
-                Type::Unit
-            }
             Builtin::Len => {
                 if !matches!(arg.ty, Type::Str | Type::Array(..) | Type::Vec(_) | Type::Text | Type::Error) {
                     let m = format!("`len` needs an array or `str`, found `{}`", self.name(&arg.ty));
@@ -820,55 +953,65 @@ impl<'a> Checker<'a> {
                 Type::Int
             }
             Builtin::Clone => arg.ty.clone(),
-            Builtin::ToFloat | Builtin::ToInt | Builtin::Panic | Builtin::Assert => {
-                let want = want.cloned().unwrap_or(Type::Error);
+            Builtin::Panic if arg.ty == Type::Text => Type::Never,
+            _ => {
+                let (want, ty) = match b {
+                    Builtin::ToFloat => (Type::Int, Type::Float),
+                    Builtin::ToInt => (Type::Float, Type::Int),
+                    Builtin::Sqrt => (Type::Float, Type::Float),
+                    _ => (Type::Str, Type::Never),
+                };
                 self.expect_type(&want, &arg.ty, arg.span);
-                match b {
-                    Builtin::ToFloat => Type::Float,
-                    Builtin::ToInt => Type::Int,
-                    Builtin::Panic => Type::Never,
-                    _ => Type::Unit,
-                }
+                ty
             }
-            _ => unreachable!("heap builtins dispatched separately"),
         };
-        Expr { ty, span, kind: ExprKind::Builtin(b, vec![arg]) }
+        self.with_owner(arg, ty, |_, arg, ty| Expr { ty, span, kind: ExprKind::Builtin(b, vec![arg]) })
     }
 
-    // Heap receivers must be stable named slots, never raw addresses into a
-    // vector. Evaluate scalar operands before reading the handle, so an operand
-    // may not leave a stale pointer after a reallocation or owner move.
+    /// Builtins on `vec` and `text`, called as functions.
     fn heap_builtin(&mut self, b: Builtin, name: &str, args: &[ast::Expr], expected: Option<&Type>, span: Span) -> Expr {
-        use Builtin::*;
         let arity = match b {
-            VecNew | HeapBytes => 0,
-            TextNew | VecPop | HeapClear | HeapCapacity => 1,
-            VecPush | VecGet | HeapReserve | TextAppend | TextAppendText | TextEq => 2,
-            VecSet => 3,
-            _ => unreachable!(),
+            Builtin::VecNew | Builtin::HeapBytes => 0,
+            Builtin::TextNew => 1,
+            _ => 1 + operand_count(b),
         };
         if args.len() != arity {
             return self.error("E0229", span, format!("`{name}` takes {arity} argument(s), found {}", args.len()));
         }
-        if b == VecNew {
-            let Some(ty @ Type::Vec(_)) = expected else {
-                return self.error("E0260", span, "vec_new() needs a declared vec[T] type");
-            };
-            return Expr { ty: ty.clone(), span, kind: ExprKind::Builtin(b, Vec::new()) };
+        match b {
+            Builtin::VecNew => match expected {
+                Some(ty @ Type::Vec(_)) => Expr { ty: ty.clone(), span, kind: ExprKind::Builtin(b, Vec::new()) },
+                _ => self.error("E0260", span, "vec_new() needs a declared vec[T] type"),
+            },
+            Builtin::HeapBytes => Expr { ty: Type::Int, span, kind: ExprKind::Builtin(b, Vec::new()) },
+            Builtin::TextNew => {
+                let arg = self.expr(&args[0], Some(&Type::Str));
+                if arg.ty == Type::Text {
+                    return self.consume(arg);
+                }
+                self.expect_type(&Type::Str, &arg.ty, arg.span);
+                Expr { ty: Type::Text, span, kind: ExprKind::Builtin(b, vec![arg]) }
+            }
+            _ => {
+                let receiver = self.expr(&args[0], None);
+                self.heap_operation(b, receiver, &args[1..], span)
+            }
         }
-        if b == HeapBytes {
-            return Expr { ty: Type::Int, span, kind: ExprKind::Builtin(b, Vec::new()) };
+    }
+
+    /// Heap receivers must be stable named slots, never raw addresses into a
+    /// vector. Operands are evaluated before the handle is read, so they
+    /// cannot leave a stale pointer after a reallocation or owner move.
+    fn heap_operation(&mut self, b: Builtin, receiver: Expr, args: &[ast::Expr], span: Span) -> Expr {
+        use Builtin::*;
+        if matches!(receiver.ty, Type::Error | Type::Never) {
+            return Expr { ty: Type::Error, ..receiver };
         }
-        if b == TextNew {
-            let arg = self.expr(&args[0], Some(&Type::Str));
-            self.expect_type(&Type::Str, &arg.ty, arg.span);
-            return Expr { ty: Type::Text, span, kind: ExprKind::Builtin(b, vec![arg]) };
-        }
-        let receiver = self.expr(&args[0], None);
-        if !receiver.ty.is_heap() || !matches!(receiver.kind, ExprKind::Local(_)) {
+        let mutates = matches!(b, VecPush | VecSet | VecPop | HeapReserve | HeapClear | TextAppend | TextAppendText);
+        if !receiver.ty.is_heap() || (mutates && !matches!(receiver.kind, ExprKind::Local(_))) {
             return self.error("E0260", receiver.span, "heap operation needs a named vector or text owner");
         }
-        if matches!(b, VecPush | VecSet | VecPop | HeapReserve | HeapClear | TextAppend | TextAppendText) {
+        if mutates {
             self.require_mutable(&receiver, "mutate");
         }
         let elem = match &receiver.ty {
@@ -881,32 +1024,44 @@ impl<'a> Checker<'a> {
         if matches!(b, TextAppend | TextAppendText | TextEq) && receiver.ty != Type::Text {
             return self.error("E0260", receiver.span, "text operation needs text");
         }
+        match b {
+            TextAppend | TextAppendText => return self.append(receiver, &args[0], span),
+            TextEq => {
+                let other = self.expr(&args[0], None);
+                return self.text_equal(BinOp::Eq, receiver, other, span);
+            }
+            _ => {}
+        }
         let mut operands = Vec::new();
-        for (i, arg) in args.iter().enumerate().skip(1) {
+        for (i, arg) in args.iter().enumerate() {
             let want = match (b, i) {
-                (VecPush, _) | (VecSet, 2) => elem.clone().unwrap_or(Type::Error),
-                (TextAppend | TextEq, _) => Type::Str,
-                (TextAppendText, _) => Type::Text,
+                (VecPush, _) | (VecSet, 1) => elem.clone().unwrap_or(Type::Error),
                 _ => Type::Int,
             };
-            let checked = self.expr(arg, Some(&want));
+            let checked = self.value(arg, Some(&want));
             self.expect_type(&want, &checked.ty, checked.span);
-            if want.is_heap() && !matches!(checked.kind, ExprKind::Local(_)) {
-                return self.error("E0260", checked.span, "text source must be a named owner");
-            }
             operands.push(checked);
         }
         let ty = match b {
             VecGet | VecPop => elem.unwrap_or(Type::Error),
             HeapCapacity => Type::Int,
-            TextEq => Type::Bool,
             _ => Type::Unit,
         };
-        operands.push(receiver);
-        Expr { ty, span, kind: ExprKind::Builtin(b, operands) }
+        self.with_owner(receiver, ty, |c, receiver, ty| {
+            // Like `v[i]`: a struct stays in the vector until it is cloned.
+            let kind = match operands.pop() {
+                Some(index) if b == VecGet && c.program.is_aggregate(&ty) => ExprKind::Index(Box::new(receiver), Box::new(index)),
+                last => {
+                    operands.extend(last);
+                    operands.push(receiver);
+                    ExprKind::Builtin(b, operands)
+                }
+            };
+            Expr { ty, span, kind }
+        })
     }
 
-    fn call(&mut self, callee: &ast::Path, args: &[ast::Expr], expected: Option<&Type>, span: Span) -> Expr {
+    fn call(&mut self, callee: &ast::Path, type_args: &[ast::TypeExpr], args: &[ast::Expr], expected: Option<&Type>, span: Span) -> Expr {
         if let [only] = callee.segments.as_slice() {
             let builtin = match only.name.as_str() {
                 "print" => Some(Builtin::Print),
@@ -932,35 +1087,31 @@ impl<'a> Checker<'a> {
                 "text_eq" => Some(Builtin::TextEq),
                 _ => None,
             };
-            if let Some(b) = builtin {
+            if let Some(b) = builtin.filter(|_| type_args.is_empty()) {
                 return self.builtin(b, &only.name, args, expected, span);
             }
         }
-        match self.items.resolve(&self.module, &callee.segments) {
-            Ok(Some(SymbolKind::Function(id))) => {
-                let params = self.signatures[id].params.clone();
-                let ret = self.signatures[id].ret.clone();
-                if params.len() != args.len() {
-                    let m = format!("`{}` takes {} argument(s), found {}", callee.text(), params.len(), args.len());
-                    return self.error("E0229", span, m);
-                }
-                let mut out = Vec::new();
-                for (a, (ty, kind)) in args.iter().zip(params) {
-                    out.push(match kind {
-                        LocalKind::Ref { mutable } => self.ref_arg(a, &ty, mutable),
-                        _ => {
-                            let v = self.value(a, Some(&ty));
-                            self.expect_type(&ty, &v.ty, v.span);
-                            Arg::Value(v)
-                        }
-                    });
-                }
-                Expr { ty: ret, span, kind: ExprKind::Call(id, out) }
+        match self.generic_function(callee) {
+            Ok(Some(id)) => {
+                let module = self.module.clone();
+                let given = type_args.iter().map(|t| self.resolve_type(&module, t)).collect();
+                return self.infer_call(id, given, None, args, expected, (callee.span, span));
             }
+            Ok(None) if !type_args.is_empty() => return self.error("E0250", span, "type arguments require a generic function"),
+            Ok(None) => {}
+            Err(d) => return self.report(d),
+        }
+        match self.items.resolve(&self.module, &callee.segments) {
+            Ok(Some(SymbolKind::Function(id))) => self.invoke(id, &callee.text(), None, args, span),
             Ok(Some(_)) => self.error("E0231", callee.span, format!("`{}` is not a function", callee.text())),
             Ok(None) => {
-                let Some((id, tag)) = self.variant(callee) else {
-                    return self.error("E0228", callee.span, format!("cannot find function `{}`", callee.text()));
+                let Some((id, tag)) = self.variant(callee, expected) else {
+                    if let Some(id) = self.generic_enum(callee) {
+                        return self.infer_variant(id, callee, args, expected, span);
+                    }
+                    let d = Diagnostic::new("E0228", callee.span, format!("cannot find function `{}`", callee.text()));
+                    let d = d.did_you_mean(callee.span, self.similar_value(callee).as_deref());
+                    return self.report(d);
                 };
                 let fields = self.program.enums[id].variants[tag].fields.clone();
                 if fields.len() != args.len() {
@@ -979,30 +1130,84 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Call function `id`. A method call passes its receiver separately.
+    fn invoke(&mut self, id: usize, name: &str, receiver: Option<Expr>, args: &[ast::Expr], span: Span) -> Expr {
+        let params = self.signatures[id].params.clone();
+        let ret = self.signatures[id].ret.clone();
+        let implied = usize::from(receiver.is_some());
+        if params.len() != args.len() + implied {
+            let m = format!("`{name}` takes {} argument(s), found {}", params.len() - implied, args.len());
+            let at = self.items.functions[id].item.name.span;
+            let d = Diagnostic::new("E0229", span, m).with_related(at, "declared here");
+            return self.report(d);
+        }
+        let mut params = params.into_iter();
+        let mut out = Vec::new();
+        if let (Some(place), Some((ty, kind))) = (receiver, params.clone().next()) {
+            params.next();
+            out.push(match kind {
+                LocalKind::Ref { mutable } => self.borrow(place, &ty, mutable),
+                _ => {
+                    let v = self.consume(place);
+                    self.expect_type(&ty, &v.ty, v.span);
+                    Arg::Value(v)
+                }
+            });
+        }
+        for (a, (ty, kind)) in args.iter().zip(params) {
+            out.push(match kind {
+                LocalKind::Ref { mutable } => self.ref_arg(a, &ty, mutable),
+                _ => {
+                    let v = self.value(a, Some(&ty));
+                    self.expect_type(&ty, &v.ty, v.span);
+                    Arg::Value(v)
+                }
+            });
+        }
+        Expr { ty: ret, span, kind: ExprKind::Call(id, out) }
+    }
+
     fn ref_arg(&mut self, a: &ast::Expr, ty: &Type, mutable: bool) -> Arg {
         let (inner, explicit) = match &a.kind {
             ast::ExprKind::Borrow { mutable: m, expr } => (expr.as_ref(), Some(*m)),
             _ => (a, None),
         };
         let place = self.expr(inner, Some(ty));
-        self.expect_type(ty, &place.ty, place.span);
         if place.ty != Type::Error {
+            let before = |text: &str| vec![(Span { end: a.span.start, ..a.span }, text.to_string())];
             match explicit {
                 Some(m) if mutable && !m => {
-                    self.error("E0232", a.span, "this parameter needs `&mut`");
+                    let and = Span { end: a.span.start + 1, ..a.span };
+                    let d = Diagnostic::new("E0232", a.span, "this parameter needs `&mut`");
+                    self.errors.push(d.with_fix("borrow it with `&mut`", vec![(and, "&mut ".into())]));
                 }
                 Some(_) => {}
                 // A reference parameter can be passed on without `&`.
+                // So can a temporary, which lives until the call returns.
+                None if !mutable && !is_place(&place) => {}
                 None => {
                     let is_ref = matches!(place.kind, ExprKind::Local(id) if matches!(self.locals[id].kind, LocalKind::Ref { .. }));
                     if !is_ref {
-                        let m = if mutable { "pass a mutable borrow: `&mut ..`" } else { "pass a borrow: `&..`" };
-                        self.error("E0232", a.span, m);
+                        let (m, and) =
+                            if mutable { ("pass a mutable borrow: `&mut ..`", "&mut ") } else { ("pass a borrow: `&..`", "&") };
+                        let fix = format!("borrow it with `{}`", and.trim_end());
+                        self.errors.push(Diagnostic::new("E0232", a.span, m).with_fix(fix, before(and)));
                     }
                 }
             }
-            if !is_place(&place) {
-                self.error("E0220", place.span, "cannot borrow a temporary value");
+        }
+        self.borrow(place, ty, mutable)
+    }
+
+    fn borrow(&mut self, place: Expr, ty: &Type, mutable: bool) -> Arg {
+        self.expect_type(ty, &place.ty, place.span);
+        if place.ty != Type::Error {
+            if matches!(&place.kind, ExprKind::Index(base, _) if base.ty == Type::Vec(Box::new(Type::Bool))) {
+                self.error("E0260", place.span, "an element of a `vec[bool]` cannot be borrowed; copy it into a variable");
+            } else if !is_place(&place) {
+                if mutable {
+                    self.error("E0220", place.span, "cannot change a temporary value");
+                }
             } else if mutable {
                 self.require_mutable(&place, "mutably borrow");
             }
@@ -1010,10 +1215,21 @@ impl<'a> Checker<'a> {
         Arg::Ref { mutable, place }
     }
 
-    fn struct_lit(&mut self, path: &ast::Path, fields: &[(ast::Ident, ast::Expr)], span: Span) -> Expr {
+    fn struct_lit(&mut self, path: &ast::Path, fields: &[(ast::Ident, ast::Expr)], expected: Option<&Type>, span: Span) -> Expr {
         let id = match self.items.resolve(&self.module, &path.segments) {
             Ok(Some(SymbolKind::Struct(id))) => id,
-            Ok(_) => return self.error("E0211", path.span, format!("`{}` is not a struct", path.text())),
+            Ok(_) => match self.generic_struct(path) {
+                Some(template) => match self.infer_struct(template, path, fields, expected, span) {
+                    Ok(id) => id,
+                    Err(e) => return e,
+                },
+                None => {
+                    let d = Diagnostic::new("E0211", path.span, format!("`{}` is not a struct", path.text()));
+                    let module = self.module.clone();
+                    let d = d.did_you_mean(path.span, self.similar_type(&module, path).as_deref());
+                    return self.report(d);
+                }
+            },
             Err(d) => return self.report(d),
         };
         let defs = self.program.structs[id].fields.clone();
@@ -1031,14 +1247,29 @@ impl<'a> Checker<'a> {
                     out.push((f.offset, v));
                 }
                 None => {
-                    self.error("E0224", name.span, format!("`{}` has no field `{}`", path.text(), name.name));
+                    self.unknown_field(path, name, fields, defs.iter().map(|f| f.name.as_str()));
                 }
             }
         }
-        if let Some(missing) = defs.iter().find(|f| !given.contains(&f.name)) {
-            self.error("E0233", span, format!("missing field `{}`", missing.name));
+        let missing: Vec<_> = defs.iter().filter(|f| !given.contains(&f.name)).map(|f| format!("`{}`", f.name)).collect();
+        let misspelled = fields.iter().any(|(n, _)| !defs.iter().any(|f| f.name == n.name));
+        if !missing.is_empty() && !misspelled {
+            let s = if missing.len() == 1 { "" } else { "s" };
+            self.error("E0233", span, format!("missing field{s} {}", missing.join(", ")));
         }
         Expr { ty: Type::Struct(id), span, kind: ExprKind::StructLit(out) }
+    }
+
+    fn unknown_field<'n>(
+        &mut self,
+        path: &ast::Path,
+        name: &ast::Ident,
+        given: &[(ast::Ident, ast::Expr)],
+        declared: impl Iterator<Item = &'n str>,
+    ) {
+        let unset = declared.filter(|f| !given.iter().any(|(n, _)| n.name == *f));
+        let d = Diagnostic::new("E0224", name.span, format!("`{}` has no field `{}`", path.text(), name.name));
+        self.errors.push(d.did_you_mean(name.span, closest(&name.name, unset)));
     }
 
     fn match_expr(&mut self, scrutinee: &ast::Expr, arms: &[ast::Arm], expected: Option<&Type>, span: Span) -> Expr {
@@ -1148,7 +1379,7 @@ impl<'a> Checker<'a> {
                     self.error("E0250", p.span, "type arguments require a generic enum");
                     return Pattern::Any;
                 }
-                let Some((id, tag)) = self.variant(path) else { return mismatch(self) };
+                let Some((id, tag)) = self.variant(path, Some(ty)) else { return mismatch(self) };
                 if *ty != Type::Enum(id) {
                     return mismatch(self);
                 }

@@ -1,0 +1,6 @@
+// expect: vector index out of bounds
+struct P { x: int }
+fn main() {
+    let v: vec[P] = [P { x: 1 }]
+    print(v[1].x)
+}

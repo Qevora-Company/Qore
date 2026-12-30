@@ -1,0 +1,5 @@
+// expect: E0303
+fn eat(v: vec[int]) { }
+fn main() { let v: vec[int] = [1]
+ for x in v { eat(v)
+ break } }

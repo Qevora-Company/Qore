@@ -1,0 +1,5 @@
+// expect: no user 7
+fn main() {
+    let id = 7
+    panic("no user {id}")
+}

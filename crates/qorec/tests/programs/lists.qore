@@ -1,0 +1,103 @@
+struct Particle { x: float, v: [float; 2], alive: bool }
+
+enum Job { Wait(int), Say(str), Stop }
+
+struct Marker { }
+
+impl Particle {
+    fn step(&mut self) { self.x += self.v[0] }
+}
+
+fn total(list: &vec[Particle]) -> float {
+    var sum = 0.0
+    for p in list { sum += p.x }
+    sum
+}
+
+fn double(n: &mut int) { n *= 2 }
+
+fn clear_all(list: &mut vec[Particle]) {
+    for i in 0..list.len() { list[i].x = 0.0 }
+}
+
+fn squares(n: int) -> vec[int] {
+    var out: vec[int] = []
+    for i in 0..n { out.push(i * i) }
+    out
+}
+
+fn index(calls: &mut int) -> int {
+    calls += 1
+    1
+}
+
+fn work() {
+    var ps: vec[Particle] = []
+    for i in 0..100 { ps.push(Particle { x: float(i), v: [0.5, 0.0], alive: i % 2 == 0 }) }
+    for i in 0..ps.len() { ps[i].step() }
+    print(total(&ps))
+    ps[3] = Particle { x: -1.0, v: [9.0, 8.0], alive: true }
+    print(ps[3].v[1])
+    print(ps[3].alive && !ps[1].alive)
+    let last = ps.pop()
+    print(last.x)
+    ps.set(0, clone(ps[3]))
+    print(ps[0].x + ps.get(3).x)
+    clear_all(&mut ps)
+    print(total(&ps))
+
+    var numbers = squares(5)
+    numbers[2] += 10
+    double(&mut numbers[3])
+    for n in numbers { write("{n} ") }
+    print("")
+    var flags: vec[bool] = [false; 3]
+    flags[1] = true
+    for f in flags { write("{f} ") }
+    print("")
+
+    let jobs: vec[Job] = [Job::Wait(2), Job::Say("hi"), Job::Stop]
+    for job in jobs {
+        match clone(job) {
+            Job::Wait(n) => print(n)
+            Job::Say(s) => print(s)
+            Job::Stop => print("stop")
+        }
+    }
+
+    // Copies are independent, and temporaries are freed.
+    var copy = ps.clone()
+    copy[0].x = 5.0
+    print(copy[0].x > ps[0].x)
+    for n in squares(3) { write(n) }
+    print(squares(4)[3])
+    print(squares(6).len())
+
+    // The place being changed is computed once.
+    var calls = 0
+    numbers[index(&mut calls)] += 5
+    for x in [[1, 2], [3, 4]][index(&mut calls)] { write(x) }
+    print(calls)
+
+    let markers: vec[Marker] = [Marker { }, Marker { }]
+    print(markers.len())
+    let zeros: vec[int] = [0; numbers.len() * 2]
+    print(zeros.len())
+    print(numbers.is_empty())
+
+    // Leaving a loop early drops what it owns.
+    for n in squares(9) {
+        let inner = squares(n)
+        if inner.len() > 10 { break }
+        if n == 1 { continue }
+    }
+    // Growing a list keeps its elements.
+    var big: vec[Particle] = []
+    for i in 0..1000 { big.push(Particle { x: float(i), v: [1.0, 2.0], alive: true }) }
+    print(big[999].x + big[0].v[1])
+}
+
+fn main() {
+    work()
+    print(heap_bytes())
+}

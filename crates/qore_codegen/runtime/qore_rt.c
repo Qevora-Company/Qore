@@ -20,22 +20,53 @@ void qore_print_int(int64_t v, int64_t newline) {
     newline_if(newline);
 }
 
-void qore_print_float(double v, int64_t newline) {
-    char buf[40];
-    if (v != v) {
-        strcpy(buf, "nan");
-    } else if (v - v != 0) {
-        strcpy(buf, v > 0 ? "inf" : "-inf");
+/* Fixed notation of the largest double needs 309 digits before the point. */
+#define FLOAT_BYTES 352
+
+static void special_float(char *buf, double v) {
+    strcpy(buf, v != v ? "nan" : v > 0 ? "inf" : "-inf");
+}
+
+static void format_float(char *buf, double v) {
+    if (v - v != 0) {
+        special_float(buf, v);
     } else {
-        /* Shortest form that reads back as the same value. */
-        for (int precision = 1; precision <= 17; precision++) {
-            snprintf(buf, sizeof buf, "%.*g", precision, v);
+        /* Fewest digits that read back as the same value. */
+        int decimals = 0;
+        while (decimals < 17) {
+            snprintf(buf, FLOAT_BYTES, "%.*e", decimals, v);
             if (strtod(buf, NULL) == v) break;
+            decimals++;
         }
-        if (!strpbrk(buf, ".e")) strcat(buf, ".0");
+        /* Everyday sizes are written without an exponent. */
+        int exponent = atoi(strchr(buf, 'e') + 1);
+        if (exponent >= -5 && exponent < 16) {
+            decimals = decimals > exponent ? decimals - exponent : 0;
+            snprintf(buf, FLOAT_BYTES, "%.*f", decimals, v);
+            if (!decimals) strcat(buf, ".0");
+        }
     }
+}
+
+static void format_fixed(char *buf, double v, int64_t decimals) {
+    if (v - v != 0) {
+        special_float(buf, v);
+    } else {
+        snprintf(buf, FLOAT_BYTES, "%.*f", (int)decimals, v);
+    }
+}
+
+void qore_print_float(double v, int64_t newline) {
+    char buf[FLOAT_BYTES];
+    format_float(buf, v);
     fputs(buf, stdout);
     newline_if(newline);
+}
+
+void qore_print_fixed(double v, int64_t decimals) {
+    char buf[FLOAT_BYTES];
+    format_fixed(buf, v, decimals);
+    fputs(buf, stdout);
 }
 
 void qore_print_bool(int64_t v, int64_t newline) {
@@ -60,6 +91,54 @@ void qore_fill(int64_t *dst, int64_t value, int64_t count) {
     for (int64_t i = 0; i < count; i++) dst[i] = value;
 }
 
+/* Both sides of a failed comparison, shown below the panic message. */
+static struct {
+    enum { NOTE_NONE, NOTE_INT, NOTE_FLOAT, NOTE_BOOL, NOTE_STR } kind;
+    int64_t integer;
+    double real;
+    const char *data;
+    size_t len;
+} notes[2];
+
+void qore_note_int(int64_t v, int64_t side) {
+    notes[side].kind = NOTE_INT;
+    notes[side].integer = v;
+}
+
+void qore_note_float(double v, int64_t side) {
+    notes[side].kind = NOTE_FLOAT;
+    notes[side].real = v;
+}
+
+void qore_note_bool(int64_t v, int64_t side) {
+    notes[side].kind = NOTE_BOOL;
+    notes[side].integer = v;
+}
+
+void qore_note_str(const qore_str *s, int64_t side) {
+    notes[side].kind = NOTE_STR;
+    notes[side].data = s->data;
+    notes[side].len = (size_t)s->len;
+}
+
+static void print_notes(void) {
+    for (int side = 0; side < 2; side++) {
+        char buf[FLOAT_BYTES];
+        if (notes[side].kind == NOTE_NONE) continue;
+        fputs(side ? "  right: " : "  left:  ", stderr);
+        switch (notes[side].kind) {
+        case NOTE_INT: fprintf(stderr, "%lld", (long long)notes[side].integer); break;
+        case NOTE_FLOAT: format_float(buf, notes[side].real); fputs(buf, stderr); break;
+        case NOTE_BOOL: fputs(notes[side].integer ? "true" : "false", stderr); break;
+        default:
+            fputc('"', stderr);
+            if (notes[side].len) fwrite(notes[side].data, 1, notes[side].len, stderr);
+            fputc('"', stderr);
+        }
+        fputc('\n', stderr);
+    }
+}
+
 static void fail(const char *message, size_t len, const qore_str *at) {
     fflush(stdout);
     fputs("qore panic: ", stderr);
@@ -67,6 +146,7 @@ static void fail(const char *message, size_t len, const qore_str *at) {
     fputs(" at ", stderr);
     fwrite(at->data, 1, (size_t)at->len, stderr);
     fputc('\n', stderr);
+    print_notes();
     exit(101);
 }
 
@@ -98,7 +178,8 @@ int main(void) {
 }
 
 /* Scoped heap owners. One element is one byte for text and vec[bool], eight
- * bytes for other vectors. The compiler never exposes interior addresses to Qore expressions.
+ * bytes for other scalars, and the size of the element for structs, arrays
+ * and enums.
  * Accounting includes allocated capacity and headers, not allocator metadata. */
 typedef struct qore_heap {
     size_t len, cap, width;
@@ -213,13 +294,16 @@ static void copy_bytes(unsigned char *dst, const unsigned char *src, size_t n) {
     }
 }
 
-void qore_text_append(qore_heap *h, const qore_str *s, const qore_str *at) {
-    if (s->len > QORE_OBJECT_LIMIT - h->len)
+static void append_chars(qore_heap *h, const char *data, size_t n, const qore_str *at) {
+    if (n > QORE_OBJECT_LIMIT - h->len)
         heap_fail("heap object capacity limit exceeded", at);
-    size_t n = (size_t)s->len;
     reserve_elements(h, h->len + n, at);
-    copy_bytes(h->data + h->len, (const unsigned char *)s->data, n);
+    copy_bytes(h->data + h->len, (const unsigned char *)data, n);
     h->len += n;
+}
+
+void qore_text_append(qore_heap *h, const qore_str *s, const qore_str *at) {
+    append_chars(h, s->data, (size_t)s->len, at);
 }
 
 qore_heap *qore_text_new(const qore_str *s, const qore_str *at) {
@@ -237,6 +321,41 @@ void qore_text_append_text(qore_heap *h, const qore_heap *other, const qore_str 
        after growing the buffer. */
     copy_bytes(h->data + h->len, other->data, n);
     h->len += n;
+}
+
+void qore_text_append_int(qore_heap *h, int64_t v, const qore_str *at) {
+    char buf[24];
+    append_chars(h, buf, (size_t)snprintf(buf, sizeof buf, "%lld", (long long)v), at);
+}
+
+void qore_text_append_float(qore_heap *h, double v, const qore_str *at) {
+    char buf[FLOAT_BYTES];
+    format_float(buf, v);
+    append_chars(h, buf, strlen(buf), at);
+}
+
+void qore_text_append_fixed(qore_heap *h, double v, int64_t decimals, const qore_str *at) {
+    char buf[FLOAT_BYTES];
+    format_fixed(buf, v, decimals);
+    append_chars(h, buf, strlen(buf), at);
+}
+
+void qore_text_append_bool(qore_heap *h, int64_t v, const qore_str *at) {
+    append_chars(h, v ? "true" : "false", v ? 4 : 5, at);
+}
+
+int64_t qore_text_eq_text(const qore_heap *a, const qore_heap *b) {
+    return a->len == b->len && (!a->len || memcmp(a->data, b->data, a->len) == 0);
+}
+
+void qore_note_text(const qore_heap *h, int64_t side) {
+    notes[side].kind = NOTE_STR;
+    notes[side].data = (const char *)h->data;
+    notes[side].len = h->len;
+}
+
+void qore_panic_text(const qore_heap *message, const qore_str *at) {
+    fail(message->len ? (const char *)message->data : "", message->len, at);
 }
 
 int64_t qore_text_eq(const qore_heap *h, const qore_str *s) {

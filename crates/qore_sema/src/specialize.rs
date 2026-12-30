@@ -1,4 +1,4 @@
-//! Explicit generic functions and aggregates lowered to ordinary monomorphic AST items.
+//! Generic functions and aggregates lowered to ordinary monomorphic AST items.
 //! Resolve type arguments in the caller, retain the template's lexical scope,
 //! and check the resulting functions using the ordinary ownership/type checker.
 
@@ -9,7 +9,7 @@ use qore_diag::{Diagnostic, Span};
 use qore_syntax::ast::*;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
-const MAX_INSTANCES: usize = 256;
+const MAX_INSTANCES: usize = 1024;
 const MAX_TYPE_DEPTH: usize = 16;
 const MAX_TYPE_PARAMS: usize = 8;
 const MAX_KEY_BYTES: usize = 4096;
@@ -17,6 +17,22 @@ const MAX_GENERATED_BYTES: usize = 8 * 1024 * 1024;
 
 type R<T> = Result<T, Diagnostic>;
 type Subst = HashMap<String, TypeExpr>;
+
+/// Type arguments worked out by the checker for a use that does not write
+/// them: the function containing the use, the use, and its type arguments.
+pub type Inferred = HashMap<(String, Span), Vec<TypeExpr>>;
+
+/// What a generated item was made from.
+pub struct Instance {
+    /// Qualified name of the generic item.
+    pub template: String,
+    pub args: Vec<TypeExpr>,
+}
+
+pub struct Expansion {
+    pub items: Vec<Item>,
+    pub instances: HashMap<String, Instance>,
+}
 
 fn error(span: Span, message: impl Into<String>) -> Diagnostic {
     Diagnostic::new("E0250", span, message)
@@ -30,7 +46,7 @@ fn params(item: &Item) -> &[Ident] {
     }
 }
 
-fn generic(item: &Item) -> bool {
+pub fn generic(item: &Item) -> bool {
     !params(item).is_empty()
 }
 
@@ -38,7 +54,7 @@ fn contains_templates(items: &[Item]) -> bool {
     items.iter().any(|i| generic(i) || matches!(&i.kind, ItemKind::Module { items: Some(body) } if contains_templates(body)))
 }
 
-pub fn expand(root: &[Item]) -> Result<Option<Vec<Item>>, Vec<Diagnostic>> {
+pub fn expand(root: &[Item], inferred: &Inferred) -> Result<Option<Expansion>, Vec<Diagnostic>> {
     if !contains_templates(root) {
         return Ok(None);
     }
@@ -73,6 +89,9 @@ pub fn expand(root: &[Item]) -> Result<Option<Vec<Item>>, Vec<Diagnostic>> {
         queue: VecDeque::new(),
         generated: BTreeMap::new(),
         generated_bytes: 0,
+        inferred,
+        current: String::new(),
+        instances: HashMap::new(),
     };
     let mut out = root.to_vec();
     expander.rewrite_items("", &mut out).map_err(|d| vec![d])?;
@@ -81,7 +100,7 @@ pub fn expand(root: &[Item]) -> Result<Option<Vec<Item>>, Vec<Diagnostic>> {
         expander.generated.entry(module).or_default().push(item);
     }
     attach("", &mut out, &mut expander.generated);
-    Ok(Some(out))
+    Ok(Some(Expansion { items: out, instances: expander.instances }))
 }
 
 fn attach(module: &str, items: &mut Vec<Item>, generated: &mut BTreeMap<String, Vec<Item>>) {
@@ -97,7 +116,7 @@ fn attach(module: &str, items: &mut Vec<Item>, generated: &mut BTreeMap<String, 
 
 // The empty segment cannot be written by the lexer. Only paths whose original
 // visibility has already been checked are made absolute by this pass.
-fn absolute(module: &str, name: &str, span: Span) -> Path {
+pub fn absolute(module: &str, name: &str, span: Span) -> Path {
     let mut segments = vec![Ident { name: String::new(), span }];
     if !module.is_empty() {
         segments.extend(module.split("::").map(|s| Ident { name: s.to_string(), span }));
@@ -113,9 +132,13 @@ struct Expander<'a> {
     queue: VecDeque<(String, Item, Subst)>,
     generated: BTreeMap<String, Vec<Item>>,
     generated_bytes: usize,
+    inferred: &'a Inferred,
+    /// The function being rewritten.
+    current: String,
+    instances: HashMap<String, Instance>,
 }
 
-impl Expander<'_> {
+impl<'a> Expander<'a> {
     fn rewrite_items(&mut self, module: &str, items: &mut Vec<Item>) -> R<()> {
         items.retain(|i| !generic(i));
         for item in items {
@@ -127,6 +150,7 @@ impl Expander<'_> {
     fn rewrite_item(&mut self, module: &str, item: &mut Item, subst: &Subst) -> R<()> {
         match &mut item.kind {
             ItemKind::Function(f) => {
+                self.current = crate::items::qualify(module, &item.name.name);
                 for p in &mut f.params {
                     self.rewrite_type(module, &mut p.ty, subst)?;
                 }
@@ -243,10 +267,12 @@ impl Expander<'_> {
         }
         let mut bindings = Subst::new();
         let mut keys = Vec::new();
+        let mut concrete = Vec::new();
         for (param, mut ty) in type_params.iter().zip(args) {
             substitute(&mut ty, subst);
             let (ty, key) = self.concrete(module, &ty, depth)?;
-            bindings.insert(param.name.clone(), ty);
+            bindings.insert(param.name.clone(), ty.clone());
+            concrete.push(ty);
             keys.push(key);
         }
         let name = format!("{}[{}]", template.name.name, keys.join(","));
@@ -270,6 +296,8 @@ impl Expander<'_> {
             if self.generated_bytes > MAX_GENERATED_BYTES {
                 return Err(error(span, "generic expansion exceeds source-size budget"));
             }
+            let instance = Instance { template: crate::items::qualify(owner, &template.name.name), args: concrete };
+            self.instances.insert(key.clone(), instance);
             let mut item = template.clone();
             item.name.name = name.clone();
             match &mut item.kind {
@@ -300,12 +328,45 @@ impl Expander<'_> {
         if let Some(SymbolKind::Function(id)) = self.items.resolve(module, &callee.segments)? {
             let decl = &self.items.functions[id];
             let (template, owner) = (decl.item, decl.module.clone());
-            if !generic(template) && type_args.is_empty() {
+            if !self.complete(module, callee.span, params(template).len(), type_args, subst)? {
                 return Ok(());
             }
             *callee = self.instantiate(module, template, &owner, std::mem::take(type_args), subst, 0, callee.span)?.0;
-        } else if !type_args.is_empty() {
-            self.variant_path(module, callee, type_args, subst)?;
+        } else {
+            self.variant(module, callee, type_args, subst)?;
+        }
+        Ok(())
+    }
+
+    fn known(&self, span: Span) -> Option<&'a Vec<TypeExpr>> {
+        if self.inferred.is_empty() {
+            return None;
+        }
+        self.inferred.get(&(self.current.clone(), span))
+    }
+
+    /// Fill in type arguments that the checker worked out. False means that
+    /// there are none, or that the checker has yet to work them out.
+    fn complete(&mut self, module: &str, span: Span, needed: usize, type_args: &mut Vec<TypeExpr>, subst: &Subst) -> R<bool> {
+        if !type_args.is_empty() && type_args.len() >= needed {
+            return Ok(true);
+        }
+        if let Some(args) = self.known(span) {
+            type_args.clone_from(args);
+            return Ok(true);
+        }
+        for t in type_args.iter_mut() {
+            self.rewrite_type(module, t, subst)?;
+        }
+        Ok(false)
+    }
+
+    fn variant(&mut self, module: &str, path: &mut Path, type_args: &mut Vec<TypeExpr>, subst: &Subst) -> R<()> {
+        if let Some(args) = self.known(path.span).filter(|_| type_args.is_empty()) {
+            type_args.clone_from(args);
+        }
+        if !type_args.is_empty() {
+            self.variant_path(module, path, type_args, subst)?;
         }
         Ok(())
     }
@@ -345,6 +406,10 @@ impl Expander<'_> {
                     self.expr(module, end, subst)?;
                     self.block(module, body, subst)?;
                 }
+                StmtKind::ForEach { iter, body, .. } => {
+                    self.expr(module, iter, subst)?;
+                    self.block(module, body, subst)?;
+                }
                 StmtKind::Loop { body } => self.block(module, body, subst)?,
                 StmtKind::Break | StmtKind::Continue | StmtKind::Return(None) => {}
             }
@@ -370,11 +435,35 @@ impl Expander<'_> {
                 self.expr(module, a, subst)?;
                 self.expr(module, b, subst)?;
             }
+            ExprKind::Method { receiver, name, args, target } => {
+                if let Some(type_args) = self.known(name.span) {
+                    // The last type argument names the method itself.
+                    let Some((TypeExpr::Path(method), type_args)) = type_args.split_last() else { unreachable!() };
+                    let (mut method, mut type_args) = (method.clone(), type_args.to_vec());
+                    self.call(module, &mut method, &mut type_args, subst)?;
+                    *target = Some(method);
+                }
+                self.expr(module, receiver, subst)?;
+                for arg in args {
+                    self.expr(module, arg, subst)?;
+                }
+            }
+            ExprKind::Template(parts) => {
+                for part in parts {
+                    if let TemplatePart::Value { expr, .. } = part {
+                        self.expr(module, expr, subst)?;
+                    }
+                }
+            }
+            ExprKind::Path(path) => self.variant(module, path, &mut Vec::new(), subst)?,
             ExprKind::Struct { path, type_args, fields } => {
-                if !type_args.is_empty() {
-                    let Some(SymbolKind::Struct(id)) = self.items.resolve(module, &path.segments)? else {
-                        return Err(error(path.span, "type arguments require a generic struct"));
-                    };
+                let id = match self.items.resolve(module, &path.segments)? {
+                    Some(SymbolKind::Struct(id)) => Some(id),
+                    _ if !type_args.is_empty() => return Err(error(path.span, "type arguments require a generic struct")),
+                    _ => None,
+                };
+                let needed = id.map_or(0, |id| params(self.items.structs[id].item).len());
+                if let (Some(id), true) = (id, self.complete(module, path.span, needed, type_args, subst)?) {
                     let decl = &self.items.structs[id];
                     let (template, owner) = (decl.item, decl.module.clone());
                     *path = self.instantiate(module, template, &owner, std::mem::take(type_args), subst, 0, path.span)?.0;
@@ -403,7 +492,7 @@ impl Expander<'_> {
                 }
             }
             ExprKind::Block(b) => self.block(module, b, subst)?,
-            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Path(_) => {}
+            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Str(_) => {}
         }
         Ok(())
     }

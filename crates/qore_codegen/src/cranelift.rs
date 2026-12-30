@@ -9,7 +9,7 @@ use cranelift_codegen::settings::{self, Configurable};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_module::{default_libcall_names, DataDescription, DataId, FuncId, Linkage, Module};
 use cranelift_object::{ObjectBuilder, ObjectModule};
-use qore_ir::{BinaryOp, Element, Inst, RegType, RuntimeFn, Terminator, UnaryOp};
+use qore_ir::{BinaryOp, Element, Inst, RegType, RuntimeFn, Scalar, Terminator, UnaryOp};
 
 #[derive(Default)]
 pub struct CraneliftBackend;
@@ -35,19 +35,25 @@ mod heap {
     pub const DATA: i32 = 24;
 }
 
-/// Heap memory reachable from generated code. Headers and element buffers are
-/// separate allocations and Qore never exposes addresses into either, so
-/// writing an element cannot change a length, a buffer pointer or a local.
-#[derive(Clone, Copy)]
-enum Region {
-    Header = 1,
-    Elements = 2,
-}
+/// Alias region of heap headers. Qore never exposes their addresses, so no
+/// other write can change a length or a buffer pointer. Elements have no region
+/// of their own, because `&mut list[i]` is an ordinary address.
+const HEADER_REGION: u32 = 1;
 
 fn clif_type(t: RegType) -> types::Type {
     match t {
         RegType::I64 => types::I64,
         RegType::F64 => types::F64,
+    }
+}
+
+/// Bytes from one vector element to the next. An empty struct still takes
+/// space, so that a length never outgrows its buffer.
+fn width(element: Element) -> u32 {
+    match element {
+        Element::Byte => 1,
+        Element::Word => 8,
+        Element::Words(n) => n.max(1) * 8,
     }
 }
 
@@ -57,7 +63,11 @@ struct Runtime {
     print_bool: FuncId,
     print_str: FuncId,
     str_eq: FuncId,
+    print_fixed: FuncId,
     panic: FuncId,
+    panic_text: FuncId,
+    /// Indexed by `Scalar`.
+    notes: [FuncId; 5],
     trap: FuncId,
     copy: FuncId,
     fill: FuncId,
@@ -70,7 +80,12 @@ struct Runtime {
     text_new: FuncId,
     text_append: FuncId,
     text_append_text: FuncId,
+    text_append_int: FuncId,
+    text_append_float: FuncId,
+    text_append_bool: FuncId,
+    text_append_fixed: FuncId,
     text_eq: FuncId,
+    text_eq_text: FuncId,
     print_text: FuncId,
 }
 
@@ -115,7 +130,19 @@ impl Backend for CraneliftBackend {
             print_bool: import("qore_print_bool", &[i, i], None)?,
             print_str: import("qore_print_str", &[i, i], None)?,
             str_eq: import("qore_str_eq", &[i, i], Some(i))?,
+            print_fixed: import("qore_print_fixed", &[types::F64, i], None)?,
             panic: import("qore_panic", &[i, i], None)?,
+            panic_text: import("qore_panic_text", &[i, i], None)?,
+            notes: {
+                debug_assert!(Scalar::Int as usize == 0 && Scalar::Text as usize == 4);
+                [
+                    import("qore_note_int", &[i, i], None)?,
+                    import("qore_note_float", &[types::F64, i], None)?,
+                    import("qore_note_bool", &[i, i], None)?,
+                    import("qore_note_str", &[i, i], None)?,
+                    import("qore_note_text", &[i, i], None)?,
+                ]
+            },
             trap: import("qore_trap", &[i, i], None)?,
             copy: import("qore_copy", &[i, i, i], None)?,
             fill: import("qore_fill", &[i, i, i], None)?,
@@ -128,7 +155,12 @@ impl Backend for CraneliftBackend {
             text_new: import("qore_text_new", &[i, i], Some(i))?,
             text_append: import("qore_text_append", &[i, i, i], None)?,
             text_append_text: import("qore_text_append_text", &[i, i, i], None)?,
+            text_append_int: import("qore_text_append_int", &[i, i, i], None)?,
+            text_append_float: import("qore_text_append_float", &[i, types::F64, i], None)?,
+            text_append_bool: import("qore_text_append_bool", &[i, i, i], None)?,
+            text_append_fixed: import("qore_text_append_fixed", &[i, types::F64, i, i], None)?,
             text_eq: import("qore_text_eq", &[i, i], Some(i))?,
+            text_eq_text: import("qore_text_eq_text", &[i, i], Some(i))?,
             print_text: import("qore_print_text", &[i, i], None)?,
         };
 
@@ -366,45 +398,51 @@ impl Translator<'_, '_> {
         self.builder.ins().iadd_imm_u(base, i64::from(words) * 8)
     }
 
-    fn region(&mut self, region: Region) -> MemFlagsData {
-        let description = match region {
-            Region::Header => "heap header",
-            Region::Elements => "heap elements",
-        };
-        let data = clif::AliasRegionData { user_id: region as u32, description: description.into() };
+    fn header(&mut self) -> MemFlagsData {
+        let data = clif::AliasRegionData { user_id: HEADER_REGION, description: "heap header".into() };
         MemFlagsData::trusted().with_alias_region(Some(self.builder.func.dfg.alias_regions.insert(data)))
     }
 
     /// Address of vector element `index`, which the caller has checked.
     fn element(&mut self, vector: Value, index: Value, element: Element) -> Value {
-        let header = self.region(Region::Header);
+        let header = self.header();
         let data = self.builder.ins().load(types::I64, header, vector, heap::DATA);
         let offset = match element {
             Element::Byte => index,
             Element::Word => self.builder.ins().ishl_imm_u(index, 3),
+            Element::Words(_) => {
+                let width = self.int(i64::from(width(element)));
+                self.builder.ins().imul(index, width)
+            }
         };
         self.builder.ins().iadd(data, offset)
     }
 
     fn load_element(&mut self, at: Value, element: Element, ty: types::Type) -> Value {
-        let flags = self.region(Region::Elements);
+        let flags = MemFlagsData::trusted();
         match element {
             Element::Byte => self.builder.ins().uload8(types::I64, flags, at, 0),
             Element::Word => self.builder.ins().load(ty, flags, at, 0),
+            Element::Words(_) => at,
         }
     }
 
     fn store_element(&mut self, value: Value, at: Value, element: Element) {
-        let flags = self.region(Region::Elements);
+        let flags = MemFlagsData::trusted();
         match element {
-            Element::Byte => self.builder.ins().istore8(flags, value, at, 0),
-            Element::Word => self.builder.ins().store(flags, value, at, 0),
-        };
+            Element::Byte => {
+                self.builder.ins().istore8(flags, value, at, 0);
+            }
+            Element::Word => {
+                self.builder.ins().store(flags, value, at, 0);
+            }
+            Element::Words(words) => self.copy(at, value, words),
+        }
     }
 
     /// Heap operations compiled inline. Only growth calls the runtime.
     fn heap_access(&mut self, function: RuntimeFn, args: &[Value], ty: types::Type) -> Option<Value> {
-        let header = self.region(Region::Header);
+        let header = self.header();
         let vector = args[0];
         if function == RuntimeFn::HeapCapacity {
             return Some(self.builder.ins().load(types::I64, header, vector, heap::CAPACITY));
@@ -417,13 +455,16 @@ impl Translator<'_, '_> {
         let len = self.builder.ins().load(types::I64, header, vector, heap::LEN);
         match function {
             RuntimeFn::HeapLen => Some(len),
-            RuntimeFn::VecGet(element) | RuntimeFn::VecSet(element) => {
+            RuntimeFn::VecAddr(element) | RuntimeFn::VecGet(element) | RuntimeFn::VecSet(element) => {
                 let index = args[1];
                 let site = args[args.len() - 1];
                 // Unsigned comparison also rejects negative indexes.
                 let outside = self.builder.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, index, len);
                 self.check_at(outside, Check::VectorBounds, |_| site);
                 let at = self.element(vector, index, element);
+                if matches!(function, RuntimeFn::VecAddr(_)) {
+                    return Some(at);
+                }
                 if args.len() == 3 {
                     return Some(self.load_element(at, element, ty));
                 }
@@ -464,6 +505,26 @@ impl Translator<'_, '_> {
         match self.slots[slot] {
             LocalStorage::Ssa(var) => Some(var),
             LocalStorage::Stack(_) => None,
+        }
+    }
+
+    fn copy(&mut self, dst: Value, src: Value, words: u32) {
+        let flags = MemFlagsData::trusted();
+        if words <= 8 {
+            // Load everything first in case the ranges overlap.
+            let values: Vec<Value> = (0..words)
+                .map(|w| {
+                    let at = self.address(src, w);
+                    self.builder.ins().load(types::I64, flags, at, 0)
+                })
+                .collect();
+            for (w, v) in (0..words).zip(values) {
+                let at = self.address(dst, w);
+                self.builder.ins().store(flags, v, at, 0);
+            }
+        } else {
+            let n = self.int(i64::from(words));
+            self.call(self.runtime.copy, &[dst, src, n]);
         }
     }
 
@@ -521,22 +582,7 @@ impl Translator<'_, '_> {
             Inst::Copy { dst, src, words } => {
                 let dst = self.get(dst)?;
                 let src = self.get(src)?;
-                if words <= 8 {
-                    // Load everything first in case the ranges overlap.
-                    let values: Vec<Value> = (0..words)
-                        .map(|w| {
-                            let at = self.address(src, w);
-                            self.builder.ins().load(types::I64, flags, at, 0)
-                        })
-                        .collect();
-                    for (w, v) in (0..words).zip(values) {
-                        let at = self.address(dst, w);
-                        self.builder.ins().store(flags, v, at, 0);
-                    }
-                } else {
-                    let n = self.int(i64::from(words));
-                    self.call(self.runtime.copy, &[dst, src, n]);
-                }
+                self.copy(dst, src, words);
             }
             Inst::Fill { dst, value, count } => {
                 let dst = self.get(dst)?;
@@ -571,6 +617,7 @@ impl Translator<'_, '_> {
                         let mask = self.int(-1);
                         self.builder.ins().bxor(v, mask)
                     }
+                    UnaryOp::SqrtF => self.builder.ins().sqrt(v),
                     UnaryOp::IntToFloat => self.builder.ins().fcvt_from_sint(types::F64, v),
                     UnaryOp::FloatToInt => {
                         let low = self.builder.ins().f64const(-9_223_372_036_854_775_808.0);
@@ -599,6 +646,7 @@ impl Translator<'_, '_> {
                     | RuntimeFn::HeapCapacity
                     | RuntimeFn::HeapClear
                     | RuntimeFn::VecPush(_)
+                    | RuntimeFn::VecAddr(_)
                     | RuntimeFn::VecGet(_)
                     | RuntimeFn::VecSet(_)
                     | RuntimeFn::VecPop(_) => {
@@ -613,10 +661,13 @@ impl Translator<'_, '_> {
                     RuntimeFn::PrintFloat => self.runtime.print_float,
                     RuntimeFn::PrintBool => self.runtime.print_bool,
                     RuntimeFn::PrintStr => self.runtime.print_str,
+                    RuntimeFn::PrintFixed => self.runtime.print_fixed,
                     RuntimeFn::StrEq => self.runtime.str_eq,
                     RuntimeFn::Panic => self.runtime.panic,
+                    RuntimeFn::PanicText => self.runtime.panic_text,
+                    RuntimeFn::Note(kind) => self.runtime.notes[kind as usize],
                     RuntimeFn::VecNew(element) => {
-                        let width = self.int(if element == Element::Byte { 1 } else { 8 });
+                        let width = self.int(i64::from(width(element)));
                         self.regs[dst.expect("a new vector is a value") as usize] = self.call(self.runtime.vec_new, &[width, args[0]]);
                         return Ok(());
                     }
@@ -627,7 +678,12 @@ impl Translator<'_, '_> {
                     RuntimeFn::TextNew => self.runtime.text_new,
                     RuntimeFn::TextAppend => self.runtime.text_append,
                     RuntimeFn::TextAppendText => self.runtime.text_append_text,
+                    RuntimeFn::TextAppendInt => self.runtime.text_append_int,
+                    RuntimeFn::TextAppendFloat => self.runtime.text_append_float,
+                    RuntimeFn::TextAppendBool => self.runtime.text_append_bool,
+                    RuntimeFn::TextAppendFixed => self.runtime.text_append_fixed,
                     RuntimeFn::TextEq => self.runtime.text_eq,
+                    RuntimeFn::TextEqText => self.runtime.text_eq_text,
                     RuntimeFn::PrintText => self.runtime.print_text,
                 };
                 let result = self.call(id, &args);

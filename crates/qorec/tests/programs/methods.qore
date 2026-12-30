@@ -1,0 +1,93 @@
+struct Point { x: float, y: float }
+
+impl Point {
+    fn new(x: float, y: float) -> Self { Self { x: x, y: y } }
+    fn origin() -> Point { Point::new(0.0, 0.0) }
+    fn length(&self) -> float { (self.x * self.x + self.y * self.y).sqrt() }
+    fn scale(&mut self, by: float) {
+        self.x *= by
+        self.y *= by
+    }
+    fn grow(&mut self) { self.scale(2.0) }
+    fn sum(self) -> float { self.x + self.y }
+    fn with_x(self, x: float) -> Self { Self { x: x, y: self.y } }
+}
+
+enum Shape { Circle(float), Rect(float, float), Empty }
+
+impl Shape {
+    fn unit() -> Self { Self::Circle(1.0) }
+    fn area(&self) -> float {
+        match clone(self) {
+            Self::Circle(r) => 3.0 * r * r,
+            Shape::Rect(w, h) => w * h,
+            Shape::Empty => 0.0,
+        }
+    }
+}
+
+struct Pair[T, U] { a: T, b: U }
+
+impl Pair[T, U] {
+    fn new(a: T, b: U) -> Self { Self { a: a, b: b } }
+    fn first(&self) -> T { clone(self.a) }
+    fn swap(self) -> Pair[U, T] { Pair { a: clone(self.b), b: clone(self.a) } }
+    fn with[V](self, b: V) -> Pair[T, V] { Pair { a: clone(self.a), b: b } }
+}
+
+mod shop {
+    pub struct Item { price: int, count: int }
+
+    impl Item {
+        pub fn new(price: int, count: int) -> Self { Self { price: price, count: count } }
+        pub fn total(&self) -> int { self.discounted(0) }
+        fn discounted(&self, by: int) -> int { (self.price - by) * self.count }
+    }
+
+    pub mod inner {
+        pub fn total() -> int { shop::Item::new(2, 2).discounted(1) }
+    }
+}
+
+struct Grid { cells: [Point; 2] }
+
+fn main() {
+    var p = Point::new(3.0, 4.0)
+    print(p.length())
+    p.grow()
+    p.scale(0.5)
+    print(p.sum())
+    print(Point::origin().with_x(7.0).length())
+    let at = point_at(5.0)
+    print(Point::length(&at))
+
+    print(Shape::unit().area() + Shape::Rect(2.0, 3.0).area() + Shape::Empty.area())
+
+    let q = Pair::new(1, "one")
+    print(q.first())
+    let r = q.swap().with(true)
+    print(r.a)
+    print(r.b)
+    print(Pair::[str, int]::new("x", 5).b)
+
+    let item = shop::Item::new(3, 4)
+    print(item.total())
+    print(shop::inner::total())
+
+    var g = Grid { cells: [Point::origin(), Point::origin()] }
+    g.cells[1].x = 1.0
+    g.cells[1].grow()
+    print(g.cells[1].x)
+
+    print((-7).abs())
+    print((-2.5).abs())
+    print(3.min(2) + 3.max(9))
+    print(2.0.sqrt() < 1.5)
+    print(7.to_float())
+    print(7.9.to_int())
+    let words = "many"
+        .to_text()
+    print(words.len())
+}
+
+fn point_at(x: float) -> Point { Point::new(x, 0.0) }
