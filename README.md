@@ -16,6 +16,9 @@ fn main() {
 
 Requirements: a current stable Rust toolchain, and a C compiler for linking
 (`cc` on Linux; `clang` or `gcc` on Windows, or set `QORE_CC`).
+Native x86-64 GNU/Linux builds can reuse an embedded runtime object; set
+`QORE_RUNTIME_SOURCE=1` to force the C source path.
+See the [human and AI coding trial](docs/coding-trial.md) for functional evaluation.
 
 ```sh
 cargo build --locked --release

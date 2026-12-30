@@ -296,3 +296,18 @@ arithmetic is unchanged. Inspect the same analysis without code generation:
 
 The JSON report counts promoted and retained slots, per function and in total.
 It is an analysis report, not a timing prediction.
+
+### Low-latency native builds and guarded division
+
+Qore's x86-64 backend can use 32-bit unsigned division and remainder after
+a runtime proof that both original signed operands are nonnegative and
+fit in u32. Zero and signed overflow traps are preserved, wide and negative
+operands use the original signed path, and literal divisors remain on the
+backend's normal path. The application-build fast path embeds a
+host-built C runtime object for x86-64 GNU/Linux; Windows, cross-builds,
+custom `QORE_CC` wrappers and `QORE_RUNTIME_SOURCE` use C source, and
+a failed embedded-object link retries from source. No writable shared
+runtime cache is trusted. Benchmark results are evaluated separately.
+
+For functional assessment by humans and AI models, see
+[the reproducible coding trial](coding-trial.md).

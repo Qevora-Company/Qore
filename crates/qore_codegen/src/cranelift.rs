@@ -524,14 +524,15 @@ impl Translator<'_, '_> {
     /// always take the original checked path. Never change the zero/overflow
     /// trap contract or narrow a literal divisor.
     fn checked_division(&mut self, divide: bool, a: Value, b: Value, site: usize, dynamic_divisor: bool) -> Value {
-        let by_zero = self.builder.ins().icmp_imm(IntCC::Equal, b, 0);
+        let by_zero = self.builder.ins().icmp_imm_s(IntCC::Equal, b, 0);
         self.check(by_zero, Check::DivideByZero, site);
         if !cfg!(target_arch = "x86_64") || !dynamic_divisor {
             return self.wide_division(divide, a, b, site);
         }
 
         let combined = self.builder.ins().bor(a, b);
-        let small = self.builder.ins().icmp_imm(IntCC::UnsignedLessThanOrEqual, combined, i64::from(u32::MAX));
+        let bound = self.int(i64::from(u32::MAX));
+        let small = self.builder.ins().icmp(IntCC::UnsignedLessThanOrEqual, combined, bound);
         let narrow = self.builder.create_block();
         let wide = self.builder.create_block();
         let join = self.builder.create_block();
@@ -554,8 +555,8 @@ impl Translator<'_, '_> {
 
     /// Called only after the original divisor was checked for zero.
     fn wide_division(&mut self, divide: bool, a: Value, b: Value, site: usize) -> Value {
-        let is_min = self.builder.ins().icmp_imm(IntCC::Equal, a, i64::MIN);
-        let is_minus_one = self.builder.ins().icmp_imm(IntCC::Equal, b, -1);
+        let is_min = self.builder.ins().icmp_imm_s(IntCC::Equal, a, i64::MIN);
+        let is_minus_one = self.builder.ins().icmp_imm_s(IntCC::Equal, b, -1);
         let overflow = self.builder.ins().band(is_min, is_minus_one);
         self.check(overflow, Check::Overflow, site);
         if divide {

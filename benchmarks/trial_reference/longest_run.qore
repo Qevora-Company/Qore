@@ -1,0 +1,9 @@
+pub fn longest_run(xs: &[int; 8]) -> int {
+    var best = 1
+    var count = 1
+    for i in 1..8 {
+        if xs[i] == xs[i - 1] { count += 1 } else { count = 1 }
+        if count > best { best = count }
+    }
+    best
+}
