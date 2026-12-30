@@ -1,0 +1,259 @@
+//! Bounded stdio Language Server Protocol preview for in-memory Qore files.
+//! Supports full-document synchronization, compiler diagnostics and syntax
+//! document symbols. It never writes files, launches commands or uses a URI
+//! as a filesystem path. Multi-file workspace checking is not implemented.
+use crate::Error;
+use qore_diag::Span;
+use qore_syntax::ast::{Item, ItemKind};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::io::{BufRead, Read, Write};
+
+const MAX_FRAME: usize = 2 * 1024 * 1024;
+const MAX_HEADER: usize = 8192;
+const MAX_DOCUMENT: usize = 512 * 1024;
+const MAX_DOCUMENTS: usize = 32;
+const MAX_TOTAL: usize = 4 * 1024 * 1024;
+const MAX_DIAGNOSTICS: usize = 256;
+const MAX_SYMBOLS: usize = 2048;
+
+type Result<T> = std::result::Result<T, Error>;
+
+fn err(message: impl Into<String>) -> Error { Error::Other(message.into()) }
+
+/// Consume a single framed message; malformed framing is fatal because
+/// synchronization cannot be recovered safely from an unknown length.
+fn read_frame(input: &mut impl BufRead) -> Result<Option<Vec<u8>>> {
+    let mut header = Vec::new();
+    let mut length = None;
+    let mut consumed = 0usize;
+    loop {
+        header.clear();
+        let limit = MAX_HEADER - consumed;
+        // Take caps the actual allocation by the remaining header budget.
+        let n = (&mut *input).take((limit+1) as u64).read_until(b'\n', &mut header).map_err(|e| err(e.to_string()))?;
+        if n == 0 && consumed == 0 { return Ok(None); }
+        if n == 0 || n > limit || !header.ends_with(b"\r\n") {
+            return Err(err("invalid or oversized LSP header"));
+        }
+        consumed += n;
+        if header == b"\r\n" { break; }
+        let text = std::str::from_utf8(&header[..header.len()-2]).map_err(|_| err("invalid LSP header encoding"))?;
+        if !text.is_ascii() { return Err(err("non-ASCII LSP header")); }
+        let (name, value) = text.split_once(':').ok_or_else(||err("invalid LSP header field"))?;
+        if name.eq_ignore_ascii_case("Content-Length") {
+            if length.is_some() { return Err(err("duplicate Content-Length")); }
+            length = Some(value.trim().parse::<usize>().map_err(|_|err("invalid Content-Length"))?);
+        }
+    }
+    let length = length.filter(|n| (1..=MAX_FRAME).contains(n)).ok_or_else(||err("missing or oversized Content-Length"))?;
+    let mut data = vec![0;length];
+    input.read_exact(&mut data).map_err(|e|err(e.to_string()))?;
+    Ok(Some(data))
+}
+
+fn send(output: &mut impl Write, value: &Value) -> Result<()> {
+    let data = serde_json::to_vec(value).map_err(|e|err(e.to_string()))?;
+    write!(output,"Content-Length: {}\r\n\r\n",data.len()).map_err(|e|err(e.to_string()))?;
+    output.write_all(&data).map_err(|e|err(e.to_string()))?;
+    output.flush().map_err(|e|err(e.to_string()))
+}
+
+fn failure(id: &Value, code: i64, message: &str) -> Value {
+    json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
+}
+fn success(id: &Value, result: Value) -> Value { json!({"jsonrpc":"2.0","id":id,"result":result}) }
+
+fn position(text: &str, offset: u32) -> Value {
+    let mut end = (offset as usize).min(text.len());
+    while !text.is_char_boundary(end) { end -= 1; }
+    let before = &text[..end];
+    let line = before.bytes().filter(|&b|b==b'\n').count();
+    let character = before.rsplit('\n').next().unwrap_or("").encode_utf16().count();
+    json!({"line":line,"character":character})
+}
+fn range(text: &str, span: Span) -> Value {
+    json!({"start":position(text,span.start),"end":position(text,span.end.max(span.start))})
+}
+
+struct Document {
+    text: String,
+    version: i64,
+    diagnostics: Vec<Value>,
+    symbols: Vec<Value>,
+}
+
+fn collect_symbols(items: &[Item], text: &str, uri: &str, container: Option<&str>, out: &mut Vec<Value>) {
+    for item in items {
+        if out.len() >= MAX_SYMBOLS { return; }
+        let kind = match item.kind {
+            ItemKind::Function(_) => 12,
+            ItemKind::Struct { .. } => 23,
+            ItemKind::Enum { .. } => 10,
+            ItemKind::Const { .. } => 14,
+            ItemKind::Module { .. } => 2,
+        };
+        let mut symbol = json!({"name":item.name.name,"kind":kind,"location":{"uri":uri,"range":range(text,item.name.span)}});
+        if let Some(name) = container { symbol["containerName"] = json!(name); }
+        out.push(symbol);
+        if let ItemKind::Module { items:Some(children) } = &item.kind {
+            let name = container.map_or_else(|| item.name.name.clone(), |p|format!("{p}::{}",item.name.name));
+            collect_symbols(children,text,uri,Some(&name),out);
+        }
+    }
+}
+
+impl Document {
+    fn new(uri: &str, text: String, version: i64) -> Self {
+        // Parse once. Syntax symbols remain available when semantic checking
+        // fails, while diagnostics are from the same compiler frontend.
+        let mut symbols = Vec::new();
+        let errors = match qore_syntax::parse(0,&text) {
+            Ok(items) => {
+                collect_symbols(&items,&text,uri,None,&mut symbols);
+                qore_sema::analyze(&items).err().unwrap_or_default()
+            }
+            Err(errors) => errors,
+        };
+        let diagnostics = errors.into_iter().take(MAX_DIAGNOSTICS).map(|d| {
+            let message = match d.note {
+                Some(note) => format!("{}\n{}",d.message,note),
+                None => d.message,
+            };
+            json!({"range":range(&text,d.span),"severity":1,"code":d.code,"source":"qore","message":message})
+        }).collect();
+        Self {text,version,diagnostics,symbols}
+    }
+}
+
+fn publish(output:&mut impl Write, uri:&str, version: Option<i64>, diagnostics:&[Value]) -> Result<()> {
+    let mut params=json!({"uri":uri,"diagnostics":diagnostics});
+    if let Some(version)=version { params["version"]=json!(version); }
+    send(output,&json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":params}))
+}
+fn valid_uri(uri:&str)->bool { !uri.is_empty() && uri.len() <= 4096 && !uri.chars().any(char::is_control) }
+fn valid_id(id:&Value)->bool { id.is_null() || id.as_str().is_some_and(|s|s.len()<=128) || id.is_i64() || id.is_u64() }
+
+/// Start a local LSP session. Uses full-text edits (no disk reads or writes).
+/// Unknown requests receive JSON-RPC errors, and notifications receive no
+/// response other than the appropriate diagnostics notification.
+pub fn serve(mut input:impl BufRead, mut output:impl Write)->Result<()> {
+    let mut documents:HashMap<String,Document>=HashMap::new();
+    let mut initialized=false;
+    let mut shutdown=false;
+    while let Some(data)=read_frame(&mut input)? {
+        let msg:Value=match serde_json::from_slice(&data) {
+            Ok(msg)=>msg,
+            Err(_)=>{send(&mut output,&failure(&Value::Null,-32700,"parse error"))?;continue;}
+        };
+        let id=msg.get("id");
+        let method=msg.get("method").and_then(Value::as_str);
+        if msg.get("jsonrpc").and_then(Value::as_str)!=Some("2.0") || method.is_none() || id.is_some_and(|v|!valid_id(v)) {
+            send(&mut output,&failure(&Value::Null,-32600,"invalid request"))?;
+            continue;
+        }
+        let method=method.unwrap_or("");
+        let params=&msg["params"];
+        if method=="exit" && id.is_none() {
+            return if shutdown {Ok(())} else {Err(err("LSP exit before shutdown"))};
+        }
+        if let Some(id)=id {
+            let response=match method {
+                "initialize" if !initialized && !shutdown => {
+                    initialized=true;
+                    success(id,json!({"capabilities":{"positionEncoding":"utf-16","textDocumentSync":{"openClose":true,"change":1},"documentSymbolProvider":true},"serverInfo":{"name":"Qore Language Server","version":crate::VERSION}}))
+                }
+                _ if !initialized => failure(id,-32002,"server not initialized"),
+                _ if shutdown => failure(id,-32600,"server is shut down"),
+                "shutdown"=>{shutdown=true;success(id,Value::Null)}
+                "textDocument/documentSymbol"=>{
+                    let uri=params["textDocument"]["uri"].as_str();
+                    match uri.and_then(|uri|documents.get(uri)) {
+                        Some(doc)=>success(id,json!(doc.symbols)),
+                        None=>failure(id,-32602,"document not open"),
+                    }
+                }
+                _=>failure(id,-32601,"method not supported"),
+            };
+            send(&mut output,&response)?;
+            continue;
+        }
+        if !initialized || shutdown {continue;}
+        let Some(uri)=params["textDocument"]["uri"].as_str().filter(|u|valid_uri(u)) else {continue;};
+        if method=="textDocument/didClose" {
+            if documents.remove(uri).is_some() {publish(&mut output,uri,None,&[])?;}
+            continue;
+        }
+        let (text,version)=match method {
+            "textDocument/didOpen" if !documents.contains_key(uri) && documents.len()<MAX_DOCUMENTS =>
+                (params["textDocument"]["text"].as_str(),params["textDocument"]["version"].as_i64()),
+            "textDocument/didChange" if documents.contains_key(uri) => {
+                let changes=params["contentChanges"].as_array();
+                let change=changes.filter(|c|c.len()==1).and_then(|c|c.first()).filter(|c|c.get("range").is_none() && c.get("rangeLength").is_none());
+                (change.and_then(|c|c["text"].as_str()),params["textDocument"]["version"].as_i64())
+            }
+            _=>continue,
+        };
+        let (Some(text),Some(version))=(text,version) else {continue;};
+        if documents.get(uri).is_some_and(|d|version<=d.version) {continue;}
+        let occupied:usize=documents.values().map(|d|d.text.len()).sum();
+        let replaced=documents.get(uri).map_or(0,|d|d.text.len());
+        if text.len()>MAX_DOCUMENT || occupied-replaced+text.len()>MAX_TOTAL {
+            // Discard stale analysis so an oversized edit cannot report old
+            // symbols/diagnostics as if they described the current buffer.
+            documents.remove(uri);
+            let message=json!({"range":range("",Span::default()),"severity":1,"source":"qore","message":"Qore LSP document memory limit exceeded; close and reopen after reducing size"});
+            publish(&mut output,uri,Some(version),&[message])?;
+            continue;
+        }
+        let doc=Document::new(uri,text.to_owned(),version);
+        publish(&mut output,uri,Some(version),&doc.diagnostics)?;
+        documents.insert(uri.to_owned(),doc);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn utf16_offsets_use_code_units_not_bytes() {
+        assert_eq!(position("a😀b\nλ",5),json!({"line":0,"character":3}));
+        assert_eq!(position("a😀b\nλ",9),json!({"line":1,"character":1}));
+    }
+    #[test]
+    fn framing_and_lifecycle_with_unsaved_edits() {
+        let uri="file:///unsaved.qore";
+        let requests=[
+            json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}),
+            json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":"fn main() { print(unknown) }"}}}),
+            json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":"fn main() { print(42) }"}]}}),
+            json!({"jsonrpc":"2.0","id":2,"method":"textDocument/documentSymbol","params":{"textDocument":{"uri":uri}}}),
+            json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":1},"contentChanges":[{"text":"bad"}]}}),
+            json!({"jsonrpc":"2.0","method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}}),
+            json!({"jsonrpc":"2.0","id":3,"method":"shutdown"}),
+            json!({"jsonrpc":"2.0","method":"exit"}),
+        ];
+        let mut input=Vec::new();
+        for req in requests {send(&mut input,&req).unwrap();}
+        let mut output=Vec::new();
+        serve(input.as_slice(),&mut output).unwrap();
+        let mut input=output.as_slice();
+        let mut replies=Vec::new();
+        while let Some(frame)=read_frame(&mut input).unwrap(){replies.push(serde_json::from_slice::<Value>(&frame).unwrap());}
+        assert_eq!(replies.len(),6);
+        assert_eq!(replies[0]["result"]["capabilities"]["textDocumentSync"]["change"],1);
+        assert!(!replies[1]["params"]["diagnostics"].as_array().unwrap().is_empty());
+        assert_eq!(replies[2]["params"]["diagnostics"],json!([]));
+        assert_eq!(replies[3]["result"][0]["name"],"main");
+        assert_eq!(replies[4]["params"]["diagnostics"],json!([]));
+        assert_eq!(replies[5]["result"],Value::Null);
+    }
+    #[test]
+    fn rejects_duplicate_and_unbounded_headers() {
+        assert!(read_frame(&mut b"Content-Length: 2\r\nContent-Length: 2\r\n\r\n{}"[..]).is_err());
+        assert!(read_frame(&mut b"Content-Length: 999999999999\r\n\r\n"[..]).is_err());
+        let bad=vec![b'x';MAX_HEADER+1];
+        assert!(read_frame(&mut bad.as_slice()).is_err());
+    }
+}

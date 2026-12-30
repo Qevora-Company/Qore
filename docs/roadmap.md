@@ -23,6 +23,8 @@ owner must approve any stable release or merge once the checks are green.
 
 ## Experimental foundations
 
+- HyperCompiler: conservative SSA promotion for proved initialized, non-escaping, single-word locals. Checked arithmetic and address-dependent values retain their existing semantics.
+- Editor preview: bounded stdio LSP, full-text single-file diagnostics and declaration symbols; workspace overlays, completion and navigation remain future work.
 - Omega: exact-source whole-project in-memory session cache with native object reuse and file-level parse reuse on edited snapshots.
 - Model integration: local Rust JSONL client, no shell execution or network dependency.
 - Genesis/HyperEngine: independent one-block CPU next-token model, AdamW training, KV cache and numerical tests. Optional full FP32 CUDA inference for schema-1 toy checkpoints; training remains CPU-only. No Veyra checkpoint compatibility yet.

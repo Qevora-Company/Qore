@@ -14,6 +14,7 @@ const USAGE: &str = "usage:
   qore context <file.qore> --symbol <name> [--budget-bytes <n>] [--source]
   qore profile <file.qore> [--iterations <n>]
   qore session <file.qore> [--source]
+  qore lsp
   qore verify <file.qore>
   qore prove <file.qore> --symbol <bool-property> [--min <int> --max <int> | --all-bits | --symbolic]
   options: --message-format human|json, --help, --version";
@@ -42,6 +43,11 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
         }
         "--help" | "-h" | "help" => {
             println!("{USAGE}");
+            return Ok(ExitCode::SUCCESS);
+        }
+        "lsp" => {
+            if args.next().is_some() { return Err(usage()); }
+            qorec::lsp::serve(std::io::stdin().lock(),std::io::stdout().lock())?;
             return Ok(ExitCode::SUCCESS);
         }
         "new" | "build" | "run" | "check" | "inspect" | "impact" | "search" | "context" | "profile" | "session" | "verify" | "prove" => {}

@@ -1,0 +1,43 @@
+# Qore editor integration (preview)
+
+Build or install the Qore CLI, then configure an LSP-compatible editor to
+start `qore lsp` over standard input/output. The server uses the actual Qore
+parser and semantic checker, not regular expressions or an AI service.
+
+Supported capabilities:
+
+- Open, full-text change and close notifications for in-memory documents.
+- Compiler error diagnostics with source ranges, codes and UTF-16 positions.
+- Declaration symbols (functions, structs, enums, constants and modules),
+  including syntax symbols when semantic checking fails.
+- JSON-RPC initialize, shutdown and exit lifecycle.
+
+This is a single-file editor preview. It does not resolve external module
+files or project overlays, offer completion, hover, rename or go-to-definition,
+or advertise those capabilities. It never reads or writes a URI's path.
+For full multi-file checking, continue to use `qore check main.qore`.
+
+The server accepts up to 32 documents, 512 KiB per document, 4 MiB total
+source text and 2 MiB per protocol message. Changes must contain the whole
+text with increasing versions. Reopen a document after exceeding its limit.
+
+For an editor with configurable LSP, set the command to `["qore", "lsp"]`
+and associate `.qore` files with the Qore file type. For example, in Neovim
+with native LSP configuration available, add this to your Lua configuration:
+
+```lua
+vim.filetype.add({ extension = { qore = "qore" } })
+vim.api.nvim_create_autocmd("FileType", {
+  pattern = "qore",
+  callback = function(args)
+    vim.lsp.start({
+      name = "qore",
+      cmd = { "qore", "lsp" },
+      root_dir = vim.fn.getcwd(),
+    }, { bufnr = args.buf })
+  end,
+})
+```
+
+The editor configuration is an example, not a bundled or marketplace-published
+extension. The protocol implementation is tested with framed JSON-RPC messages.

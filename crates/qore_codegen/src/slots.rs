@@ -54,7 +54,9 @@ pub(crate) fn analyze(f: &Function) -> Plan {
                         }
                         types[slot] = Some(ty);
                         let x = &mut access[slot][b];
-                        if !x.stored { x.read_before_store = true; }
+                        if !x.stored {
+                            x.read_before_store = true;
+                        }
                     }
                 }
                 Inst::Store { addr, offset, value } => {
@@ -88,7 +90,9 @@ pub(crate) fn analyze(f: &Function) -> Plan {
                 }
                 Inst::Unary { src, .. } => escape(src, &mut eligible),
                 Inst::Call { ref args, .. } | Inst::Runtime { ref args, .. } => {
-                    for &reg in args { escape(reg, &mut eligible); }
+                    for &reg in args {
+                        escape(reg, &mut eligible);
+                    }
                 }
                 Inst::ConstInt { .. } | Inst::ConstFloat { .. } | Inst::ConstStr { .. } | Inst::SlotAddr { .. } => {}
             }
@@ -112,10 +116,16 @@ fn initialized(f: &Function, access: &[Access]) -> bool {
     let mut seen = vec![false; f.blocks.len()];
     let mut pending = vec![0usize];
     while let Some(b) = pending.pop() {
-        if seen[b] { continue; }
+        if seen[b] {
+            continue;
+        }
         seen[b] = true;
-        if access[b].read_before_store { return false; }
-        if access[b].stored { continue; }
+        if access[b].read_before_store {
+            return false;
+        }
+        if access[b].stored {
+            continue;
+        }
         match f.blocks[b].terminator {
             Terminator::Jump(t) => pending.push(t as usize),
             Terminator::Branch { then, otherwise, .. } => {
@@ -134,57 +144,73 @@ mod tests {
     use qore_ir::Block;
 
     fn fixture(blocks: Vec<Block>) -> Function {
-        Function { name:"fixture".into(), params:vec![], ret:None,
-            regs:vec![RegType::I64; 8], slots:vec![1, 2, 1], blocks }
+        Function { name: "fixture".into(), params: vec![], ret: None, regs: vec![RegType::I64; 8], slots: vec![1, 2, 1], blocks }
     }
-    fn block(insts: Vec<Inst>, terminator: Terminator) -> Block { Block { insts, terminator } }
-    fn addr(dst: Reg, slot: u32) -> Inst { Inst::SlotAddr { dst, slot } }
-    fn store(addr: Reg) -> Inst { Inst::Store { addr, offset:0, value:7 } }
-    fn load(addr: Reg) -> Inst { Inst::Load { dst:6, addr, offset:0 } }
+    fn block(insts: Vec<Inst>, terminator: Terminator) -> Block {
+        Block { insts, terminator }
+    }
+    fn addr(dst: Reg, slot: u32) -> Inst {
+        Inst::SlotAddr { dst, slot }
+    }
+    fn store(addr: Reg) -> Inst {
+        Inst::Store { addr, offset: 0, value: 7 }
+    }
+    fn load(addr: Reg) -> Inst {
+        Inst::Load { dst: 6, addr, offset: 0 }
+    }
 
     #[test]
     fn loop_and_branch_join_are_promotable_when_initialized() {
         let f = fixture(vec![
-            block(vec![addr(0,0),store(0)],Terminator::Jump(1)),
-            block(vec![load(0)],Terminator::Branch {cond:7,then:2,otherwise:3}),
-            block(vec![store(0)],Terminator::Jump(1)),
-            block(vec![load(0)],Terminator::Return(None)),
+            block(vec![addr(0, 0), store(0)], Terminator::Jump(1)),
+            block(vec![load(0)], Terminator::Branch { cond: 7, then: 2, otherwise: 3 }),
+            block(vec![store(0)], Terminator::Jump(1)),
+            block(vec![load(0)], Terminator::Return(None)),
         ]);
-        assert_eq!(analyze(&f).types[0],Some(RegType::I64));
+        assert_eq!(analyze(&f).types[0], Some(RegType::I64));
     }
 
     #[test]
     fn rejects_initialization_on_only_one_predecessor() {
-        let f=fixture(vec![
-            block(vec![addr(0,0)],Terminator::Branch {cond:7,then:1,otherwise:2}),
-            block(vec![store(0)],Terminator::Jump(2)),
-            block(vec![load(0)],Terminator::Return(None)),
+        let f = fixture(vec![
+            block(vec![addr(0, 0)], Terminator::Branch { cond: 7, then: 1, otherwise: 2 }),
+            block(vec![store(0)], Terminator::Jump(2)),
+            block(vec![load(0)], Terminator::Return(None)),
         ]);
-        assert_eq!(analyze(&f).types[0],None);
+        assert_eq!(analyze(&f).types[0], None);
     }
 
     #[test]
     fn rejects_aliases_calls_mixed_width_and_aggregate_slots() {
-        let mut f=fixture(vec![block(vec![
-            addr(0,0),store(0),load(0),
-            addr(1,1),store(1),load(1),
-            addr(2,2),store(2),Inst::Offset{dst:3,base:2,words:0},
-            Inst::Call{dst:None,function:0,args:vec![0]},
-        ],Terminator::Return(None))]);
-        assert_eq!(analyze(&f).types,vec![None,None,None]);
-        f.blocks[0].insts=vec![addr(0,0),store(0),load(0)];
-        f.regs[6]=RegType::F64;
-        assert_eq!(analyze(&f).types[0],None);
+        let mut f = fixture(vec![block(
+            vec![
+                addr(0, 0),
+                store(0),
+                load(0),
+                addr(1, 1),
+                store(1),
+                load(1),
+                addr(2, 2),
+                store(2),
+                Inst::Offset { dst: 3, base: 2, words: 0 },
+                Inst::Call { dst: None, function: 0, args: vec![0] },
+            ],
+            Terminator::Return(None),
+        )]);
+        assert_eq!(analyze(&f).types, vec![None, None, None]);
+        f.blocks[0].insts = vec![addr(0, 0), store(0), load(0)];
+        f.regs[6] = RegType::F64;
+        assert_eq!(analyze(&f).types[0], None);
     }
 
     #[test]
     fn distinct_address_registers_share_the_same_slot() {
-        let f=fixture(vec![
-            block(vec![addr(0,0),store(0)],Terminator::Jump(1)),
-            block(vec![addr(1,0),load(1)],Terminator::Return(None)),
+        let f = fixture(vec![
+            block(vec![addr(0, 0), store(0)], Terminator::Jump(1)),
+            block(vec![addr(1, 0), load(1)], Terminator::Return(None)),
         ]);
-        let p=analyze(&f);
-        assert_eq!(p.types[0],Some(RegType::I64));
-        assert_eq!(p.addresses[0],p.addresses[1]);
+        let p = analyze(&f);
+        assert_eq!(p.types[0], Some(RegType::I64));
+        assert_eq!(p.addresses[0], p.addresses[1]);
     }
 }

@@ -16,7 +16,8 @@ after the following release checklist is satisfied and the maintainer approves.
 - [ ] Review public repository contents for credentials, private assets and
   license/attribution obligations; confirm the Qore name and public branding.
 - [ ] Publish accurate release notes, supported grammar, known limits,
-  contribution instructions and a security-reporting channel.
+  [contribution instructions](../CONTRIBUTING.md) and a [security-reporting channel](../SECURITY.md).
+- [ ] Review [launch plan](launch-plan.md), [editor preview](editor.md) and benchmark claims.
 - [ ] Maintainer reviews branch diff and explicitly approves merge/tag/publication.
 
 The CI package contains `manifest.json` with SHA-256 hashes and lengths for

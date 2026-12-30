@@ -61,13 +61,14 @@ jobs:
           ext=""
           if [[ "$RUNNER_OS" == "Windows" ]]; then ext=".exe"; fi
           cp "target/release/qore$ext" "target/release/qorec$ext" "target/release/qore-ai$ext" dist/
-          cp -r examples docs README.md LICENSE dist/
+          cp -r examples docs README.md LICENSE CONTRIBUTING.md SECURITY.md dist/
           mkdir -p dist/benchmarks
           cp benchmarks/model_bench.py benchmarks/tasks.jsonl benchmarks/titan_cuda.py benchmarks/qwen_full.py benchmarks/qwen_cpu_compare.py benchmarks/qwen_session.py benchmarks/qwen_attention.py benchmarks/language_compare.py dist/benchmarks/
           cp -r benchmarks/results dist/benchmarks/
           mkdir -p dist/crates/qore_neural
           cp -r crates/qore_neural/cuda dist/crates/qore_neural/
           cd dist
+          python ../tools/lsp_smoke.py "./qore$ext"
           test "$(./qore$ext run examples/hello.qore | tr -d '\r')" = "Hello from Qore!"
           ./qore$ext run examples/generics.qore
           ./qore$ext run examples/heap.qore

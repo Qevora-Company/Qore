@@ -184,6 +184,9 @@ compile-only/exact-task accuracy. See [benchmark documentation](docs/benchmarks.
 * [Compiler interfaces](docs/spec/compiler-interface.md)
 * [Development roadmap and release gates](docs/roadmap.md)
 * [Public release checklist](docs/public-release.md)
+* [Editor language server preview](docs/editor.md)
+* [Public launch plan](docs/launch-plan.md)
+* [Contributing](CONTRIBUTING.md) and [security reporting](SECURITY.md)
 
 ## Layout
 
