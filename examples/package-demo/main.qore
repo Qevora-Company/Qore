@@ -1,0 +1,6 @@
+mod std
+mod calclib
+fn main() {
+    print(calclib::answer())
+    print(std::gcd(84, 30))
+}

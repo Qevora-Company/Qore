@@ -1,0 +1,2 @@
+mod std
+pub fn answer() -> int { std::clamp(42, 0, 100) }

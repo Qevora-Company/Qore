@@ -35,3 +35,6 @@ fn main() {
     assert(triangular(10))
     print("Qore checked properties")
 }
+
+fn safe_increment_input(x: int) -> bool { x < 9223372036854775807 }
+fn increment_contract(x: int) -> bool { x + 1 > x }

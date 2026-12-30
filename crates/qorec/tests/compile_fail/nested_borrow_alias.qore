@@ -1,0 +1,5 @@
+// expect: E0303
+fn read(a: &int) -> int { a }
+fn update(a: &mut int, b: int) {}
+fn main() { var x = 1
+ update(&mut x, read(&x)) }

@@ -3,8 +3,7 @@
 **The Next Core of Computing.** A compiled programming language by Qevora.
 
 Qore 0.1.0 is an early compiler: it builds small native programs through
-[Cranelift](https://cranelift.dev/). It is not production ready, and it has not
-been benchmarked against other languages.
+[Cranelift](https://cranelift.dev/). It is not production ready; exploratory comparisons are archived in the benchmark reports.
 
 ```qore
 fn main() {
@@ -33,7 +32,9 @@ cargo build --locked --release
 ```
 
 `qore build | run | check <file.qore>`; `qorec --help` lists the emit options.
-The compiler needs no network or AI service. Native build and object output are
+Project directories now support [offline locked packages and a bundled standard library](docs/packages.md).
+For optional real-model CUDA integration via PyTorch/PEFT see [GPU backend](docs/gpu-backend.md).
+The native compiler needs no network or AI service. Native build and object output are
 staged before publication, and loaded source files cannot be used as output
 paths. An existing artifact stays intact if a build fails.
 

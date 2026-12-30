@@ -15,7 +15,11 @@ fn locked_transitive_dependency_and_standard_library() {
     let root = tmp.path();
     put(root, "qore.json", r#"{"schema":1,"name":"app","version":"0.1.0","entry":"main.qore","dependencies":{"calc":"1.0.0"}}"#);
     put(root, "main.qore", "mod calc\nmod std\nfn main() {\n print(calc::answer())\n print(std::gcd(24,18))\n print(std::pow(2,10))\n var xs: vec[int] = vec_new()\n vec_push(xs, 7)\n vec_push(xs, 9)\n print(std::vector_sum(&xs))\n print(std::vector_contains(&xs, 9))\n}\n");
-    put(root, "vendor/calc/qore.json", r#"{"schema":1,"name":"calc","version":"1.0.0","entry":"lib.qore","dependencies":{"base":"1.0.0"}}"#);
+    put(
+        root,
+        "vendor/calc/qore.json",
+        r#"{"schema":1,"name":"calc","version":"1.0.0","entry":"lib.qore","dependencies":{"base":"1.0.0"}}"#,
+    );
     put(root, "vendor/calc/lib.qore", "mod base\npub fn answer() -> int { base::value() + 2 }\n");
     put(root, "vendor/calc/vendor/base/qore.json", r#"{"schema":1,"name":"base","version":"1.0.0","entry":"lib.qore"}"#);
     put(root, "vendor/calc/vendor/base/lib.qore", "pub fn value() -> int { 40 }\n");

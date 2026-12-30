@@ -88,8 +88,8 @@ fn bounded_read(path: &Path, limit: usize) -> Result<Vec<u8>, Error> {
     Ok(bytes)
 }
 fn manifest(dir: &Path) -> Result<Manifest, Error> {
-    let manifest: Manifest = serde_json::from_slice(&bounded_read(&dir.join(MANIFEST), 65536)?)
-        .map_err(|e| err(format!("invalid package manifest: {e}")))?;
+    let manifest: Manifest =
+        serde_json::from_slice(&bounded_read(&dir.join(MANIFEST), 65536)?).map_err(|e| err(format!("invalid package manifest: {e}")))?;
     if manifest.schema != 1
         || !identifier(&manifest.name)
         || manifest.name == "std"

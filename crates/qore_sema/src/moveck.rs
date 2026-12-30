@@ -29,6 +29,58 @@ struct LoopExits {
     continues: State,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Projection {
+    Field(u32),
+    Index(i64),
+    Unknown,
+}
+
+struct Place {
+    root: usize,
+    path: Vec<Projection>,
+}
+
+impl Place {
+    fn of(e: &Expr) -> Option<Self> {
+        match &e.kind {
+            ExprKind::Local(root) => Some(Self { root: *root, path: Vec::new() }),
+            ExprKind::Field(base, offset) => {
+                let mut place = Self::of(base)?;
+                place.path.push(Projection::Field(*offset));
+                Some(place)
+            }
+            ExprKind::Index(base, index) => {
+                let mut place = Self::of(base)?;
+                let projection = match (&base.ty, &index.kind) {
+                    (Type::Array(_, n), ExprKind::Int(i)) if *i >= 0 && *i < i64::from(*n) => Projection::Index(*i),
+                    _ => Projection::Unknown,
+                };
+                place.path.push(projection);
+                Some(place)
+            }
+            _ => None,
+        }
+    }
+
+    // Only an unequal, statically known projection at the same level proves
+    // disjointness. Dynamic indices and whole-place/prefix borrows overlap.
+    fn overlaps(&self, other: &Self) -> bool {
+        if self.root != other.root {
+            return false;
+        }
+        for (a, b) in self.path.iter().zip(&other.path) {
+            match (a, b) {
+                (Projection::Field(a), Projection::Field(b)) if a != b => return false,
+                (Projection::Index(a), Projection::Index(b)) if a != b => return false,
+                (a, b) if a == b && *a != Projection::Unknown => {}
+                _ => return true,
+            }
+        }
+        true
+    }
+}
+
 struct Checker<'a> {
     function: &'a Function,
     state: State,
@@ -36,12 +88,13 @@ struct Checker<'a> {
     errors: Vec<Diagnostic>,
     /// One set per argument being evaluated: locals it moves.
     moved_in_args: Vec<HashSet<usize>>,
+    active: Vec<(Place, bool)>,
 }
 
 pub fn check(program: &Program) -> Vec<Diagnostic> {
     let mut errors = Vec::new();
     for function in &program.functions {
-        let mut c = Checker { function, state: Some(HashSet::new()), loops: Vec::new(), errors: Vec::new(), moved_in_args: Vec::new() };
+        let mut c = Checker { function, state: Some(HashSet::new()), loops: Vec::new(), errors: Vec::new(), moved_in_args: Vec::new(), active: Vec::new() };
         c.block(&function.body);
         errors.append(&mut c.errors);
     }
@@ -79,6 +132,7 @@ impl Checker<'_> {
             }
             Stmt::Assign { target, op, value } => {
                 self.expr(value);
+                self.access(target, true);
                 match (&target.kind, op) {
                     (ExprKind::Local(id), None) => self.init(*id),
                     _ => self.expr(target),
@@ -181,7 +235,16 @@ impl Checker<'_> {
                 }
             }
             ExprKind::Call(_, args) => self.call(args, e.span),
-            ExprKind::Builtin(_, args) => args.iter().for_each(|a| self.expr(a)),
+            ExprKind::Builtin(builtin, args) => {
+                for arg in args {
+                    self.expr(arg);
+                }
+                if matches!(builtin, Builtin::VecPush | Builtin::VecSet | Builtin::VecPop | Builtin::HeapReserve | Builtin::HeapClear | Builtin::TextAppend | Builtin::TextAppendText) {
+                    if let Some(place) = args.first() {
+                        self.access(place, true);
+                    }
+                }
+            }
             ExprKind::If { cond, then, otherwise } => {
                 self.expr(cond);
                 let before = self.state.clone();
@@ -216,8 +279,18 @@ impl Checker<'_> {
         }
     }
 
+    fn access(&mut self, e: &Expr, mutable: bool) {
+        if let Some(place) = Place::of(e) {
+            if self.active.iter().any(|(other, exclusive)| (mutable || *exclusive) && place.overlaps(other)) {
+                let name = &self.function.locals[place.root].name;
+                self.errors.push(Diagnostic::new("E0303", e.span, format!("overlapping access to {name} while borrowed by an enclosing call")));
+            }
+        }
+    }
+
     fn call(&mut self, args: &[Arg], span: Span) {
-        let mut borrows: Vec<(usize, usize, bool)> = Vec::new();
+        let base = self.active.len();
+        let mut roots = Vec::new();
         let mut moves = Vec::new();
         for (i, arg) in args.iter().enumerate() {
             self.moved_in_args.push(HashSet::new());
@@ -225,22 +298,25 @@ impl Checker<'_> {
                 Arg::Value(v) => self.expr(v),
                 Arg::Ref { mutable, place } => {
                     self.expr(place);
-                    if let Some(root) = root_local(place) {
-                        borrows.push((i, root, *mutable));
+                    self.access(place, *mutable);
+                    if let Some(projected) = Place::of(place) {
+                        roots.push((i, projected.root));
+                        self.active.push((projected, *mutable));
+                    } else if let Some(root) = root_local(place) {
+                        // Remain conservative if a new place variant appears.
+                        roots.push((i, root));
+                        self.active.push((Place { root, path: Vec::new() }, *mutable));
                     }
                 }
             }
             moves.push(self.moved_in_args.pop().unwrap_or_default());
         }
-        for &(i, root, mutable) in &borrows {
-            let aliased = borrows.iter().any(|&(j, r, m)| i != j && r == root && (mutable || m));
-            let moved = moves.iter().any(|set| set.contains(&root));
-            if aliased || moved {
+        self.active.truncate(base);
+        for (i, root) in roots {
+            if moves.iter().any(|set| set.contains(&root)) {
                 let name = &self.function.locals[root].name;
-                let why =
-                    if aliased { "borrowed mutably while also borrowed by another argument" } else { "moved while borrowed by this call" };
                 let where_ = if let Some(Arg::Ref { place, .. }) = args.get(i) { place.span } else { span };
-                self.errors.push(Diagnostic::new("E0303", where_, format!("`{name}` is {why}")));
+                self.errors.push(Diagnostic::new("E0303", where_, format!("{name} moved while borrowed by this call")));
             }
         }
     }

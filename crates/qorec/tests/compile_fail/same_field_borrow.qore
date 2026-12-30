@@ -1,0 +1,5 @@
+// expect: E0303
+struct Pair { a: int, b: int }
+fn update(a: &mut int, b: &mut int) {}
+fn main() { var p = Pair { a: 0, b: 0 }
+ update(&mut p.a, &mut p.a) }

@@ -347,7 +347,7 @@ impl Checker<'_> {
     }
 }
 
-pub(super) fn prove(program: &Program, map: &SourceMap, symbol: &str) -> Result<Value, Error> {
+pub(super) fn prove(program: &Program, map: &SourceMap, symbol: &str, assumption: Option<&str>) -> Result<Value, Error> {
     let (id, function) = program
         .functions
         .iter()
@@ -361,10 +361,23 @@ pub(super) fn prove(program: &Program, map: &SourceMap, symbol: &str) -> Result<
     if params.len() > 8 || function.locals.len() > 128 {
         return Err(Error::Other("symbolic proof supports at most 8 parameters and 128 local bindings".into()));
     }
+    let precondition = if let Some(name) = assumption {
+        let (index, pre) = program.functions.iter().enumerate().find(|(_, f)| f.name == name)
+            .ok_or_else(|| Error::Other(format!("unknown precondition {name}")))?;
+        let inputs = &pre.locals[..pre.params];
+        if pre.ret != Type::Bool || inputs.len() != params.len() || pre.locals.len() > 128
+            || inputs.iter().zip(params).any(|(a, b)| a.ty != b.ty || matches!(a.kind, LocalKind::Ref { .. }))
+        {
+            return Err(Error::Other("precondition must have the same scalar parameter types and bool return as the property".into()));
+        }
+        Some((index, pre))
+    } else {
+        None
+    };
     let exponent: usize = params.iter().map(|p| if p.ty == Type::Bool { 1 } else { 64 }).sum();
     let mut checker = Checker { bdd: Bdd::new(), function };
     let mut report = json!({"schema":1,"method":"symbolic_robdd_hir","symbol":symbol,"status":"unknown",
-        "domain":"all_signed_64_bit_values_and_booleans","input_space_exponent":exponent,
+        "domain":"all_signed_64_bit_values_and_booleans","input_space_exponent":exponent,"assumption":assumption,"assumption_nonempty":null,
         "bdd_nodes":0,"operations":0,"counterexample":null,"reason":null,"ir_replay":null});
     // Interleave integer inputs by bit position (carry circuits stay compact).
     // Boolean variables occupy the first bit layer alongside the integer LSBs.
@@ -378,27 +391,48 @@ pub(super) fn prove(program: &Program, map: &SourceMap, symbol: &str) -> Result<
             }
         }
     }
-    let result = (|| -> Eval<Id> {
-        let mut locals = vec![None; function.locals.len()];
-        for (i, row) in variables.iter().enumerate() {
+    let result = (|| -> Eval<(Id, Id)> {
+        let mut inputs = Vec::new();
+        for row in &variables {
             let mut bits = [ZERO; 64];
             for (bit, var) in row.iter().enumerate() {
                 if let Some(var) = var {
                     bits[bit] = checker.bdd.variable(*var)?;
                 }
             }
-            locals[i] = Some(bits);
+            inputs.push(Some(bits));
         }
+        let mut trap = ZERO;
+        let mut domain = ONE;
+        if let Some((_, pre)) = precondition {
+            checker.function = pre;
+            let mut locals = inputs.clone();
+            locals.resize(pre.locals.len(), None);
+            let output = checker.block(&pre.body, &locals, 0)?;
+            trap = output.trap;
+            let valid = checker.bdd.not(trap)?;
+            domain = checker.bdd.apply(Op::And, output.bits[0], valid)?;
+        }
+        checker.function = function;
+        let mut locals = inputs;
+        locals.resize(function.locals.len(), None);
         let output = checker.block(&function.body, &locals, 0)?;
         let false_value = checker.bdd.not(output.bits[0])?;
-        checker.bdd.apply(Op::Or, output.trap, false_value)
+        let failure = checker.bdd.apply(Op::Or, output.trap, false_value)?;
+        let within = checker.bdd.apply(Op::And, domain, failure)?;
+        let root = checker.bdd.apply(Op::Or, trap, within)?;
+        Ok((root, domain))
     })();
     report["bdd_nodes"] = json!(checker.bdd.nodes.len());
     report["operations"] = json!(checker.bdd.steps);
+    if let Ok((_, domain)) = &result {
+        report["assumption_nonempty"] = json!(*domain != ZERO);
+    }
     match result {
         Err(reason) => report["reason"] = json!(reason),
-        Ok(ZERO) => report["status"] = json!("proved"),
-        Ok(root) => {
+        Ok((ZERO, ZERO)) => report["reason"] = json!("precondition has an empty domain; refusing vacuous proof"),
+        Ok((ZERO, _)) => report["status"] = json!("proved"),
+        Ok((root, _)) => {
             let assignment = checker.bdd.witness(root, next);
             let args: Vec<i64> = variables
                 .iter()
@@ -409,9 +443,18 @@ pub(super) fn prove(program: &Program, map: &SourceMap, symbol: &str) -> Result<
                 .collect();
             let ir = qore_ir::lower(program, map);
             let mut fuel = Fuel { case: 0, total: 0 };
-            let reason = match execute(program, &ir, id, &args, &mut fuel, 0) {
-                Ok(Some(0)) => Some("property returned false".to_string()),
-                Err(Failure::Counterexample(reason)) => Some(reason),
+            let allowed = if let Some((pre_id, _)) = precondition {
+                execute(program, &ir, pre_id, &args, &mut fuel, 0)
+            } else {
+                Ok(Some(1))
+            };
+            let reason = match allowed {
+                Err(Failure::Counterexample(reason)) => Some(format!("precondition trapped: {reason}")),
+                Ok(Some(1)) => match execute(program, &ir, id, &args, &mut fuel, 0) {
+                    Ok(Some(0)) => Some("property returned false".to_string()),
+                    Err(Failure::Counterexample(reason)) => Some(reason),
+                    _ => None,
+                },
                 _ => None,
             };
             if let Some(reason) = reason {

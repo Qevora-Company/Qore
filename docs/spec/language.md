@@ -196,3 +196,24 @@ is single-threaded and is not formally verified.
 General heap ownership (nested owners), trait bounds and traits,
 closures, methods, `use`, other integer widths, C or Rust interop, concurrency,
 WebAssembly and cross-compilation.
+
+### Disjoint borrows and verification contracts
+
+For call-scoped references, different statically known struct fields or
+in-bounds literal fixed-array indices can be borrowed mutably at once.
+Overlapping paths, a whole value versus one of its fields, dynamic array
+indices, and moves of an owner borrowed by the same call remain rejected.
+Nested calls or assignments that conflict with an already evaluated
+borrow are rejected. This is not a general lifetime system.
+
+Symbolic verification can restrict a full-width scalar property with a
+separate bool-returning function of the same by-value parameter types:
+
+    qore prove examples/properties.qore --symbol increment_contract --symbolic --assume safe_increment_input
+
+The verifier proves that the property returns true without trapping on
+every input satisfying the precondition, requires a nonempty domain,
+and treats any trapping precondition as a failure. Counterexamples are
+independently replayed in the lowered IR; unsupported constructs or
+exhausted BDD resource limits yield unknown, not proved. This covers
+only the supported scalar symbolic subset, not whole-program verification.

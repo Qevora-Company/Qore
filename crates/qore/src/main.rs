@@ -19,7 +19,7 @@ const USAGE: &str = "usage:
   qore lsp
   qore optimize-report <file.qore>
   qore verify <file.qore>
-  qore prove <file.qore> --symbol <bool-property> [--min <int> --max <int> | --all-bits | --symbolic]
+  qore prove <file.qore> --symbol <bool-property> [--min <int> --max <int> | --all-bits | --symbolic [--assume <predicate>]]
   options: --message-format human|json, --help, --version";
 
 fn usage() -> Error {
@@ -57,8 +57,8 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
             qorec::lsp::serve(std::io::stdin().lock(), std::io::stdout().lock())?;
             return Ok(ExitCode::SUCCESS);
         }
-        "new" | "lock" | "build" | "run" | "check" | "inspect" | "impact" | "search" | "context" | "profile" | "session" | "verify" | "prove"
-        | "optimize-report" => {}
+        "new" | "lock" | "build" | "run" | "check" | "inspect" | "impact" | "search" | "context" | "profile" | "session" | "verify"
+        | "prove" | "optimize-report" => {}
         _ => return Err(usage()),
     }
     let (mut input, mut output, mut symbol, mut query) = (None, None, None, None);
@@ -66,6 +66,7 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
     let (mut min, mut max) = (None, None);
     let mut all_bits = false;
     let mut symbolic = false;
+    let mut assumption = None;
     let mut source = false;
     while let Some(a) = args.next() {
         let string = |args: &mut std::iter::Skip<std::env::ArgsOs>| args.next().and_then(|s| s.into_string().ok()).ok_or_else(usage);
@@ -86,6 +87,7 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
             Some("--source") if !source => source = true,
             Some("--all-bits") if !all_bits => all_bits = true,
             Some("--symbolic") if !symbolic => symbolic = true,
+            Some("--assume") if assumption.is_none() => assumption = Some(string(&mut args)?),
             Some("--message-format") => {
                 *format = match args.next().as_ref().and_then(|v| v.to_str()) {
                     Some("human") => MessageFormat::Human,
@@ -108,6 +110,7 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
         || (iterations.is_some() && command != "profile")
         || ((min.is_some() || max.is_some() || all_bits || symbolic) && command != "prove")
         || ((all_bits || symbolic) && (min.is_some() || max.is_some()))
+        || (assumption.is_some() && (command != "prove" || !symbolic))
         || (all_bits && symbolic)
     {
         return Err(usage());
@@ -137,6 +140,8 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
             let symbol = symbol.ok_or_else(usage)?;
             let report = if all_bits {
                 proof::prove_all_bits(&input, &symbol)?
+            } else if let Some(precondition) = assumption {
+                proof::prove_contract(&input, &symbol, &precondition)?
             } else if symbolic {
                 proof::prove_symbolic(&input, &symbol)?
             } else {

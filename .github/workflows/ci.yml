@@ -63,13 +63,17 @@ jobs:
           cp "target/release/qore$ext" "target/release/qorec$ext" "target/release/qore-ai$ext" dist/
           cp -r examples docs README.md LICENSE CONTRIBUTING.md SECURITY.md dist/
           mkdir -p dist/benchmarks
-          cp benchmarks/model_bench.py benchmarks/coding_trial.py benchmarks/tasks.jsonl benchmarks/titan_cuda.py benchmarks/qwen_full.py benchmarks/qwen_cpu_compare.py benchmarks/qwen_session.py benchmarks/qwen_attention.py benchmarks/language_compare.py benchmarks/latency_compare.py dist/benchmarks/
+          cp benchmarks/model_bench.py benchmarks/coding_trial.py benchmarks/tasks.jsonl benchmarks/titan_cuda.py benchmarks/qwen_full.py benchmarks/qwen_cpu_compare.py benchmarks/qwen_session.py benchmarks/qwen_attention.py benchmarks/language_compare.py benchmarks/latency_compare.py benchmarks/qore_gpu.py dist/benchmarks/
           cp -r benchmarks/results dist/benchmarks/
           mkdir -p dist/crates/qore_neural
           cp -r crates/qore_neural/cuda dist/crates/qore_neural/
           cd dist
           python ../tools/lsp_smoke.py "./qore$ext"
           python benchmarks/coding_trial.py --qore "./qore$ext" --submissions ../benchmarks/trial_reference --participant ci-reference --seed 73019 --output coding-trial.json
+          ./qore$ext lock examples/package-demo
+          ./qore$ext check examples/package-demo
+          test "$(./qore$ext run examples/package-demo | tr -d '\r')" = "$(printf '42\n6')"
+          rm -rf examples/package-demo/build
           ./qore$ext optimize-report examples/hello.qore > optimizer-report.json
           python -c 'import json; d=json.load(open("optimizer-report.json")); assert d["schema"]==1 and d["total_slots"]==d["promoted_slots"]+d["stack_slots"]'
           test "$(./qore$ext run examples/hello.qore | tr -d '\r')" = "Hello from Qore!"
@@ -87,6 +91,8 @@ jobs:
           ./qore$ext prove examples/properties.qore --symbol xor_identity --all-bits > proof-all-bits.json
           ./qore$ext prove examples/properties.qore --symbol checked_increment --symbolic > proof-symbolic.json
           python -c 'import json; d=json.load(open("proof-symbolic.json")); assert d["status"]=="proved" and d["input_space_exponent"]==64'
+          ./qore$ext prove examples/properties.qore --symbol increment_contract --symbolic --assume safe_increment_input > proof-contract.json
+          python -c 'import json; d=json.load(open("proof-contract.json")); assert d["status"]=="proved" and d["assumption_nonempty"]'
           printf '%s\n' '{"id":1,"op":"check"}' '{"id":2,"op":"verify"}' | ./qore$ext session examples/hello.qore > session.jsonl
           ./qore-ai$ext train examples/neural-toy.json neural-smoke.json 200 > neural-training.json
           ./qore-ai$ext infer neural-smoke.json 0,1,2 3 > neural-inference.json

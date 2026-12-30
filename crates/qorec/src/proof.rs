@@ -409,5 +409,13 @@ pub fn prove_symbolic(root: &Path, symbol: &str) -> Result<Value, Error> {
 }
 
 pub fn prove_symbolic_program(program: &Program, map: &SourceMap, symbol: &str) -> Result<Value, Error> {
-    symbolic::prove(program, map, symbol)
+    symbolic::prove(program, map, symbol, None)
+}
+
+
+/// Full-width symbolic verification under a separately named checked predicate.
+/// A trapping or empty precondition is never accepted as a successful proof.
+pub fn prove_contract(root: &Path, symbol: &str, assumption: &str) -> Result<Value, Error> {
+    let (program, map) = check(root)?;
+    symbolic::prove(&program, &map, symbol, Some(assumption))
 }

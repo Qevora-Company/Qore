@@ -114,3 +114,29 @@ fn main() {}
         assert!(report["reason"].is_string());
     }
 }
+
+#[test]
+fn full_width_contracts_are_nonvacuous_and_replay_failures() {
+    let temp = qorec::TempDir::new().unwrap();
+    let root = temp.path().join("contract.qore");
+    std::fs::write(&root, r#"
+fn safe(x: int) -> bool { x < 9223372036854775807 }
+fn impossible(x: int) -> bool { x != x }
+fn unsafe_pre(x: int) -> bool { x + 1 > x }
+fn increment(x: int) -> bool { x + 1 > x }
+fn bad(x: int) -> bool { x == 0 }
+fn main() {}
+"#).unwrap();
+    let good = qorec::proof::prove_contract(&root, "increment", "safe").unwrap();
+    assert_eq!(good["status"], "proved");
+    assert_eq!(good["assumption_nonempty"], true);
+    let empty = qorec::proof::prove_contract(&root, "increment", "impossible").unwrap();
+    assert_eq!(empty["status"], "unknown");
+    assert_eq!(empty["assumption_nonempty"], false);
+    let bad = qorec::proof::prove_contract(&root, "bad", "safe").unwrap();
+    assert_eq!(bad["status"], "disproved");
+    assert_eq!(bad["ir_replay"], "confirmed");
+    let trap = qorec::proof::prove_contract(&root, "increment", "unsafe_pre").unwrap();
+    assert_eq!(trap["status"], "disproved");
+    assert!(trap["reason"].as_str().unwrap().contains("precondition trapped"));
+}

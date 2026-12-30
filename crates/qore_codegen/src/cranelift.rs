@@ -208,17 +208,17 @@ struct Translator<'a, 'b> {
     regs: Vec<Option<Value>>,
     slots: Vec<LocalStorage>,
     slot_plan: slots::Plan,
-    constant_ints: Vec<bool>,
+    constant_ints: Vec<Option<i64>>,
 }
 
 /// IR registers are single-assignment. Do not add a dynamic-width guard to
 /// literal divisors: the backend can strength-reduce constants directly.
-fn constant_ints(f: &qore_ir::Function) -> Vec<bool> {
-    let mut constants = vec![false; f.regs.len()];
+fn constant_ints(f: &qore_ir::Function) -> Vec<Option<i64>> {
+    let mut constants = vec![None; f.regs.len()];
     for block in &f.blocks {
         for inst in &block.insts {
-            if let Inst::ConstInt { dst, .. } = *inst {
-                constants[dst as usize] = true;
+            if let Inst::ConstInt { dst, value } = *inst {
+                constants[dst as usize] = Some(value);
             }
         }
     }
@@ -440,8 +440,8 @@ impl Translator<'_, '_> {
             Inst::Binary { dst, op, lhs, rhs, site } => {
                 let a = self.get(lhs)?;
                 let b = self.get(rhs)?;
-                let dynamic_divisor = !self.constant_ints[rhs as usize];
-                self.regs[dst as usize] = Some(self.binary(op, a, b, site, dynamic_divisor));
+                let divisor = self.constant_ints[rhs as usize];
+                self.regs[dst as usize] = Some(self.binary(op, a, b, site, divisor));
             }
             Inst::Unary { dst, op, src, site } => {
                 let v = self.get(src)?;
@@ -553,6 +553,28 @@ impl Translator<'_, '_> {
         self.builder.block_params(join)[0]
     }
 
+    /// For d=2^k-1, k>=31, two unsigned folds reduce any magnitude in
+    /// 0..=2^63 to at most d+2, then one subtraction yields [0,d).
+    /// Restore the signed remainder's sign. INT_MIN is represented by its
+    /// unsigned magnitude; internal wrapping negation is intentional.
+    fn mersenne_remainder(&mut self, a: Value, mask: i64) -> Value {
+        let negative = self.builder.ins().icmp_imm_s(IntCC::SignedLessThan, a, 0);
+        let negated = self.builder.ins().ineg(a);
+        let mut magnitude = self.builder.ins().select(negative, negated, a);
+        let shift = self.int((mask as u64 + 1).trailing_zeros().into());
+        let divisor = self.int(mask);
+        for _ in 0..2 {
+            let low = self.builder.ins().band(magnitude, divisor);
+            let high = self.builder.ins().ushr(magnitude, shift);
+            magnitude = self.builder.ins().iadd(low, high);
+        }
+        let reduce = self.builder.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, magnitude, divisor);
+        let reduced = self.builder.ins().isub(magnitude, divisor);
+        let result = self.builder.ins().select(reduce, reduced, magnitude);
+        let negated = self.builder.ins().ineg(result);
+        self.builder.ins().select(negative, negated, result)
+    }
+
     /// Called only after the original divisor was checked for zero.
     fn wide_division(&mut self, divide: bool, a: Value, b: Value, site: usize) -> Value {
         let is_min = self.builder.ins().icmp_imm_s(IntCC::Equal, a, i64::MIN);
@@ -566,7 +588,7 @@ impl Translator<'_, '_> {
         }
     }
 
-    fn binary(&mut self, op: BinaryOp, a: Value, b: Value, site: usize, dynamic_divisor: bool) -> Value {
+    fn binary(&mut self, op: BinaryOp, a: Value, b: Value, site: usize, divisor: Option<i64>) -> Value {
         use BinaryOp::*;
         let int_cc = match op {
             EqI => Some(IntCC::Equal),
@@ -604,7 +626,14 @@ impl Translator<'_, '_> {
                 self.check(overflow, Check::Overflow, site);
                 value
             }
-            DivI | RemI => self.checked_division(op == DivI, a, b, site, dynamic_divisor),
+            DivI | RemI => {
+                if op == RemI {
+                    if let Some(mask) = divisor.filter(|&n| n >= i64::from(i32::MAX) && (n as u64 + 1).is_power_of_two()) {
+                        return self.mersenne_remainder(a, mask);
+                    }
+                }
+                self.checked_division(op == DivI, a, b, site, divisor.is_none())
+            }
             BitAndI => self.builder.ins().band(a, b),
             BitOrI => self.builder.ins().bor(a, b),
             BitXorI => self.builder.ins().bxor(a, b),
