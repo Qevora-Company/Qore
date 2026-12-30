@@ -10,7 +10,7 @@ pub use lower::lower;
 
 use serde::Serialize;
 
-pub const IR_SCHEMA_VERSION: u32 = 4;
+pub const IR_SCHEMA_VERSION: u32 = 5;
 
 pub type Reg = u32;
 pub type BlockId = u32;
@@ -20,6 +20,9 @@ pub type SlotId = u32;
 pub enum RegType {
     I64,
     F64,
+    /// The owner of a `text` or `vec`, or null. Memory that holds one never
+    /// holds anything else.
+    Heap,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]

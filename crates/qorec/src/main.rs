@@ -1,18 +1,21 @@
-use qorec::{Error, MessageFormat};
+use qorec::{Error, MessageFormat, Mode};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: qorec <file.qore> [-o <path>] [--emit exe|obj|ast|hir|ir|graph|check] [--message-format human|json]";
+const USAGE: &str =
+    "usage: qorec <file.qore> [-o <path>] [--emit exe|obj|c|ast|hir|ir|graph|check] [--release] [--message-format human|json]";
 
 struct Options {
     input: PathBuf,
     output: Option<PathBuf>,
     emit: String,
+    mode: Mode,
 }
 
 fn parse_args(format: &mut MessageFormat) -> Result<Option<Options>, Error> {
     let mut args = std::env::args_os().skip(1);
     let (mut input, mut output, mut emit) = (None, None, "exe".to_string());
+    let mut mode = Mode::Quick;
     let usage = || Error::Other(USAGE.into());
     while let Some(a) = args.next() {
         match a.to_str() {
@@ -24,6 +27,7 @@ fn parse_args(format: &mut MessageFormat) -> Result<Option<Options>, Error> {
                 println!("{USAGE}");
                 return Ok(None);
             }
+            Some("--release") => mode = Mode::Release,
             Some("-o") => output = Some(PathBuf::from(args.next().ok_or_else(usage)?)),
             Some("--emit") => emit = args.next().and_then(|v| v.into_string().ok()).ok_or_else(usage)?,
             Some("--message-format") => {
@@ -38,7 +42,10 @@ fn parse_args(format: &mut MessageFormat) -> Result<Option<Options>, Error> {
             _ => return Err(usage()),
         }
     }
-    Ok(Some(Options { input: input.ok_or_else(usage)?, output, emit }))
+    if mode == Mode::Release && emit != "exe" {
+        return Err(usage());
+    }
+    Ok(Some(Options { input: input.ok_or_else(usage)?, output, emit, mode }))
 }
 
 fn json(schema: u32, key: &str, value: &impl serde::Serialize) -> Result<(), Error> {
@@ -52,11 +59,15 @@ fn run(options: Options) -> Result<(), Error> {
     match options.emit.as_str() {
         "exe" => {
             let output = options.output.unwrap_or_else(|| qorec::default_output(input));
-            qorec::build(input, &output)
+            qorec::build_with(input, &output, options.mode)
         }
         "obj" => {
             let output = options.output.unwrap_or_else(|| input.with_extension("o"));
             qorec::write_object(input, &output)
+        }
+        "c" => {
+            print!("{}", qorec::c_source(input)?);
+            Ok(())
         }
         "ast" => {
             let sources = qorec::parse_program(input)?;

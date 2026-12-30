@@ -156,7 +156,9 @@ fn mutated_programs_never_crash_the_compiler() {
                 let graph = qorec::semantic::Graph::from_program(&program, &map);
                 assert_eq!(graph.functions.len(), program.functions.len());
                 assert!(graph.functions.iter().all(|f| f.calls.iter().all(|&id| id < graph.functions.len())));
-                CraneliftBackend.emit_object(&qore_ir::lower(&program, &map)).expect("checked program must compile");
+                let ir = qore_ir::lower(&program, &map);
+                CraneliftBackend.emit_object(&ir).expect("checked program must compile");
+                qore_codegen::c::emit(&ir).expect("checked program must translate to C");
                 true
             }
             Err(e) => {

@@ -86,6 +86,8 @@ fn scalar(ty: &Type) -> Scalar {
 fn reg_type(program: &hir::Program, ty: &Type) -> RegType {
     if *ty == Type::Float && !program.is_aggregate(ty) {
         RegType::F64
+    } else if ty.is_heap() {
+        RegType::Heap
     } else {
         RegType::I64
     }
@@ -142,7 +144,7 @@ impl<'a> Builder<'a> {
         for id in f.params..b.owned.len() {
             if b.owned[id] {
                 let addr = b.local_addr(id);
-                let zero = b.int(0);
+                let zero = b.null();
                 b.emit(Inst::Store { addr, offset: 0, value: zero });
             }
         }
@@ -227,6 +229,13 @@ impl<'a> Builder<'a> {
         dst
     }
 
+    /// An empty owner, which `HeapDrop` ignores.
+    fn null(&mut self) -> Reg {
+        let dst = self.reg(RegType::Heap);
+        self.emit(Inst::ConstInt { dst, value: 0 });
+        dst
+    }
+
     fn string(&mut self, s: &str) -> Reg {
         let index = self.strings.intern(s);
         let dst = self.reg(RegType::I64);
@@ -273,7 +282,9 @@ impl<'a> Builder<'a> {
     }
 
     fn runtime(&mut self, function: RuntimeFn, args: Vec<Reg>, returns: bool) -> Option<Reg> {
-        let dst = returns.then(|| self.reg(RegType::I64));
+        let owner = matches!(function, RuntimeFn::VecNew(_) | RuntimeFn::TextNew | RuntimeFn::HeapClone);
+        let ty = if owner { RegType::Heap } else { RegType::I64 };
+        let dst = returns.then(|| self.reg(ty));
         self.emit(Inst::Runtime { dst, function, args });
         dst
     }
@@ -313,9 +324,9 @@ impl<'a> Builder<'a> {
     }
 
     fn drop_addr(&mut self, addr: Reg) {
-        let handle = self.load(addr, 0, RegType::I64);
+        let handle = self.load(addr, 0, RegType::Heap);
         self.runtime(RuntimeFn::HeapDrop, vec![handle], false);
-        let zero = self.int(0);
+        let zero = self.null();
         self.emit(Inst::Store { addr, offset: 0, value: zero });
     }
 
@@ -557,7 +568,7 @@ impl<'a> Builder<'a> {
                 let addr = self.place(e);
                 if e.ty.is_heap() && matches!(e.kind, ExprKind::Move(_)) {
                     let value = self.load(addr, 0, ty);
-                    let zero = self.int(0);
+                    let zero = self.null();
                     self.emit(Inst::Store { addr, offset: 0, value: zero });
                     Some(value)
                 } else {
@@ -711,7 +722,7 @@ impl<'a> Builder<'a> {
             match a {
                 hir::Arg::Value(v) | hir::Arg::Ref { place: v, .. } if v.ty.is_heap() && !matches!(v.kind, ExprKind::Local(_)) => {
                     let addr = self.temp(1);
-                    let zero = self.int(0);
+                    let zero = self.null();
                     self.emit(Inst::Store { addr, offset: 0, value: zero });
                     self.scopes.last_mut().expect("argument scope").push(Owner::Pending(addr));
                     let Some(value) = self.eval(v) else {
@@ -740,7 +751,7 @@ impl<'a> Builder<'a> {
         // The callee becomes the sole owner at the call boundary. Clearing
         // pending slots transfers handles instead of dropping them.
         for addr in pending {
-            let zero = self.int(0);
+            let zero = self.null();
             self.emit(Inst::Store { addr, offset: 0, value: zero });
         }
         self.scopes.pop();

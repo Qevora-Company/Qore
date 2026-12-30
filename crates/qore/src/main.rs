@@ -1,6 +1,6 @@
 //! The qore command: compile, inspect and profile native Qore programs.
 
-use qorec::{context, profile, proof, testing, Error, MessageFormat, TempDir};
+use qorec::{context, profile, proof, testing, Error, MessageFormat, Mode, TempDir};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -8,11 +8,12 @@ use std::process::{Command, ExitCode};
 const USAGE: &str = "usage:
   qore new <directory>
   qore lock <project-directory>
-  qore build <file.qore | project-directory> [-o <path>]
-  qore run|check <project-directory>
+  qore build <file.qore | project-directory> [-o <path>] [--release]
+  qore run <file.qore | project-directory> [--release]
+  qore check <project-directory>
   qore test <file.qore | project-directory> [--filter <text>] [--affected-by <function or type>]
   qore fix <file.qore> [--guess]
-  qore run|check|inspect <file.qore>
+  qore check|inspect <file.qore>
   qore impact <file.qore> --symbol <name>
   qore search <file.qore> --query <text> [--limit <n>]
   qore context <file.qore> --symbol <name> [--budget-bytes <n>] [--source]
@@ -95,6 +96,7 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
     let mut assumption = None;
     let mut source = false;
     let mut guess = false;
+    let mut mode = Mode::Quick;
     let (mut filter, mut affected_by) = (None, None);
     while let Some(a) = args.next() {
         let string = |args: &mut std::iter::Skip<std::env::ArgsOs>| args.next().and_then(|s| s.into_string().ok()).ok_or_else(usage);
@@ -113,6 +115,7 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
             Some("--min") if min.is_none() => min = Some(string(&mut args)?.parse::<i64>().map_err(|_| usage())?),
             Some("--max") if max.is_none() => max = Some(string(&mut args)?.parse::<i64>().map_err(|_| usage())?),
             Some("--source") if !source => source = true,
+            Some("--release") if mode == Mode::Quick => mode = Mode::Release,
             Some("--guess") if !guess => guess = true,
             Some("--filter") if filter.is_none() => filter = Some(string(&mut args)?),
             Some("--affected-by") if affected_by.is_none() => affected_by = Some(string(&mut args)?),
@@ -143,6 +146,7 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
         || ((all_bits || symbolic) && (min.is_some() || max.is_some()))
         || (assumption.is_some() && (command != "prove" || !symbolic))
         || (all_bits && symbolic)
+        || (mode == Mode::Release && !matches!(command.as_str(), "build" | "run"))
         || (guess && command != "fix")
         || ((filter.is_some() || affected_by.is_some()) && command != "test")
     {
@@ -158,7 +162,7 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
         if command == "check" {
             qorec::package::check(&input)?;
         } else {
-            let executable = qorec::package::build(&input)?;
+            let executable = qorec::package::build_with(&input, mode)?;
             if command == "run" {
                 let status = Command::new(executable).status().map_err(|e| Error::Other(format!("cannot run package: {e}")))?;
                 return Ok(status.code().map_or(ExitCode::FAILURE, |code| ExitCode::from(code as u8)));
@@ -217,11 +221,11 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
         "check" => {
             qorec::check(&input)?;
         }
-        "build" => qorec::build(&input, &output.unwrap_or_else(|| qorec::default_output(&input)))?,
+        "build" => qorec::build_with(&input, &output.unwrap_or_else(|| qorec::default_output(&input)), mode)?,
         _ => {
             let temp = TempDir::new()?;
             let program = temp.path().join(if cfg!(windows) { "program.exe" } else { "program" });
-            qorec::build(&input, &program)?;
+            qorec::build_with(&input, &program, mode)?;
             let status = Command::new(&program).status().map_err(|e| Error::Other(format!("cannot run program: {e}")))?;
             return Ok(match status.code() {
                 Some(code) => ExitCode::from(code as u8),

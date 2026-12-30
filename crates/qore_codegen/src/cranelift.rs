@@ -1,6 +1,6 @@
 //! Cranelift backend.
 
-use crate::{inline, slots, Backend};
+use crate::{inline, slots, steady, Backend};
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{
     self as clif, types, AbiParam, InstBuilder, MemFlagsData, Signature, StackSlotData, StackSlotKind, TrapCode, Value,
@@ -14,11 +14,11 @@ use qore_ir::{BinaryOp, Element, Inst, RegType, RuntimeFn, Scalar, Terminator, U
 #[derive(Default)]
 pub struct CraneliftBackend;
 
-const MAX_FRAME_BYTES: u64 = 4 * 1024 * 1024;
+pub(crate) const MAX_FRAME_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Keep in step with `qore_trap` in the runtime.
 #[derive(Clone, Copy)]
-enum Check {
+pub(crate) enum Check {
     Overflow = 0,
     DivideByZero = 1,
     Bounds = 2,
@@ -39,17 +39,19 @@ mod heap {
 /// other write can change a length or a buffer pointer. Elements have no region
 /// of their own, because `&mut list[i]` is an ordinary address.
 const HEADER_REGION: u32 = 1;
+/// Alias region of the places that hold an owner of a list or text.
+const OWNER_REGION: u32 = 2;
 
 fn clif_type(t: RegType) -> types::Type {
     match t {
-        RegType::I64 => types::I64,
+        RegType::I64 | RegType::Heap => types::I64,
         RegType::F64 => types::F64,
     }
 }
 
 /// Bytes from one vector element to the next. An empty struct still takes
 /// space, so that a length never outgrows its buffer.
-fn width(element: Element) -> u32 {
+pub(crate) fn width(element: Element) -> u32 {
     match element {
         Element::Byte => 1,
         Element::Word => 8,
@@ -190,7 +192,7 @@ impl Backend for CraneliftBackend {
         let mut bodies = Vec::with_capacity(ir.functions.len());
         let mut context = module.make_context();
         let mut builder_context = FunctionBuilderContext::new();
-        for f in &ir.functions {
+        for (f, lists) in ir.functions.iter().zip(steady::analyze(&ir.functions)) {
             let params: Vec<_> = f.params.iter().map(|&t| clif_type(t)).collect();
             context.func.signature = signature(&module, &params, f.ret.map(clif_type));
             let builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
@@ -205,6 +207,8 @@ impl Backend for CraneliftBackend {
                 slots: Vec::new(),
                 slot_plan: slots::analyze(f),
                 constant_ints: constant_ints(f),
+                headers: vec![None; f.params.len()],
+                lists,
             }
             .run()?;
             bodies.push(std::mem::replace(&mut context.func, clif::Function::new()));
@@ -256,11 +260,23 @@ struct Translator<'a, 'b> {
     slots: Vec<LocalStorage>,
     slot_plan: slots::Plan,
     constant_ints: Vec<Option<i64>>,
+    /// Parameter of the steady list that a register owns.
+    lists: Vec<Option<u32>>,
+    /// The list behind each parameter, if it is steady.
+    headers: Vec<Option<List>>,
+}
+
+/// A list and what is known about it, or must be read from its header.
+#[derive(Clone, Copy)]
+struct List {
+    owner: Value,
+    len: Option<Value>,
+    data: Option<Value>,
 }
 
 /// IR registers are single-assignment. Do not add a dynamic-width guard to
 /// literal divisors: the backend can strength-reduce constants directly.
-fn constant_ints(f: &qore_ir::Function) -> Vec<Option<i64>> {
+pub(crate) fn constant_ints(f: &qore_ir::Function) -> Vec<Option<i64>> {
     let mut constants = vec![None; f.regs.len()];
     for block in &f.blocks {
         for inst in &block.insts {
@@ -270,6 +286,11 @@ fn constant_ints(f: &qore_ir::Function) -> Vec<Option<i64>> {
         }
     }
     constants
+}
+
+/// The divisor, if it is 2^k - 1 with k >= 31, which needs no division.
+pub(crate) fn mersenne_mask(divisor: i64) -> Option<i64> {
+    (divisor >= i64::from(i32::MAX) && (divisor as u64 + 1).is_power_of_two()).then_some(divisor)
 }
 
 /// Blocks reachable from the entry, in reverse postorder, so that every
@@ -329,6 +350,9 @@ impl Translator<'_, '_> {
         let ir = self.ir;
         for &n in &order {
             self.builder.switch_to_block(blocks[n]);
+            if n == 0 {
+                self.read_steady_lists();
+            }
             for inst in &ir.blocks[n].insts {
                 self.inst(inst)?;
             }
@@ -361,6 +385,20 @@ impl Translator<'_, '_> {
         let config = self.module.target_config();
         self.builder.finalize(config);
         Ok(())
+    }
+
+    fn read_steady_lists(&mut self) {
+        for p in 0..self.headers.len() {
+            if self.lists.contains(&Some(p as u32)) {
+                let address = self.regs[p].expect("a parameter has a value");
+                let flags = self.region(OWNER_REGION, "heap owner");
+                let owner = self.builder.ins().load(types::I64, flags, address, 0);
+                let header = self.header();
+                let len = self.builder.ins().load(types::I64, header, owner, heap::LEN);
+                let data = self.builder.ins().load(types::I64, header, owner, heap::DATA);
+                self.headers[p] = Some(List { owner, len: Some(len), data: Some(data) });
+            }
+        }
     }
 
     fn call(&mut self, id: FuncId, args: &[Value]) -> Option<Value> {
@@ -400,15 +438,27 @@ impl Translator<'_, '_> {
         self.builder.ins().iadd_imm_u(base, i64::from(words) * 8)
     }
 
-    fn header(&mut self) -> MemFlagsData {
-        let data = clif::AliasRegionData { user_id: HEADER_REGION, description: "heap header".into() };
+    fn region(&mut self, user_id: u32, description: &'static str) -> MemFlagsData {
+        let data = clif::AliasRegionData { user_id, description: description.into() };
         MemFlagsData::trusted().with_alias_region(Some(self.builder.func.dfg.alias_regions.insert(data)))
     }
 
+    fn header(&mut self) -> MemFlagsData {
+        self.region(HEADER_REGION, "heap header")
+    }
+
+    /// Flags to load or store the value of register `r`.
+    fn memory(&mut self, r: u32) -> MemFlagsData {
+        match self.ir.regs[r as usize] {
+            RegType::Heap => self.region(OWNER_REGION, "heap owner"),
+            _ => MemFlagsData::trusted(),
+        }
+    }
+
     /// Address of vector element `index`, which the caller has checked.
-    fn element(&mut self, vector: Value, index: Value, element: Element) -> Value {
+    fn element(&mut self, list: List, index: Value, element: Element) -> Value {
         let header = self.header();
-        let data = self.builder.ins().load(types::I64, header, vector, heap::DATA);
+        let data = list.data.unwrap_or_else(|| self.builder.ins().load(types::I64, header, list.owner, heap::DATA));
         let offset = match element {
             Element::Byte => index,
             Element::Word => self.builder.ins().ishl_imm_u(index, 3),
@@ -443,9 +493,9 @@ impl Translator<'_, '_> {
     }
 
     /// Heap operations compiled inline. Only growth calls the runtime.
-    fn heap_access(&mut self, function: RuntimeFn, args: &[Value], ty: types::Type) -> Option<Value> {
+    fn heap_access(&mut self, function: RuntimeFn, list: List, args: &[Value], ty: types::Type) -> Option<Value> {
         let header = self.header();
-        let vector = args[0];
+        let vector = list.owner;
         if function == RuntimeFn::HeapCapacity {
             return Some(self.builder.ins().load(types::I64, header, vector, heap::CAPACITY));
         }
@@ -454,7 +504,7 @@ impl Translator<'_, '_> {
             self.builder.ins().store(header, zero, vector, heap::LEN);
             return None;
         }
-        let len = self.builder.ins().load(types::I64, header, vector, heap::LEN);
+        let len = list.len.unwrap_or_else(|| self.builder.ins().load(types::I64, header, vector, heap::LEN));
         match function {
             RuntimeFn::HeapLen => Some(len),
             RuntimeFn::VecAddr(element) | RuntimeFn::VecGet(element) | RuntimeFn::VecSet(element) => {
@@ -463,7 +513,7 @@ impl Translator<'_, '_> {
                 // Unsigned comparison also rejects negative indexes.
                 let outside = self.builder.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, index, len);
                 self.check_at(outside, Check::VectorBounds, |_| site);
-                let at = self.element(vector, index, element);
+                let at = self.element(list, index, element);
                 if matches!(function, RuntimeFn::VecAddr(_)) {
                     return Some(at);
                 }
@@ -484,7 +534,7 @@ impl Translator<'_, '_> {
                 self.call(self.runtime.vec_grow, &[vector, args[2]]);
                 self.builder.ins().jump(store, &[]);
                 self.builder.switch_to_block(store);
-                let at = self.element(vector, len, element);
+                let at = self.element(list, len, element);
                 self.store_element(args[1], at, element);
                 let next = self.builder.ins().iadd_imm_u(len, 1);
                 self.builder.ins().store(header, next, vector, heap::LEN);
@@ -495,7 +545,7 @@ impl Translator<'_, '_> {
                 self.check_at(empty, Check::EmptyPop, |_| args[1]);
                 let last = self.builder.ins().iadd_imm_s(len, -1);
                 self.builder.ins().store(header, last, vector, heap::LEN);
-                let at = self.element(vector, last, element);
+                let at = self.element(list, last, element);
                 Some(self.load_element(at, element, ty))
             }
             _ => unreachable!("not a heap access"),
@@ -531,7 +581,6 @@ impl Translator<'_, '_> {
     }
 
     fn inst(&mut self, inst: &Inst) -> Result<(), String> {
-        let flags = MemFlagsData::trusted();
         match *inst {
             Inst::ConstInt { dst, value } => self.regs[dst as usize] = Some(self.int(value)),
             Inst::ConstFloat { dst, value } => self.regs[dst as usize] = Some(self.builder.ins().f64const(value)),
@@ -558,6 +607,10 @@ impl Translator<'_, '_> {
                 let offset = self.builder.ins().imul(index, scale);
                 self.regs[dst as usize] = Some(self.builder.ins().iadd(base, offset));
             }
+            Inst::Load { dst, .. } if self.lists[dst as usize].is_some() => {
+                let list = self.lists[dst as usize].and_then(|p| self.headers[p as usize]);
+                self.regs[dst as usize] = list.map(|l| l.owner);
+            }
             Inst::Load { dst, addr, offset } => {
                 let result = if let Some(var) = self.promoted(addr) {
                     debug_assert_eq!(offset, 0);
@@ -566,11 +619,13 @@ impl Translator<'_, '_> {
                     let addr = self.get(addr)?;
                     let at = self.address(addr, offset);
                     let ty = clif_type(self.ir.regs[dst as usize]);
+                    let flags = self.memory(dst);
                     self.builder.ins().load(ty, flags, at, 0)
                 };
                 self.regs[dst as usize] = Some(result);
             }
             Inst::Store { addr, offset, value } => {
+                let flags = self.memory(value);
                 let value = self.get(value)?;
                 if let Some(var) = self.promoted(addr) {
                     debug_assert_eq!(offset, 0);
@@ -642,6 +697,7 @@ impl Translator<'_, '_> {
                 }
             }
             Inst::Runtime { dst, function, ref args } => {
+                let list = args.first().and_then(|&r| self.lists[r as usize]).and_then(|p| self.headers[p as usize]);
                 let args = args.iter().map(|&a| self.get(a)).collect::<Result<Vec<_>, _>>()?;
                 let id = match function {
                     RuntimeFn::HeapLen
@@ -653,7 +709,8 @@ impl Translator<'_, '_> {
                     | RuntimeFn::VecSet(_)
                     | RuntimeFn::VecPop(_) => {
                         let ty = dst.map_or(types::I64, |r| clif_type(self.ir.regs[r as usize]));
-                        let result = self.heap_access(function, &args, ty);
+                        let list = list.unwrap_or(List { owner: args[0], len: None, data: None });
+                        let result = self.heap_access(function, list, &args, ty);
                         if let Some(dst) = dst {
                             self.regs[dst as usize] = result;
                         }
@@ -810,7 +867,7 @@ impl Translator<'_, '_> {
             }
             DivI | RemI => {
                 if op == RemI {
-                    if let Some(mask) = rhs.filter(|&n| n >= i64::from(i32::MAX) && (n as u64 + 1).is_power_of_two()) {
+                    if let Some(mask) = rhs.and_then(mersenne_mask) {
                         return self.mersenne_remainder(a, mask);
                     }
                 }

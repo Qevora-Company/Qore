@@ -9,7 +9,7 @@
 A compiled programming language by Qevora.
 
 Qore 0.1.0 is an early compiler: it builds small native programs through
-[Cranelift](https://cranelift.dev/). It is not production ready; exploratory comparisons are archived in the benchmark reports.
+[Cranelift](https://cranelift.dev/), or through C for release builds. It is not production ready; exploratory comparisons are archived in the benchmark reports.
 
 ```qore
 struct Player { name: str, wins: int, games: int }
@@ -40,14 +40,19 @@ The [paired native-build benchmark](benchmarks/results/qore-low-latency-build-20
 measured 32.57 ms versus 184.40 ms baseline on one CPU VM (9 repetitions);
 [three-way results](benchmarks/results/qore-low-latency-rust-blood-20261230.json)
 show Rust and Blood still ahead in the tested runtime workloads.
-On [four newer workloads](docs/benchmarks.md#inline-list-access-and-small-function-inlining-2026-12-30),
-Qore is ahead of Rust on recursive calls and 1.1 to 1.5 times slower on lists and text.
+Newer [release builds](docs/benchmarks.md#release-builds-2026-12-30) match or beat Rust with the
+same overflow checks on eight small programs. Against Rust's default, which skips those
+checks, Qore is 2.5 times faster on text and 14% slower at worst.
+
+`qore run` and `qore build` compile in a fraction of a second. Add `--release` for the
+fastest program: it goes through the C compiler's optimizer, with every safety check kept.
 
 ```sh
 cargo build --locked --release
 ./target/release/qore new hello-project
 ./target/release/qore run hello-project/main.qore
 ./target/release/qore run examples/hello.qore
+./target/release/qore run --release examples/video/mandelbrot.qore
 ./target/release/qorec examples/tour.qore -o tour && ./tour
 ```
 
@@ -243,7 +248,7 @@ compile-only/exact-task accuracy. See [benchmark documentation](docs/benchmarks.
 | `qore_syntax` | lexer, parser, AST |
 | `qore_sema` | names, types, ownership |
 | `qore_ir` | intermediate representation and lowering |
-| `qore_codegen` | backend trait, Cranelift, C runtime |
+| `qore_codegen` | backend trait, Cranelift, C output for release builds, C runtime |
 | `qorec`, `qore` | compiler driver and CLI |
 | `qore_client` | local persistent compiler protocol client |
 | `qore_neural` | experimental neural engine, optional CUDA attention and Genesis inference, `qore-ai` CLI |

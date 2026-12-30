@@ -1,9 +1,11 @@
 //! Code generation backends. A backend turns an IR module into a native object
 //! file; LLVM or MLIR backends would implement the same trait.
 
+pub mod c;
 mod cranelift;
 mod inline;
 mod slots;
+mod steady;
 
 pub use cranelift::CraneliftBackend;
 

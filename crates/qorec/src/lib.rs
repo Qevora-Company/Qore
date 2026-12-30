@@ -298,10 +298,19 @@ impl Drop for TempDir {
 
 /// The C compiler used to build the runtime and link. `QORE_CC` overrides.
 fn linker() -> Result<std::ffi::OsString, Error> {
+    find_cc(if cfg!(windows) { &["clang", "gcc"] } else { &["cc", "clang", "gcc"] })
+}
+
+/// The C compiler for release builds. Clang makes faster programs of Qore's
+/// output than GCC in most benchmarks, so it comes first.
+fn optimizer() -> Result<std::ffi::OsString, Error> {
+    find_cc(if cfg!(windows) { &["clang", "gcc"] } else { &["clang", "cc", "gcc"] })
+}
+
+fn find_cc(candidates: &[&str]) -> Result<std::ffi::OsString, Error> {
     if let Some(cc) = std::env::var_os("QORE_CC") {
         return Ok(cc);
     }
-    let candidates: &[&str] = if cfg!(windows) { &["clang", "gcc"] } else { &["cc", "clang", "gcc"] };
     candidates
         .iter()
         .find(|c| Command::new(c).arg("--version").output().is_ok_and(|o| o.status.success()))
@@ -309,8 +318,18 @@ fn linker() -> Result<std::ffi::OsString, Error> {
         .ok_or_else(|| Error::Other(format!("no C toolchain found (tried {}); set QORE_CC", candidates.join(", "))))
 }
 
+/// How much work goes into making the program fast.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum Mode {
+    /// Built-in code generator: ready in a fraction of a second.
+    #[default]
+    Quick,
+    /// Translated to C and optimized as a whole by the C compiler.
+    Release,
+}
+
 /// Check an output path against every loaded source, including file modules.
-fn object_for_output(root: &Path, output: &Path) -> Result<Vec<u8>, Error> {
+fn module_for_output(root: &Path, output: &Path) -> Result<qore_ir::Module, Error> {
     let (program, map) = check_without_tests(root)?;
     let destination = match output.canonicalize() {
         Ok(path) => Some(path),
@@ -325,7 +344,7 @@ fn object_for_output(root: &Path, output: &Path) -> Result<Vec<u8>, Error> {
             }
         }
     }
-    CraneliftBackend.emit_object(&qore_ir::lower(&program, &map)).map_err(Error::Other)
+    Ok(qore_ir::lower(&program, &map))
 }
 
 /// Stage artifacts in the destination directory, so publishing is a single
@@ -342,7 +361,7 @@ fn publish(staged: &Path, output: &Path) -> Result<(), Error> {
 
 /// Compile a Qore program to an object file without clobbering source files.
 pub fn write_object(root: &Path, output: &Path) -> Result<(), Error> {
-    let object = object_for_output(root, output)?;
+    let object = CraneliftBackend.emit_object(&module_for_output(root, output)?).map_err(Error::Other)?;
     let temp = output_temp(output)?;
     let staged = temp.path().join("program.o");
     std::fs::write(&staged, object).map_err(|e| Error::Other(e.to_string()))?;
@@ -351,9 +370,52 @@ pub fn write_object(root: &Path, output: &Path) -> Result<(), Error> {
 
 /// Compile `root` to a native executable at `output`.
 pub fn build(root: &Path, output: &Path) -> Result<(), Error> {
-    let object = object_for_output(root, output)?;
-    let temp = output_temp(output)?;
-    publish(&link(&object, &temp)?, output)
+    build_with(root, output, Mode::Quick)
+}
+
+pub fn build_with(root: &Path, output: &Path, mode: Mode) -> Result<(), Error> {
+    let module = module_for_output(root, output)?;
+    match mode {
+        Mode::Quick => {
+            let object = CraneliftBackend.emit_object(&module).map_err(Error::Other)?;
+            let temp = output_temp(output)?;
+            publish(&link(&object, &temp)?, output)
+        }
+        Mode::Release => {
+            let source = qore_codegen::c::emit(&module).map_err(Error::Other)?;
+            let temp = output_temp(output)?;
+            publish(&compile_c(&source, &temp)?, output)
+        }
+    }
+}
+
+/// C source equivalent to the program, as release builds compile it.
+pub fn c_source(root: &Path) -> Result<String, Error> {
+    qore_codegen::c::emit(&lower(root)?).map_err(Error::Other)
+}
+
+/// Compile generated C. The executable is inside `temp`.
+fn compile_c(source: &str, temp: &TempDir) -> Result<PathBuf, Error> {
+    let path = temp.path().join("program.c");
+    let executable = temp.path().join(if cfg!(windows) { "program.exe" } else { "program" });
+    std::fs::write(&path, source).map_err(|e| Error::Other(e.to_string()))?;
+    let cc = optimizer()?;
+    let mut command = Command::new(&cc);
+    command.args(qore_codegen::c::C_FLAGS);
+    if cfg!(target_os = "linux") {
+        // Large frames must touch every page so overflow hits the guard page.
+        command.arg("-fstack-clash-protection");
+    }
+    let result = command
+        .arg(&path)
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .map_err(|e| Error::Other(format!("cannot run `{}`: {e}", cc.to_string_lossy())))?;
+    if !result.status.success() {
+        return Err(Error::Other(format!("the C compiler failed:\n{}", String::from_utf8_lossy(&result.stderr))));
+    }
+    Ok(executable)
 }
 
 /// Link an object file with the runtime. The executable is inside `temp`.

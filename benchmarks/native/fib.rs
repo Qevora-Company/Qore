@@ -6,5 +6,9 @@ fn fib(n: i64) -> i64 {
     }
 }
 fn main() {
-    println!("{}", fib(std::env::args().count() as i64 * 40))
+    let mut x = 7i64;
+    for _ in 0..1000 {
+        x = (x * 48271 + 1) % 2147483647
+    }
+    println!("{}", fib(39 + x % 2))
 }

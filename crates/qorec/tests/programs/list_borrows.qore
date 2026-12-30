@@ -1,0 +1,66 @@
+// Functions that keep a borrowed list as it is may read its header once.
+// These check that every way to change one still counts.
+fn total(v: &vec[int]) -> int {
+    var sum = 0
+    for x in v { sum += x }
+    sum
+}
+fn grow(v: &mut vec[int]) { for i in 0..100 { v.push(i) } }
+fn grow_through(v: &mut vec[int]) -> int {
+    let before = v.len()
+    grow(v)
+    v.len() - before
+}
+fn replace(v: &mut vec[int]) -> int {
+    let before = v[0]
+    v.clear()
+    for i in 1..6 { v.push(i * 10) }
+    before + v[4] + v.len()
+}
+fn shrink(v: &mut vec[int]) -> int {
+    var popped = 0
+    while v.len() > 1 { popped += v.pop() }
+    popped
+}
+fn halve(v: &mut vec[int], from: int, to: int) {
+    if to - from < 2 {
+        v[from] = v[from] / 2
+        return
+    }
+    let middle = (from + to) / 2
+    halve(v, from, middle)
+    halve(v, middle, to)
+}
+fn both(a: &mut vec[int], b: &vec[int]) -> int {
+    for i in 0..b.len() { a.push(b[i]) }
+    a.len() * 1000 + b.len()
+}
+fn join(a: &mut text, b: &text) -> int {
+    a.append(b)
+    a.append(b)
+    a.len() + b.len()
+}
+fn even(n: int, v: &mut vec[int]) -> int { if n == 0 { v.len() } else { odd(n - 1, v) } }
+fn odd(n: int, v: &mut vec[int]) -> int {
+    v.push(n)
+    if n == 0 { 0 - v.len() } else { even(n - 1, v) }
+}
+fn main() {
+    var v: vec[int] = [1, 2, 3]
+    print(total(&v))
+    print(grow_through(&mut v))
+    print("{v.len()} {total(&v)}")
+    print(replace(&mut v))
+    halve(&mut v, 0, 5)
+    print(v)
+    print(shrink(&mut v))
+    var w: vec[int] = [7, 8]
+    print("{both(&mut w, &v)} {w}")
+    print("{even(6, &mut w)} {w}")
+    var a: text = "ab"
+    let b: text = "cd"
+    print("{join(&mut a, &b)} {a}")
+    var least = -9223372036854775807
+    least -= 1
+    print("{least} {0} {-10} {99} {100} {1234567}")
+}

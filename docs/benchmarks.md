@@ -429,3 +429,39 @@ a language ranking. [Raw report](../benchmarks/results/qore-inline-heap-20261230
 Reproduce with:
 
     python benchmarks/native_compare.py --qore target/release/qore
+
+### Release builds (2026-12-30)
+
+`--release` translates the whole program and its runtime to C and optimizes them
+together with clang, or GCC if clang is missing. Every overflow, division,
+bounds and range check stays, unless the compiler proves that it cannot fail:
+
+- A function that never resizes a borrowed list reads its length and address once.
+- Lists cannot exceed 256 MiB, so arithmetic on an index that passed its bounds
+  check often needs no overflow check.
+- Small recursive functions are expanded up to three levels deep.
+- Numbers are written into text without `printf`. This helps normal builds too.
+
+Medians of eleven interleaved runs on one shared 4-core cloud VM, clang 18.1.3
+and rustc 1.100.1. "Rust, checked" makes the same overflow checks as Qore.
+"Rust" is its release default, where overflow goes unnoticed. Below 1.00 means
+that Qore was faster. All outputs matched.
+
+| Workload | Qore | Qore `--release` | Rust, checked | Rust | vs checked | vs Rust |
+|---|---:|---:|---:|---:|---:|---:|
+| fib: recursive calls | 239.0 ms | 185.1 ms | 299.8 ms | 188.1 ms | 0.62 | 0.98 |
+| gcd: 5M greatest common divisors | 376.4 ms | 341.0 ms | 342.4 ms | 343.3 ms | 1.00 | 0.99 |
+| matrix: 700 by 700 `float` matrix product | 666.9 ms | 136.5 ms | 350.8 ms | 120.2 ms | 0.39 | 1.14 |
+| nbody: 5M steps of five bodies | 396.7 ms | 209.7 ms | 208.9 ms | 208.3 ms | 1.00 | 1.01 |
+| report: text with 6M numbers written in it | 85.7 ms | 57.9 ms | 154.2 ms | 153.7 ms | 0.38 | 0.38 |
+| sieve: 20M-element `vec[bool]` | 288.4 ms | 232.1 ms | 236.1 ms | 218.3 ms | 0.98 | 1.06 |
+| sort: heapsort of 2M integers | 639.0 ms | 472.7 ms | 486.8 ms | 468.1 ms | 0.97 | 1.01 |
+| text: 20M two-byte appends | 76.0 ms | 24.4 ms | 62.2 ms | 61.9 ms | 0.39 | 0.39 |
+
+Differences under about 5% are within the noise of this machine. Building took
+30 ms on average, 268 ms with `--release`, and 187 ms for `rustc -O`. These are eight small
+programs, not a language ranking, and Blood was not measured here.
+[Raw report](../benchmarks/results/qore-release-native-20261230.json).
+
+GCC (`QORE_CC=gcc`) notices that `fib` repeats its own work and finishes it in
+about 2 ms, but it is slower than clang on `matrix` and `nbody`.

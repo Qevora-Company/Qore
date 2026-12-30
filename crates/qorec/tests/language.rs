@@ -13,9 +13,13 @@ fn cases(dir: &str) -> Vec<PathBuf> {
 }
 
 fn run(source: &Path) -> Output {
+    run_with(source, qorec::Mode::Quick)
+}
+
+fn run_with(source: &Path, mode: qorec::Mode) -> Output {
     let dir = qorec::TempDir::new().unwrap();
     let exe = dir.path().join(if cfg!(windows) { "t.exe" } else { "t" });
-    if let Err(e) = qorec::build(source, &exe) {
+    if let Err(e) = qorec::build_with(source, &exe, mode) {
         e.report(qorec::MessageFormat::Human);
         panic!("{} failed to build", source.display());
     }
@@ -58,6 +62,22 @@ fn runtime_checks_stop_the_program() {
     }
 }
 
+/// Release builds use another code generator, which must agree in every way.
+#[test]
+fn release_builds_behave_the_same() {
+    let sources: Vec<PathBuf> = cases("programs").into_iter().filter(|p| p.with_extension("out").exists()).chain(cases("panics")).collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..std::thread::available_parallelism().map_or(1, usize::from).min(4) {
+            scope.spawn(|| {
+                while let Some(source) = sources.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                    assert_eq!(run_with(source, qorec::Mode::Release), run(source), "{}", source.display());
+                }
+            });
+        }
+    });
+}
+
 #[test]
 fn invalid_programs_are_rejected_with_the_expected_code() {
     for source in cases("compile_fail") {
@@ -76,9 +96,11 @@ fn unbounded_recursion_crashes_instead_of_corrupting_memory() {
     let dir = qorec::TempDir::new().unwrap();
     let source = dir.path().join("r.qore");
     std::fs::write(&source, "fn f(n: int) -> int { let a = [n; 4096]\n f(n + 1) + a[0] }\nfn main() { print(f(0)) }\n").unwrap();
-    let out = run(&source);
-    assert!(!out.status.success());
-    assert!(out.stdout.is_empty());
+    for mode in [qorec::Mode::Quick, qorec::Mode::Release] {
+        let out = run_with(&source, mode);
+        assert!(!out.status.success());
+        assert!(out.stdout.is_empty());
+    }
 }
 
 #[test]

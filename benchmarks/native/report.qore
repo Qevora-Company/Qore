@@ -1,0 +1,6 @@
+fn main() {
+    var t: text = ""
+    for i in 0..3000000 { t.append("item {i * 7} of group {i % 13}, ") }
+    var sum = t.len()
+    print(sum)
+}

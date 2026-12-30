@@ -5,6 +5,32 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* Release builds compile this file together with the program, where the short
+ * append path is worth copying into every caller. */
+#define QORE_INLINE static inline __attribute__((always_inline))
+#define QORE_COLD __attribute__((cold, noinline))
+
+/* Decimal digits of v, written to end at `end`. Returns the first one. */
+static char *format_int(char *end, int64_t v) {
+    static const char pairs[] =
+        "0001020304050607080910111213141516171819202122232425262728293031323334353637383940414243444546474849"
+        "5051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899";
+    uint64_t rest = v < 0 ? 0 - (uint64_t)v : (uint64_t)v;
+    while (rest >= 100) {
+        end -= 2;
+        memcpy(end, pairs + rest % 100 * 2, 2);
+        rest /= 100;
+    }
+    if (rest >= 10) {
+        end -= 2;
+        memcpy(end, pairs + rest * 2, 2);
+    } else {
+        *--end = (char)('0' + rest);
+    }
+    if (v < 0) *--end = '-';
+    return end;
+}
+
 /* Layout of string literals emitted by the compiler. */
 typedef struct {
     uint64_t len;
@@ -16,7 +42,8 @@ static void newline_if(int64_t newline) {
 }
 
 void qore_print_int(int64_t v, int64_t newline) {
-    printf("%lld", (long long)v);
+    char buf[24], *end = buf + sizeof buf, *first = format_int(end, v);
+    fwrite(first, 1, (size_t)(end - first), stdout);
     newline_if(newline);
 }
 
@@ -155,7 +182,7 @@ void qore_panic(const qore_str *message, const qore_str *at) {
 }
 
 /* Failed compiler-inserted checks. Codes match the backend's `Check` enum. */
-void qore_trap(int64_t code, const qore_str *at) {
+QORE_COLD void qore_trap(int64_t code, const qore_str *at) {
     static const char *const messages[] = {
         "integer overflow",
         "division by zero",
@@ -216,7 +243,7 @@ static qore_heap *heap_create(size_t width, const qore_str *at) {
     return h;
 }
 
-static void grow_elements(qore_heap *h, size_t need, const qore_str *at) {
+static QORE_COLD void grow_elements(qore_heap *h, size_t need, const qore_str *at) {
     size_t max = QORE_OBJECT_LIMIT / h->width;
     if (need > max) heap_fail("heap object capacity limit exceeded", at);
     size_t cap = h->cap ? h->cap : 8;
@@ -271,13 +298,13 @@ void qore_heap_reserve(qore_heap *h, int64_t count, const qore_str *at) {
 }
 
 /* Out-of-line growth path of a push; element access is compiled inline. */
-void qore_vec_grow(qore_heap *h, const qore_str *at) {
+QORE_COLD void qore_vec_grow(qore_heap *h, const qore_str *at) {
     reserve_elements(h, h->len + 1, at);
 }
 
 /* Appends are often a few bytes, where a memcpy call costs more than the copy.
  * Each branch reads all of its input before writing, so ranges may overlap. */
-static void copy_bytes(unsigned char *dst, const unsigned char *src, size_t n) {
+QORE_INLINE void copy_bytes(unsigned char *dst, const unsigned char *src, size_t n) {
     if (n > 16) {
         memmove(dst, src, n);
     } else if (n >= 8) {
@@ -300,7 +327,7 @@ static void copy_bytes(unsigned char *dst, const unsigned char *src, size_t n) {
     }
 }
 
-static void append_chars(qore_heap *h, const char *data, size_t n, const qore_str *at) {
+QORE_INLINE void append_chars(qore_heap *h, const char *data, size_t n, const qore_str *at) {
     if (n > QORE_OBJECT_LIMIT - h->len)
         heap_fail("heap object capacity limit exceeded", at);
     reserve_elements(h, h->len + n, at);
@@ -330,8 +357,8 @@ void qore_text_append_text(qore_heap *h, const qore_heap *other, const qore_str 
 }
 
 void qore_text_append_int(qore_heap *h, int64_t v, const qore_str *at) {
-    char buf[24];
-    append_chars(h, buf, (size_t)snprintf(buf, sizeof buf, "%lld", (long long)v), at);
+    char buf[24], *end = buf + sizeof buf, *first = format_int(end, v);
+    append_chars(h, first, (size_t)(end - first), at);
 }
 
 void qore_text_append_float(qore_heap *h, double v, const qore_str *at) {
