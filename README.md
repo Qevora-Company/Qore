@@ -19,6 +19,10 @@ Requirements: a current stable Rust toolchain, and a C compiler for linking
 Native x86-64 GNU/Linux builds can reuse an embedded runtime object; set
 `QORE_RUNTIME_SOURCE=1` to force the C source path.
 See the [human and AI coding trial](docs/coding-trial.md) for functional evaluation.
+The [paired native-build benchmark](benchmarks/results/qore-low-latency-build-20261230.json)
+measured 32.57 ms versus 184.40 ms baseline on one CPU VM (9 repetitions);
+[three-way results](benchmarks/results/qore-low-latency-rust-blood-20261230.json)
+show Rust and Blood still ahead in the tested runtime workloads.
 
 ```sh
 cargo build --locked --release

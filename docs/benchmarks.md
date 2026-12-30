@@ -311,3 +311,58 @@ runtime cache is trusted. Benchmark results are evaluated separately.
 
 For functional assessment by humans and AI models, see
 [the reproducible coding trial](coding-trial.md).
+
+#### Measured low-latency results (2026-12-30)
+
+[Kaggle notebook](https://www.kaggle.com/code/qevora/qore-low-latency-native-compiler),
+[three-way raw results](../benchmarks/results/qore-low-latency-rust-blood-20261230.json),
+[paired build samples](../benchmarks/results/qore-low-latency-build-20261230.json).
+Nine randomized fresh process builds of a trivial program (compiler already built)
+on the same Kaggle CPU VM:
+
+| Variant | Median build ms |
+|---|---:|
+| Baseline Qore | 184.402 |
+| Candidate Qore, embedded runtime | 32.575 |
+| Candidate Qore, forced C source | 184.192 |
+
+82.3% lower median application-build latency, not compiler installation time.
+The forced-source control identifies the runtime-object elimination as the
+main build win. All produced the expected output.
+
+| Workload | Qore baseline runtime ms | Candidate Qore runtime ms | Rust runtime ms | Blood runtime ms |
+|---|---:|---:|---:|---:|
+| LCG | 52.148 | 51.949 | 46.677 | 43.900 |
+| GCD | 226.622 | 226.414 | 213.206 | 213.985 |
+
+First application build times on LCG were 34.753 ms candidate Qore,
+97.392 ms Rust and 1365.176 ms Blood; on GCD 36.394, 100.855 and
+673.737 ms respectively. These are single application-build observations,
+not independently repeated Rust/Blood build medians. Runtime changed very
+little on this VM; the older notebook used another VM, so do not infer
+speedup by comparing medians across notebooks.
+
+[Independent workspace VM comparison using verified CI artifacts](../benchmarks/results/qore-low-latency-local-20261230.json):
+nine randomized repetitions per variant, including a wide signed regression
+workload and forced-source control.
+
+| Workload | Baseline Qore ms | Candidate Qore ms |
+|---|---:|---:|
+| Hello build | 458.037 | 100.043 |
+| Hello build, candidate forced source | — | 455.710 |
+| LCG | 74.614 | 78.189 |
+| GCD | 189.903 | 144.034 |
+| Wide signed remainder | 33.769 | 23.093 |
+
+LCG was 4.8% slower in the workspace run. GCD and wide signed remainder
+were faster there, but CPU environments differ. All checksums matched.
+The data does not establish a universal runtime speed advantage.
+
+Reproduce the artifact comparison with:
+
+    python benchmarks/latency_compare.py --baseline /path/to/old/qore --candidate /path/to/new/qore --baseline-commit OLD_SHA --candidate-commit NEW_SHA --output latency.json
+
+The [CI functional coding trial](../benchmarks/results/qore-coding-trial-reference-20261230.json)
+passed all 6 tasks and all 230 cases with known reference submissions.
+This demonstrates the evaluator and compiler work together, not a score
+for a human, Claude, Veyra, or any other model.

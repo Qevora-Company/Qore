@@ -1,0 +1,59 @@
+{
+  "schema": 1,
+  "measurement": "fresh process application build, including frontend, native codegen, runtime link; compiler itself already built",
+  "trials": 9,
+  "new_commit": "4419705905fdcf13533da7a6cd7c4b9fa6826086",
+  "baseline_commit": "e34379eef60d77c59d761bd36d9d6e310dfb5320",
+  "variants": {
+    "qore_new": {
+      "samples_ms": [
+        31.640448,
+        33.804023,
+        32.508963,
+        35.109232,
+        32.3248,
+        32.574546,
+        31.66576,
+        33.492752,
+        33.205689
+      ],
+      "median_ms": 32.574546,
+      "min_ms": 31.640448,
+      "max_ms": 35.109232
+    },
+    "qore_new_source": {
+      "samples_ms": [
+        181.188413,
+        182.04555,
+        185.590339,
+        184.559854,
+        184.192383,
+        182.851857,
+        185.605455,
+        184.123495,
+        186.490119
+      ],
+      "median_ms": 184.192383,
+      "min_ms": 181.188413,
+      "max_ms": 186.490119
+    },
+    "qore_baseline": {
+      "samples_ms": [
+        184.402057,
+        180.692849,
+        185.911358,
+        185.472757,
+        183.512072,
+        185.235202,
+        180.591011,
+        182.81833,
+        184.989956
+      ],
+      "median_ms": 184.402057,
+      "min_ms": 180.591011,
+      "max_ms": 185.911358
+    }
+  },
+  "notebook": "https://www.kaggle.com/code/qevora/qore-low-latency-native-compiler",
+  "notebook_version": 1
+}

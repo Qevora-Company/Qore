@@ -1,0 +1,192 @@
+{
+  "schema": 1,
+  "host": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "cpu": "",
+  "reps": 9,
+  "measurement": "paired process wall time including startup; default linker, warm filesystem cache",
+  "compilers": {
+    "baseline": {
+      "sha256": "f99e335c8ad625612e97315f483c4f6536e8818e2316c9f5ad37bba204b43905",
+      "version": "qore 0.1.0",
+      "commit": "e34379eef60d77c59d761bd36d9d6e310dfb5320"
+    },
+    "candidate": {
+      "sha256": "650de7cb4f13b152a00e0839b6fc167fe5ee6d2342028614d75f7c37544a49ed",
+      "version": "qore 0.1.0",
+      "commit": "d33e30f0fc8970f07bf27921a72dcf50ab241741"
+    }
+  },
+  "runtime": {
+    "lcg": {
+      "iterations": 8000000,
+      "checksum": "2032652381",
+      "variants": {
+        "baseline": {
+          "median_ms": 74.614289,
+          "min_ms": 66.456465,
+          "max_ms": 180.152627,
+          "samples_ms": [
+            72.907752,
+            67.062867,
+            74.614289,
+            113.133971,
+            86.091654,
+            77.277635,
+            67.526673,
+            180.152627,
+            66.456465
+          ]
+        },
+        "candidate": {
+          "median_ms": 78.188772,
+          "min_ms": 58.157419,
+          "max_ms": 104.75134,
+          "samples_ms": [
+            70.225332,
+            78.188772,
+            78.484528,
+            72.909795,
+            92.015683,
+            104.75134,
+            67.01765,
+            93.154633,
+            58.157419
+          ]
+        }
+      }
+    },
+    "gcd": {
+      "iterations": 1500000,
+      "checksum": "13698461",
+      "variants": {
+        "baseline": {
+          "median_ms": 189.903462,
+          "min_ms": 152.360097,
+          "max_ms": 297.259489,
+          "samples_ms": [
+            219.594628,
+            297.259489,
+            258.34594,
+            182.877391,
+            189.903462,
+            169.593791,
+            179.772577,
+            152.360097,
+            205.126631
+          ]
+        },
+        "candidate": {
+          "median_ms": 144.03362,
+          "min_ms": 117.60516,
+          "max_ms": 199.583602,
+          "samples_ms": [
+            184.347408,
+            155.014814,
+            140.045961,
+            199.583602,
+            138.670308,
+            117.60516,
+            144.03362,
+            145.360552,
+            137.982131
+          ]
+        }
+      }
+    },
+    "wide_signed": {
+      "iterations": 4000000,
+      "checksum": "-99969668045",
+      "variants": {
+        "baseline": {
+          "median_ms": 33.768975,
+          "min_ms": 18.048467,
+          "max_ms": 45.624723,
+          "samples_ms": [
+            35.308901,
+            33.768975,
+            24.503362,
+            45.624723,
+            26.436103,
+            35.072495,
+            38.457264,
+            18.048467,
+            19.761661
+          ]
+        },
+        "candidate": {
+          "median_ms": 23.092804,
+          "min_ms": 20.443327,
+          "max_ms": 39.655261,
+          "samples_ms": [
+            29.735529,
+            20.443327,
+            22.207131,
+            25.477979,
+            23.092804,
+            39.655261,
+            22.12182,
+            24.127049,
+            22.304546
+          ]
+        }
+      }
+    }
+  },
+  "build": {
+    "baseline": {
+      "median_ms": 458.037241,
+      "min_ms": 363.92246,
+      "max_ms": 891.814682,
+      "samples_ms": [
+        458.037241,
+        697.806688,
+        891.814682,
+        581.979513,
+        376.305664,
+        376.254873,
+        384.906451,
+        466.096773,
+        363.92246
+      ]
+    },
+    "candidate": {
+      "median_ms": 100.042789,
+      "min_ms": 47.690521,
+      "max_ms": 131.68688,
+      "samples_ms": [
+        128.425136,
+        47.690521,
+        131.68688,
+        100.042789,
+        55.368485,
+        59.017487,
+        104.923808,
+        120.024241,
+        91.720897
+      ]
+    },
+    "candidate_source": {
+      "median_ms": 455.710008,
+      "min_ms": 301.796339,
+      "max_ms": 861.310769,
+      "samples_ms": [
+        493.821084,
+        455.710008,
+        301.796339,
+        408.394438,
+        606.408908,
+        431.969127,
+        861.310769,
+        440.953874,
+        846.094735
+      ]
+    }
+  },
+  "provenance": {
+    "baseline_ci_run": 52701326449,
+    "baseline_artifact": 18218979817,
+    "candidate_artifact": 18221144989,
+    "note": "Verified both package manifests before timing. Shared workspace VM; no Rust or Blood binary available in this run."
+  },
+  "cpu_model": "Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz"
+}
