@@ -1,6 +1,6 @@
 //! Cranelift backend.
 
-use crate::{slots, Backend};
+use crate::{inline, slots, Backend};
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{
     self as clif, types, AbiParam, InstBuilder, MemFlagsData, Signature, StackSlotData, StackSlotKind, TrapCode, Value,
@@ -9,7 +9,7 @@ use cranelift_codegen::settings::{self, Configurable};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_module::{default_libcall_names, DataDescription, DataId, FuncId, Linkage, Module};
 use cranelift_object::{ObjectBuilder, ObjectModule};
-use qore_ir::{BinaryOp, Inst, RegType, RuntimeFn, Terminator, UnaryOp};
+use qore_ir::{BinaryOp, Element, Inst, RegType, RuntimeFn, Terminator, UnaryOp};
 
 #[derive(Default)]
 pub struct CraneliftBackend;
@@ -24,6 +24,24 @@ enum Check {
     Bounds = 2,
     FloatRange = 3,
     ShiftRange = 4,
+    VectorBounds = 5,
+    EmptyPop = 6,
+}
+
+/// Header offsets of `qore_heap` in the runtime, which asserts them.
+mod heap {
+    pub const LEN: i32 = 0;
+    pub const CAPACITY: i32 = 8;
+    pub const DATA: i32 = 24;
+}
+
+/// Heap memory reachable from generated code. Headers and element buffers are
+/// separate allocations and Qore never exposes addresses into either, so
+/// writing an element cannot change a length, a buffer pointer or a local.
+#[derive(Clone, Copy)]
+enum Region {
+    Header = 1,
+    Elements = 2,
 }
 
 fn clif_type(t: RegType) -> types::Type {
@@ -46,15 +64,9 @@ struct Runtime {
     vec_new: FuncId,
     heap_drop: FuncId,
     heap_clone: FuncId,
-    heap_len: FuncId,
-    heap_capacity: FuncId,
     heap_bytes: FuncId,
     heap_reserve: FuncId,
-    heap_clear: FuncId,
-    vec_push: FuncId,
-    vec_get: FuncId,
-    vec_set: FuncId,
-    vec_pop: FuncId,
+    vec_grow: FuncId,
     text_new: FuncId,
     text_append: FuncId,
     text_append_text: FuncId,
@@ -107,18 +119,12 @@ impl Backend for CraneliftBackend {
             trap: import("qore_trap", &[i, i], None)?,
             copy: import("qore_copy", &[i, i, i], None)?,
             fill: import("qore_fill", &[i, i, i], None)?,
-            vec_new: import("qore_vec_new", &[i], Some(i))?,
+            vec_new: import("qore_vec_new", &[i, i], Some(i))?,
             heap_drop: import("qore_heap_drop", &[i], None)?,
             heap_clone: import("qore_heap_clone", &[i, i], Some(i))?,
-            heap_len: import("qore_heap_len", &[i], Some(i))?,
-            heap_capacity: import("qore_heap_capacity", &[i], Some(i))?,
             heap_bytes: import("qore_heap_bytes", &[], Some(i))?,
             heap_reserve: import("qore_heap_reserve", &[i, i, i], None)?,
-            heap_clear: import("qore_heap_clear", &[i], None)?,
-            vec_push: import("qore_vec_push", &[i, i, i], None)?,
-            vec_get: import("qore_vec_get", &[i, i, i, i], None)?,
-            vec_set: import("qore_vec_set", &[i, i, i, i], None)?,
-            vec_pop: import("qore_vec_pop", &[i, i, i], None)?,
+            vec_grow: import("qore_vec_grow", &[i, i], None)?,
             text_new: import("qore_text_new", &[i, i], Some(i))?,
             text_append: import("qore_text_append", &[i, i, i], None)?,
             text_append_text: import("qore_text_append_text", &[i, i, i], None)?,
@@ -147,9 +153,10 @@ impl Backend for CraneliftBackend {
             functions.push(module.declare_function(&name, Linkage::Local, &s).map_err(err)?);
         }
 
+        let mut bodies = Vec::with_capacity(ir.functions.len());
         let mut context = module.make_context();
         let mut builder_context = FunctionBuilderContext::new();
-        for (n, f) in ir.functions.iter().enumerate() {
+        for f in &ir.functions {
             let params: Vec<_> = f.params.iter().map(|&t| clif_type(t)).collect();
             context.func.signature = signature(&module, &params, f.ret.map(clif_type));
             let builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
@@ -166,7 +173,13 @@ impl Backend for CraneliftBackend {
                 constant_ints: constant_ints(f),
             }
             .run()?;
-            module.define_function(functions[n], &mut context).map_err(|e| format!("code generation failed in `{}`: {e:?}", f.name))?;
+            bodies.push(std::mem::replace(&mut context.func, clif::Function::new()));
+            module.clear_context(&mut context);
+        }
+        inline::small_calls(&mut bodies, &functions).map_err(err)?;
+        for ((f, &id), body) in ir.functions.iter().zip(&functions).zip(bodies) {
+            context.func = body;
+            module.define_function(id, &mut context).map_err(|e| format!("code generation failed in `{}`: {e:?}", f.name))?;
             module.clear_context(&mut context);
         }
 
@@ -333,13 +346,17 @@ impl Translator<'_, '_> {
 
     /// Panic at `site` when `failed` is non-zero.
     fn check(&mut self, failed: Value, check: Check, site: usize) {
+        self.check_at(failed, check, |t| t.string(site));
+    }
+
+    fn check_at(&mut self, failed: Value, check: Check, site: impl FnOnce(&mut Self) -> Value) {
         let bad = self.builder.create_block();
         let good = self.builder.create_block();
         self.builder.set_cold_block(bad);
         self.builder.ins().brif(failed, bad, &[], good, &[]);
         self.builder.switch_to_block(bad);
         let code = self.int(check as i64);
-        let location = self.string(site);
+        let location = site(self);
         self.call(self.runtime.trap, &[code, location]);
         self.builder.ins().trap(TrapCode::unwrap_user(1));
         self.builder.switch_to_block(good);
@@ -347,6 +364,99 @@ impl Translator<'_, '_> {
 
     fn address(&mut self, base: Value, words: u32) -> Value {
         self.builder.ins().iadd_imm_u(base, i64::from(words) * 8)
+    }
+
+    fn region(&mut self, region: Region) -> MemFlagsData {
+        let description = match region {
+            Region::Header => "heap header",
+            Region::Elements => "heap elements",
+        };
+        let data = clif::AliasRegionData { user_id: region as u32, description: description.into() };
+        MemFlagsData::trusted().with_alias_region(Some(self.builder.func.dfg.alias_regions.insert(data)))
+    }
+
+    /// Address of vector element `index`, which the caller has checked.
+    fn element(&mut self, vector: Value, index: Value, element: Element) -> Value {
+        let header = self.region(Region::Header);
+        let data = self.builder.ins().load(types::I64, header, vector, heap::DATA);
+        let offset = match element {
+            Element::Byte => index,
+            Element::Word => self.builder.ins().ishl_imm_u(index, 3),
+        };
+        self.builder.ins().iadd(data, offset)
+    }
+
+    fn load_element(&mut self, at: Value, element: Element, ty: types::Type) -> Value {
+        let flags = self.region(Region::Elements);
+        match element {
+            Element::Byte => self.builder.ins().uload8(types::I64, flags, at, 0),
+            Element::Word => self.builder.ins().load(ty, flags, at, 0),
+        }
+    }
+
+    fn store_element(&mut self, value: Value, at: Value, element: Element) {
+        let flags = self.region(Region::Elements);
+        match element {
+            Element::Byte => self.builder.ins().istore8(flags, value, at, 0),
+            Element::Word => self.builder.ins().store(flags, value, at, 0),
+        };
+    }
+
+    /// Heap operations compiled inline. Only growth calls the runtime.
+    fn heap_access(&mut self, function: RuntimeFn, args: &[Value], ty: types::Type) -> Option<Value> {
+        let header = self.region(Region::Header);
+        let vector = args[0];
+        if function == RuntimeFn::HeapCapacity {
+            return Some(self.builder.ins().load(types::I64, header, vector, heap::CAPACITY));
+        }
+        if function == RuntimeFn::HeapClear {
+            let zero = self.int(0);
+            self.builder.ins().store(header, zero, vector, heap::LEN);
+            return None;
+        }
+        let len = self.builder.ins().load(types::I64, header, vector, heap::LEN);
+        match function {
+            RuntimeFn::HeapLen => Some(len),
+            RuntimeFn::VecGet(element) | RuntimeFn::VecSet(element) => {
+                let index = args[1];
+                let site = args[args.len() - 1];
+                // Unsigned comparison also rejects negative indexes.
+                let outside = self.builder.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, index, len);
+                self.check_at(outside, Check::VectorBounds, |_| site);
+                let at = self.element(vector, index, element);
+                if args.len() == 3 {
+                    return Some(self.load_element(at, element, ty));
+                }
+                self.store_element(args[2], at, element);
+                None
+            }
+            RuntimeFn::VecPush(element) => {
+                let capacity = self.builder.ins().load(types::I64, header, vector, heap::CAPACITY);
+                let full = self.builder.ins().icmp(IntCC::Equal, len, capacity);
+                let grow = self.builder.create_block();
+                let store = self.builder.create_block();
+                self.builder.set_cold_block(grow);
+                self.builder.ins().brif(full, grow, &[], store, &[]);
+                self.builder.switch_to_block(grow);
+                self.call(self.runtime.vec_grow, &[vector, args[2]]);
+                self.builder.ins().jump(store, &[]);
+                self.builder.switch_to_block(store);
+                let at = self.element(vector, len, element);
+                self.store_element(args[1], at, element);
+                let next = self.builder.ins().iadd_imm_u(len, 1);
+                self.builder.ins().store(header, next, vector, heap::LEN);
+                None
+            }
+            RuntimeFn::VecPop(element) => {
+                let empty = self.builder.ins().icmp_imm_s(IntCC::Equal, len, 0);
+                self.check_at(empty, Check::EmptyPop, |_| args[1]);
+                let last = self.builder.ins().iadd_imm_s(len, -1);
+                self.builder.ins().store(header, last, vector, heap::LEN);
+                let at = self.element(vector, last, element);
+                Some(self.load_element(at, element, ty))
+            }
+            _ => unreachable!("not a heap access"),
+        }
     }
 
     fn promoted(&self, addr: u32) -> Option<Variable> {
@@ -440,8 +550,8 @@ impl Translator<'_, '_> {
             Inst::Binary { dst, op, lhs, rhs, site } => {
                 let a = self.get(lhs)?;
                 let b = self.get(rhs)?;
-                let divisor = self.constant_ints[rhs as usize];
-                self.regs[dst as usize] = Some(self.binary(op, a, b, site, divisor));
+                let constant = self.constant_ints[rhs as usize];
+                self.regs[dst as usize] = Some(self.binary(op, a, b, site, constant));
             }
             Inst::Unary { dst, op, src, site } => {
                 let v = self.get(src)?;
@@ -485,24 +595,35 @@ impl Translator<'_, '_> {
             Inst::Runtime { dst, function, ref args } => {
                 let args = args.iter().map(|&a| self.get(a)).collect::<Result<Vec<_>, _>>()?;
                 let id = match function {
+                    RuntimeFn::HeapLen
+                    | RuntimeFn::HeapCapacity
+                    | RuntimeFn::HeapClear
+                    | RuntimeFn::VecPush(_)
+                    | RuntimeFn::VecGet(_)
+                    | RuntimeFn::VecSet(_)
+                    | RuntimeFn::VecPop(_) => {
+                        let ty = dst.map_or(types::I64, |r| clif_type(self.ir.regs[r as usize]));
+                        let result = self.heap_access(function, &args, ty);
+                        if let Some(dst) = dst {
+                            self.regs[dst as usize] = result;
+                        }
+                        return Ok(());
+                    }
                     RuntimeFn::PrintInt => self.runtime.print_int,
                     RuntimeFn::PrintFloat => self.runtime.print_float,
                     RuntimeFn::PrintBool => self.runtime.print_bool,
                     RuntimeFn::PrintStr => self.runtime.print_str,
                     RuntimeFn::StrEq => self.runtime.str_eq,
                     RuntimeFn::Panic => self.runtime.panic,
-                    RuntimeFn::VecNew => self.runtime.vec_new,
+                    RuntimeFn::VecNew(element) => {
+                        let width = self.int(if element == Element::Byte { 1 } else { 8 });
+                        self.regs[dst.expect("a new vector is a value") as usize] = self.call(self.runtime.vec_new, &[width, args[0]]);
+                        return Ok(());
+                    }
                     RuntimeFn::HeapDrop => self.runtime.heap_drop,
                     RuntimeFn::HeapClone => self.runtime.heap_clone,
-                    RuntimeFn::HeapLen => self.runtime.heap_len,
-                    RuntimeFn::HeapCapacity => self.runtime.heap_capacity,
                     RuntimeFn::HeapBytes => self.runtime.heap_bytes,
                     RuntimeFn::HeapReserve => self.runtime.heap_reserve,
-                    RuntimeFn::HeapClear => self.runtime.heap_clear,
-                    RuntimeFn::VecPush => self.runtime.vec_push,
-                    RuntimeFn::VecGet => self.runtime.vec_get,
-                    RuntimeFn::VecSet => self.runtime.vec_set,
-                    RuntimeFn::VecPop => self.runtime.vec_pop,
                     RuntimeFn::TextNew => self.runtime.text_new,
                     RuntimeFn::TextAppend => self.runtime.text_append,
                     RuntimeFn::TextAppendText => self.runtime.text_append_text,
@@ -588,7 +709,7 @@ impl Translator<'_, '_> {
         }
     }
 
-    fn binary(&mut self, op: BinaryOp, a: Value, b: Value, site: usize, divisor: Option<i64>) -> Value {
+    fn binary(&mut self, op: BinaryOp, a: Value, b: Value, site: usize, rhs: Option<i64>) -> Value {
         use BinaryOp::*;
         let int_cc = match op {
             EqI => Some(IntCC::Equal),
@@ -617,6 +738,8 @@ impl Translator<'_, '_> {
             return self.builder.ins().uextend(types::I64, r);
         }
         match op {
+            // Doubling overflows exactly when adding the value to itself does.
+            MulI if rhs == Some(2) => self.binary(AddI, a, a, site, None),
             AddI | SubI | MulI => {
                 let (value, overflow) = match op {
                     AddI => self.builder.ins().sadd_overflow(a, b),
@@ -628,11 +751,11 @@ impl Translator<'_, '_> {
             }
             DivI | RemI => {
                 if op == RemI {
-                    if let Some(mask) = divisor.filter(|&n| n >= i64::from(i32::MAX) && (n as u64 + 1).is_power_of_two()) {
+                    if let Some(mask) = rhs.filter(|&n| n >= i64::from(i32::MAX) && (n as u64 + 1).is_power_of_two()) {
                         return self.mersenne_remainder(a, mask);
                     }
                 }
-                self.checked_division(op == DivI, a, b, site, divisor.is_none())
+                self.checked_division(op == DivI, a, b, site, rhs.is_none())
             }
             BitAndI => self.builder.ins().band(a, b),
             BitOrI => self.builder.ins().bor(a, b),

@@ -1,0 +1,33 @@
+fn less(a: int, b: int) -> bool { a < b }
+fn sift(v: &mut vec[int], start: int, end: int) {
+    var root = start
+    while root * 2 + 1 < end {
+        var child = root * 2 + 1
+        if child + 1 < end && less(vec_get(v, child), vec_get(v, child + 1)) { child += 1 }
+        let a = vec_get(v, root)
+        let b = vec_get(v, child)
+        if !less(a, b) { return }
+        vec_set(v, root, b)
+        vec_set(v, child, a)
+        root = child
+    }
+}
+fn main() {
+    let n = 2000000
+    var v: vec[int] = vec_new()
+    var x = 7
+    for i in 0..n { x = (x * 48271 + 1) % 2147483647
+        vec_push(v, x) }
+    var s = n / 2
+    while s > 0 { s -= 1
+        sift(&mut v, s, n) }
+    var e = n
+    while e > 1 { e -= 1
+        let a = vec_get(v, 0)
+        let b = vec_get(v, e)
+        vec_set(v, 0, b)
+        vec_set(v, e, a)
+        sift(&mut v, 0, e) }
+    print(vec_get(v, 0))
+    print(vec_get(v, n / 2))
+}

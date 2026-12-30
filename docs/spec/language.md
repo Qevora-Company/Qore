@@ -186,7 +186,8 @@ interface is exposed.
 `heap_capacity(owner)` returns allocated capacity; `heap_clear(owner)`
 resets length without releasing capacity. `heap_bytes()` reports live
 runtime payload capacity plus allocation headers, excluding allocator
-metadata. Growth is checked and geometric; each allocation payload is
+metadata. `vec[bool]` elements take one byte; other vector elements take
+eight. Growth is checked and geometric; each allocation payload is
 limited to 256 MiB and total live accounted allocations to 1 GiB.
 Allocation failure traps; panic terminates the process. The heap runtime
 is single-threaded and is not formally verified.

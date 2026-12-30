@@ -1,0 +1,7 @@
+// expect: vector index out of bounds
+fn put(v: &mut vec[bool], i: int) { vec_set(v, i, true) }
+fn main() {
+    var v: vec[bool] = vec_new()
+    vec_push(v, false)
+    put(&mut v, -1)
+}

@@ -1,0 +1,66 @@
+// List access and small calls are compiled inline. These cases pin the
+// behaviour that must not change: growth, aliasing, recursion and widths.
+fn swap(v: &mut vec[int], a: int, b: int) {
+    let x = vec_get(v, a)
+    let y = vec_get(v, b)
+    vec_set(v, a, y)
+    vec_set(v, b, x)
+}
+fn fib(n: int) -> int { if n < 2 { n } else { fib(n - 1) + fib(n - 2) } }
+fn even(n: int) -> bool { if n == 0 { true } else { odd(n - 1) } }
+fn odd(n: int) -> bool { if n == 0 { false } else { even(n - 1) } }
+fn grow(v: &mut vec[int]) -> int {
+    // The buffer moves while an old length and element are still in use.
+    let first = vec_get(v, 0)
+    let before = len(v)
+    for i in 0..1000 { vec_push(v, i) }
+    first + before + vec_get(v, before + 999) + len(v)
+}
+fn mixed(a: float, b: int) -> float { a * float(b) }
+fn main() {
+    var v: vec[int] = vec_new()
+    print(heap_capacity(v))
+    for i in 0..9 { vec_push(v, i * 2) }
+    print(heap_capacity(v))
+    swap(&mut v, 0, 8)
+    print(vec_get(v, 0))
+    print(vec_get(v, 8))
+    print(grow(&mut v))
+    print(vec_pop(v))
+    print(len(v))
+    heap_clear(v)
+    print(len(v))
+    print(heap_capacity(v))
+
+    var flags: vec[bool] = vec_new()
+    for i in 0..20 { vec_push(flags, i % 3 == 0) }
+    vec_set(flags, 1, true)
+    let copy = clone(flags)
+    vec_set(flags, 0, false)
+    print(vec_get(flags, 0))
+    print(vec_get(copy, 0))
+    print(vec_get(copy, 1))
+    print(vec_get(copy, 2))
+    print(vec_pop(flags))
+    print(len(flags))
+    var count = 0
+    for i in 0..len(copy) { if vec_get(copy, i) { count += 1 } }
+    print(count)
+
+    var floats: vec[float] = vec_new()
+    vec_push(floats, 1.5)
+    vec_push(floats, mixed(0.25, 10))
+    vec_set(floats, 0, vec_get(floats, 1) + 0.5)
+    print(vec_get(floats, 0))
+    print(vec_pop(floats))
+
+    var words: vec[str] = vec_new()
+    vec_push(words, "one")
+    vec_push(words, "two")
+    print(vec_get(words, 1))
+
+    print(fib(20))
+    print(even(101))
+    print(4611686018427387903 * 2)
+    print(-4611686018427387904 * 2)
+}

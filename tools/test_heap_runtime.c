@@ -17,24 +17,36 @@ int64_t qore_main(void) {
     qore_str *label = literal("qore");
     qore_str *doubled = literal("qoreqore");
     for (int pass = 0; pass < 100; pass++) {
-        qore_heap *v = qore_vec_new(at);
-        for (int64_t i = 0; i < 10000; i++)
-            qore_vec_push(v, &i, at);
+        qore_heap *v = qore_vec_new(8, at);
+        /* Element access is compiled inline; do here what the backend emits. */
+        for (int64_t i = 0; i < 10000; i++) {
+            if (v->len == v->cap) qore_vec_grow(v, at);
+            ((int64_t *)v->data)[v->len++] = i;
+        }
         qore_heap *copy = qore_heap_clone(v, at);
-        int64_t n = -17;
-        qore_vec_set(v, 9999, &n, at);
-        qore_vec_pop(v, &n, at);
-        assert(n == -17);
-        qore_vec_get(copy, 9999, &n, at);
-        assert(n == 9999 && qore_heap_len(copy) == 10000);
+        ((int64_t *)v->data)[9999] = -17;
+        assert(((int64_t *)copy->data)[9999] == 9999 && copy->len == 10000);
         qore_heap_drop(v);
         qore_heap_drop(copy);
         qore_heap *t = qore_text_new(label, at);
         qore_text_append_text(t, t, at);
         assert(qore_text_eq(t, doubled));
         qore_text_append_text(t, t, at); /* self append triggers growth */
-        assert(qore_heap_len(t) == 16);
+        assert(t->len == 16);
         qore_heap_drop(t);
+        /* Every short-copy length, plus the first memmove length. */
+        for (size_t n = 0; n <= 17; n++) {
+            const char *digits = "0123456789abcdefg";
+            char text[18] = {0};
+            memcpy(text, digits, n);
+            qore_str *part = literal(text);
+            t = qore_text_new(part, at);
+            qore_text_append(t, part, at);
+            assert(t->len == 2 * n);
+            assert(!n || (!memcmp(t->data, digits, n) && !memcmp(t->data + n, digits, n)));
+            qore_heap_drop(t);
+            free(part);
+        }
         assert(qore_heap_bytes() == 0);
     }
     free(at);

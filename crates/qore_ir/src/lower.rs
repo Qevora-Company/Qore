@@ -64,6 +64,14 @@ struct Builder<'a> {
     result_pointer: Option<Reg>,
 }
 
+/// How `vec[T]` stores `T`, given the type of the vector.
+fn element(vector: &Type) -> Element {
+    match vector {
+        Type::Vec(t) if **t == Type::Bool => Element::Byte,
+        _ => Element::Word,
+    }
+}
+
 fn reg_type(program: &hir::Program, ty: &Type) -> RegType {
     if *ty == Type::Float && !program.is_aggregate(ty) {
         RegType::F64
@@ -765,7 +773,7 @@ impl<'a> Builder<'a> {
         }
         let site = self.location(e.span);
         if builtin == VecNew {
-            return self.runtime(RuntimeFn::VecNew, vec![site], true);
+            return self.runtime(RuntimeFn::VecNew(element(&e.ty)), vec![site], true);
         }
         if builtin == TextNew {
             let source = self.eval(&args[0])?;
@@ -776,28 +784,27 @@ impl<'a> Builder<'a> {
         for arg in &args[..args.len() - 1] {
             values.push(self.eval(arg)?);
         }
+        let vector = &args.last()?.ty;
         let handle = self.eval(args.last()?)?;
         match builtin {
             VecPush | VecSet => {
                 let value = values.pop()?;
-                let temp = self.temp(1);
-                self.emit(Inst::Store { addr: temp, offset: 0, value });
                 let (function, operands) = if builtin == VecPush {
-                    (RuntimeFn::VecPush, vec![handle, temp, site])
+                    (RuntimeFn::VecPush(element(vector)), vec![handle, value, site])
                 } else {
-                    (RuntimeFn::VecSet, vec![handle, values[0], temp, site])
+                    (RuntimeFn::VecSet(element(vector)), vec![handle, values[0], value, site])
                 };
                 self.runtime(function, operands, false)
             }
             VecGet | VecPop => {
-                let temp = self.temp(1);
-                let (function, operands) = if builtin == VecGet {
-                    (RuntimeFn::VecGet, vec![handle, values[0], temp, site])
+                let (function, args) = if builtin == VecGet {
+                    (RuntimeFn::VecGet(element(vector)), vec![handle, values[0], site])
                 } else {
-                    (RuntimeFn::VecPop, vec![handle, temp, site])
+                    (RuntimeFn::VecPop(element(vector)), vec![handle, site])
                 };
-                self.runtime(function, operands, false);
-                Some(self.load(temp, 0, reg_type(self.program, &e.ty)))
+                let dst = self.reg(reg_type(self.program, &e.ty));
+                self.emit(Inst::Runtime { dst: Some(dst), function, args });
+                Some(dst)
             }
             HeapReserve => self.runtime(RuntimeFn::HeapReserve, vec![handle, values[0], site], false),
             HeapClear => self.runtime(RuntimeFn::HeapClear, vec![handle], false),

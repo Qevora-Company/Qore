@@ -28,6 +28,8 @@ The [paired native-build benchmark](benchmarks/results/qore-low-latency-build-20
 measured 32.57 ms versus 184.40 ms baseline on one CPU VM (9 repetitions);
 [three-way results](benchmarks/results/qore-low-latency-rust-blood-20261230.json)
 show Rust and Blood still ahead in the tested runtime workloads.
+On [four newer workloads](docs/benchmarks.md#inline-list-access-and-small-function-inlining-2026-12-30),
+Qore is ahead of Rust on recursive calls and 1.1 to 1.5 times slower on lists and text.
 
 ```sh
 cargo build --locked --release

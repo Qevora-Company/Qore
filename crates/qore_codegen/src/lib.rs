@@ -2,6 +2,7 @@
 //! file; LLVM or MLIR backends would implement the same trait.
 
 mod cranelift;
+mod inline;
 mod slots;
 
 pub use cranelift::CraneliftBackend;

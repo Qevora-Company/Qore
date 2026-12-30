@@ -405,3 +405,27 @@ its LCG runtime was nearly unchanged from the baseline. Single application
 build observations were 34.275/33.815 ms for Qore, 99.154/106.576 ms for
 Rust and 1297.055/674.557 ms for Blood (LCG/GCD). These are not repeated
 build medians. [Raw report](../benchmarks/results/qore-mersenne-rust-blood-20261230.json).
+
+### Inline list access and small-function inlining (2026-12-30)
+
+List reads, writes, pushes and pops compile to direct memory access instead of
+C runtime calls; only growth calls the runtime. `vec[bool]` stores one byte per
+element instead of eight. Short text appends avoid a division and a `memcpy`
+call. Functions of up to 60 instructions are inlined, at most two levels deep.
+All bounds, overflow and empty-pop checks remain.
+
+Medians of nine interleaved runs on one shared 4-core cloud VM. Rust uses `-O`
+with overflow checks on, and all outputs matched:
+
+| Workload | Qore before | Qore now | Rust | Qore / Rust |
+|---|---:|---:|---:|---:|
+| fib: recursive calls | 818.6 ms | 408.2 ms | 523.9 ms | 0.78 |
+| sieve: 20M-element `vec[bool]` | 735.8 ms | 314.8 ms | 285.5 ms | 1.10 |
+| text: 20M two-byte appends | 125.9 ms | 84.0 ms | 63.7 ms | 1.32 |
+| sort: heapsort of 2M integers | 1247.0 ms | 718.7 ms | 496.5 ms | 1.45 |
+
+Qore is ahead on one workload and behind on three. Four small programs are not
+a language ranking. [Raw report](../benchmarks/results/qore-inline-heap-20261230.json).
+Reproduce with:
+
+    python benchmarks/native_compare.py --qore target/release/qore

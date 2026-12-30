@@ -10,7 +10,7 @@ pub use lower::lower;
 
 use serde::Serialize;
 
-pub const IR_SCHEMA_VERSION: u32 = 2;
+pub const IR_SCHEMA_VERSION: u32 = 3;
 
 pub type Reg = u32;
 pub type BlockId = u32;
@@ -64,6 +64,14 @@ pub enum UnaryOp {
     FloatToInt,
 }
 
+/// Storage of one vector element. Registers always hold a full word.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub enum Element {
+    /// `bool`, stored as 0 or 1.
+    Byte,
+    Word,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub enum RuntimeFn {
     PrintInt,
@@ -72,7 +80,8 @@ pub enum RuntimeFn {
     PrintStr,
     StrEq,
     Panic,
-    VecNew,
+    /// `(site) -> vector`.
+    VecNew(Element),
     HeapDrop,
     HeapClone,
     HeapLen,
@@ -80,10 +89,14 @@ pub enum RuntimeFn {
     HeapBytes,
     HeapReserve,
     HeapClear,
-    VecPush,
-    VecGet,
-    VecSet,
-    VecPop,
+    /// `(vector, value, site)`. The element is passed directly.
+    VecPush(Element),
+    /// `(vector, index, site) -> element`, typed by the destination register.
+    VecGet(Element),
+    /// `(vector, index, value, site)`.
+    VecSet(Element),
+    /// `(vector, site) -> element`.
+    VecPop(Element),
     TextNew,
     TextAppend,
     TextAppendText,

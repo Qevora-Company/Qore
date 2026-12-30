@@ -1,4 +1,5 @@
 /* Minimal Qore runtime, compiled and linked into every program. */
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -81,6 +82,8 @@ void qore_trap(int64_t code, const qore_str *at) {
         "array index out of bounds",
         "float cannot be converted to int",
         "shift count must be 0..63",
+        "vector index out of bounds",
+        "pop from empty vector",
     };
     const char *m = messages[code];
     fail(m, strlen(m), at);
@@ -94,13 +97,19 @@ int main(void) {
     return (int)status;
 }
 
-/* Scoped heap owners. One element is eight bytes for vectors, one byte for
- * text. The compiler never exposes interior addresses to Qore expressions.
+/* Scoped heap owners. One element is one byte for text and vec[bool], eight
+ * bytes for other vectors. The compiler never exposes interior addresses to Qore expressions.
  * Accounting includes allocated capacity and headers, not allocator metadata. */
 typedef struct qore_heap {
     size_t len, cap, width;
     unsigned char *data;
 } qore_heap;
+
+/* The compiler reads and writes these fields directly. Keep the offsets in
+ * step with the backend's `heap` module. */
+_Static_assert(offsetof(qore_heap, len) == 0 && offsetof(qore_heap, cap) == 8 &&
+                   offsetof(qore_heap, data) == 24 && sizeof(size_t) == 8,
+               "heap header layout must match the compiler");
 
 #define QORE_HEAP_LIMIT ((size_t)1024 * 1024 * 1024)
 #define QORE_OBJECT_LIMIT ((size_t)256 * 1024 * 1024)
@@ -120,10 +129,9 @@ static qore_heap *heap_create(size_t width, const qore_str *at) {
     return h;
 }
 
-static void reserve_elements(qore_heap *h, size_t need, const qore_str *at) {
+static void grow_elements(qore_heap *h, size_t need, const qore_str *at) {
     size_t max = QORE_OBJECT_LIMIT / h->width;
     if (need > max) heap_fail("heap object capacity limit exceeded", at);
-    if (need <= h->cap) return;
     size_t cap = h->cap ? h->cap : 8;
     while (cap < need) {
         if (cap > max / 2) { cap = max; break; }
@@ -143,8 +151,13 @@ static void reserve_elements(qore_heap *h, size_t need, const qore_str *at) {
     heap_bytes += delta;
 }
 
-qore_heap *qore_vec_new(const qore_str *at) {
-    return heap_create(8, at);
+/* Capacity never exceeds the object limit, so the common case is one compare. */
+static inline void reserve_elements(qore_heap *h, size_t need, const qore_str *at) {
+    if (need > h->cap) grow_elements(h, need, at);
+}
+
+qore_heap *qore_vec_new(int64_t width, const qore_str *at) {
+    return heap_create((size_t)width, at);
 }
 
 void qore_heap_drop(qore_heap *h) {
@@ -162,10 +175,7 @@ qore_heap *qore_heap_clone(const qore_heap *h, const qore_str *at) {
     return copy;
 }
 
-int64_t qore_heap_len(const qore_heap *h) { return (int64_t)h->len; }
-int64_t qore_heap_capacity(const qore_heap *h) { return (int64_t)h->cap; }
 int64_t qore_heap_bytes(void) { return (int64_t)heap_bytes; }
-void qore_heap_clear(qore_heap *h) { h->len = 0; }
 
 void qore_heap_reserve(qore_heap *h, int64_t count, const qore_str *at) {
     if (count < 0 || (uint64_t)count > QORE_OBJECT_LIMIT / h->width)
@@ -173,32 +183,34 @@ void qore_heap_reserve(qore_heap *h, int64_t count, const qore_str *at) {
     reserve_elements(h, (size_t)count, at);
 }
 
-static size_t vec_offset(const qore_heap *h, int64_t index, const qore_str *at) {
-    if (index < 0 || (uint64_t)index >= h->len)
-        heap_fail("vector index out of bounds", at);
-    return (size_t)index * 8;
-}
-
-void qore_vec_push(qore_heap *h, const void *value, const qore_str *at) {
+/* Out-of-line growth path of a push; element access is compiled inline. */
+void qore_vec_grow(qore_heap *h, const qore_str *at) {
     reserve_elements(h, h->len + 1, at);
-    memcpy(h->data + h->len * 8, value, 8);
-    h->len++;
 }
 
-void qore_vec_get(const qore_heap *h, int64_t index, void *out, const qore_str *at) {
-    size_t offset = vec_offset(h, index, at);
-    memcpy(out, h->data + offset, 8);
-}
-
-void qore_vec_set(qore_heap *h, int64_t index, const void *value, const qore_str *at) {
-    size_t offset = vec_offset(h, index, at);
-    memcpy(h->data + offset, value, 8);
-}
-
-void qore_vec_pop(qore_heap *h, void *out, const qore_str *at) {
-    if (!h->len) heap_fail("pop from empty vector", at);
-    h->len--;
-    memcpy(out, h->data + h->len * 8, 8);
+/* Appends are often a few bytes, where a memcpy call costs more than the copy.
+ * Each branch reads all of its input before writing, so ranges may overlap. */
+static void copy_bytes(unsigned char *dst, const unsigned char *src, size_t n) {
+    if (n > 16) {
+        memmove(dst, src, n);
+    } else if (n >= 8) {
+        uint64_t a, b;
+        memcpy(&a, src, 8);
+        memcpy(&b, src + n - 8, 8);
+        memcpy(dst, &a, 8);
+        memcpy(dst + n - 8, &b, 8);
+    } else if (n >= 4) {
+        uint32_t a, b;
+        memcpy(&a, src, 4);
+        memcpy(&b, src + n - 4, 4);
+        memcpy(dst, &a, 4);
+        memcpy(dst + n - 4, &b, 4);
+    } else if (n) {
+        unsigned char a = src[0], b = src[n / 2], c = src[n - 1];
+        dst[0] = a;
+        dst[n / 2] = b;
+        dst[n - 1] = c;
+    }
 }
 
 void qore_text_append(qore_heap *h, const qore_str *s, const qore_str *at) {
@@ -206,7 +218,7 @@ void qore_text_append(qore_heap *h, const qore_str *s, const qore_str *at) {
         heap_fail("heap object capacity limit exceeded", at);
     size_t n = (size_t)s->len;
     reserve_elements(h, h->len + n, at);
-    if (n) memcpy(h->data + h->len, s->data, n);
+    copy_bytes(h->data + h->len, (const unsigned char *)s->data, n);
     h->len += n;
 }
 
@@ -223,7 +235,7 @@ void qore_text_append_text(qore_heap *h, const qore_heap *other, const qore_str 
     reserve_elements(h, h->len + n, at);
     /* May append to itself, including after realloc: read other->data only
        after growing the buffer. */
-    if (n) memmove(h->data + h->len, other->data, n);
+    copy_bytes(h->data + h->len, other->data, n);
     h->len += n;
 }
 
