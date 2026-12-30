@@ -30,6 +30,12 @@ _Static_assert(sizeof(word) == 8 && sizeof(double) == 8, "words are 8 bytes");
 #define UNLIKELY(x) __builtin_expect(!!(x), 0)
 #define CHECK(bad, code, site) \
     do { if (UNLIKELY(bad)) { qore_trap((code), (site)); __builtin_unreachable(); } } while (0)
+/* GCC makes worse loops when it knows more about indexes. */
+#ifdef __clang__
+#define KNOWN(x) __builtin_assume(x)
+#else
+#define KNOWN(x) ((void)0)
+#endif
 #define PTR(v) ((word *)(intptr_t)(v))
 #define STR(v) ((const qore_str *)(intptr_t)(v))
 #define VAL(p) ((word)(intptr_t)(p))
@@ -87,11 +93,11 @@ static inline void check_index(size_t len, word index, const qore_str *at) {
     CHECK((uword)index >= len, 5, at);
     /* The runtime refuses larger lists. Saying so proves that arithmetic on an
        index that passed this check does not overflow. */
-    if ((uword)index >= QORE_OBJECT_LIMIT) __builtin_unreachable();
+    KNOWN((uword)index < QORE_OBJECT_LIMIT);
 }
 
 static inline word list_len(size_t len) {
-    if (len > QORE_OBJECT_LIMIT) __builtin_unreachable();
+    KNOWN(len <= QORE_OBJECT_LIMIT);
     return (word)len;
 }
 
@@ -99,6 +105,33 @@ static inline word list_len(size_t len) {
 static inline word push_index(qore_heap *h, const qore_str *at) {
     if (UNLIKELY(h->len == h->cap)) qore_vec_grow(h, at);
     return (word)h->len;
+}
+
+/* The same for a list whose header is a local variable. Only a copy of the
+   header leaves the function, so the original can stay in registers, and the
+   length is known not to change. */
+QORE_INLINE word push_index_local(qore_heap *h, const qore_str *at) {
+    if (UNLIKELY(h->len == h->cap)) {
+        qore_heap copy = *h;
+        qore_vec_grow(&copy, at);
+        h->cap = copy.cap;
+        h->data = copy.data;
+    }
+    return (word)h->len;
+}
+
+QORE_INLINE void reserve_local(qore_heap *h, word count, const qore_str *at) {
+    qore_heap copy = *h;
+    qore_heap_reserve(&copy, count, at);
+    h->cap = copy.cap;
+    h->data = copy.data;
+}
+
+/* A width of zero marks a local header without a list. */
+QORE_INLINE void drop_local(qore_heap *h) {
+    if (!h->width) return;
+    heap_bytes -= sizeof *h + h->cap * h->width;
+    free(h->data);
 }
 
 static inline word pop_index(qore_heap *h, const qore_str *at) {
@@ -208,7 +241,98 @@ struct FunctionWriter<'a> {
     pointers: Vec<bool>,
     /// Parameter of the steady list that a register owns.
     lists: Vec<Option<Reg>>,
+    /// Steady lists that this function does not pass on.
+    unshared: Vec<bool>,
+    local: LocalLists,
     own: (usize, String),
+}
+
+/// Lists that never leave the function that creates them need no separate
+/// header on the heap, and loops can keep their length in a register.
+struct LocalLists {
+    /// By slot: the element type, if the slot itself is the header.
+    slots: Vec<Option<Element>>,
+    /// By register: the slot it was loaded from.
+    regs: Vec<Option<u32>>,
+    /// By register: a new list that goes straight into such a slot.
+    new: Vec<bool>,
+}
+
+fn local_lists(f: &Function, plan: &slots::Plan) -> LocalLists {
+    use RuntimeFn::*;
+    let mut element: Vec<Option<Element>> = vec![None; f.slots.len()];
+    let mut good: Vec<bool> = plan.types.iter().map(|t| *t == Some(RegType::Heap)).collect();
+    let mut source: Vec<Option<u32>> = vec![None; f.regs.len()];
+    let mut made: Vec<Option<Element>> = vec![None; f.regs.len()];
+    let mut null = vec![false; f.regs.len()];
+    let mut uses = vec![0; f.regs.len()];
+    for inst in f.blocks.iter().flat_map(|b| &b.insts) {
+        steady::uses(inst, &mut |r, _| uses[r as usize] += 1);
+        match *inst {
+            Inst::ConstInt { dst, value: 0 } => null[dst as usize] = true,
+            Inst::Runtime { dst: Some(dst), function: VecNew(e), .. } => made[dst as usize] = Some(e),
+            Inst::Load { dst, addr, .. } => {
+                source[dst as usize] = plan.addresses[addr as usize].filter(|&s| good[s]).map(|s| s as u32);
+            }
+            _ => {}
+        }
+    }
+    let mut stores = Vec::new();
+    for block in &f.blocks {
+        // Owners loaded in this block from a slot that has not changed since.
+        let mut fresh: Vec<Reg> = Vec::new();
+        for inst in &block.insts {
+            match *inst {
+                Inst::Load { dst, .. } => fresh.push(dst),
+                Inst::Store { addr, value, .. } => {
+                    if let Some(from) = source[value as usize] {
+                        good[from as usize] = false;
+                    }
+                    if let Some(slot) = plan.addresses[addr as usize] {
+                        fresh.retain(|&r| source[r as usize] != Some(slot as u32));
+                        match made[value as usize].filter(|_| uses[value as usize] == 1) {
+                            Some(e) if element[slot].is_none_or(|old| old == e) => {
+                                element[slot] = Some(e);
+                                stores.push((slot, value));
+                            }
+                            _ => good[slot] &= null[value as usize],
+                        }
+                    }
+                }
+                _ => steady::uses(inst, &mut |r, usage| {
+                    if let Some(slot) = source[r as usize] {
+                        let known = matches!(
+                            usage,
+                            steady::Use::Runtime(
+                                HeapLen
+                                    | HeapCapacity
+                                    | HeapClear
+                                    | HeapReserve
+                                    | HeapDrop
+                                    | VecPush(_)
+                                    | VecAddr(_)
+                                    | VecGet(_)
+                                    | VecSet(_)
+                                    | VecPop(_),
+                                0
+                            )
+                        );
+                        good[slot as usize] &= known && fresh.contains(&r);
+                    }
+                }),
+            }
+        }
+        if let Terminator::Return(Some(r)) | Terminator::Branch { cond: r, .. } = block.terminator {
+            if let Some(slot) = source[r as usize] {
+                good[slot as usize] = false;
+            }
+        }
+    }
+    let slots: Vec<_> = element.into_iter().zip(good).map(|(e, good)| e.filter(|_| good)).collect();
+    let regs = source.into_iter().map(|s| s.filter(|&s| slots[s as usize].is_some())).collect();
+    let mut new = vec![false; f.regs.len()];
+    stores.into_iter().filter(|&(slot, _)| slots[slot].is_some()).for_each(|(_, r)| new[r as usize] = true);
+    LocalLists { slots, regs, new }
 }
 
 impl<'a> FunctionWriter<'a> {
@@ -233,10 +357,19 @@ impl<'a> FunctionWriter<'a> {
                 _ => {}
             }
         }
+        let plan = slots::analyze(ir);
+        let mut unshared = vec![true; ir.params.len()];
+        for inst in ir.blocks.iter().flat_map(|b| &b.insts) {
+            if let Inst::Call { args, .. } = inst {
+                args.iter().filter(|&&a| (a as usize) < ir.params.len()).for_each(|&a| unshared[a as usize] = false);
+            }
+        }
         FunctionWriter {
             ir,
             out,
-            plan: slots::analyze(ir),
+            local: local_lists(ir, &plan),
+            unshared,
+            plan,
             constants: constant_ints(ir),
             places,
             pointers,
@@ -257,6 +390,9 @@ impl<'a> FunctionWriter<'a> {
     fn value(&self, r: Reg) -> String {
         if let Some(p) = self.lists[r as usize] {
             return format!("list{p}");
+        }
+        if let Some(slot) = self.local.regs[r as usize] {
+            return format!("(&s{slot})");
         }
         if let Some((slot, at)) = self.places[r as usize] {
             format!("VAL(s{slot} + {at})")
@@ -324,12 +460,18 @@ impl<'a> FunctionWriter<'a> {
         for (r, &ty) in self.ir.regs.iter().enumerate().skip(self.ir.params.len()) {
             if self.pointers[r] {
                 let _ = writeln!(self.out, "word *r{r};");
-            } else if self.places[r].is_none() && self.constants[r].is_none() && self.lists[r].is_none() {
+            } else if self.places[r].is_none()
+                && self.constants[r].is_none()
+                && self.lists[r].is_none()
+                && self.local.regs[r].is_none()
+                && !self.local.new[r]
+            {
                 let _ = writeln!(self.out, "{} r{r};", c_type(ty));
             }
         }
         for (slot, &words) in self.ir.slots.iter().enumerate() {
             let _ = match self.plan.types[slot] {
+                Some(_) if self.local.slots[slot].is_some() => writeln!(self.out, "qore_heap s{slot} = {{0}};"),
                 Some(ty) => writeln!(self.out, "{} s{slot};", c_type(ty)),
                 None => writeln!(self.out, "word s{slot}[{}];", words.max(1)),
             };
@@ -338,7 +480,10 @@ impl<'a> FunctionWriter<'a> {
         for p in (0..ir.params.len() as Reg).filter(|&p| self.lists.contains(&Some(p))) {
             let _ = writeln!(self.out, "qore_heap *const list{p} = *(qore_heap **)PTR(r{p});");
             let _ = writeln!(self.out, "const size_t len{p} = list{p}->len;");
-            let _ = writeln!(self.out, "unsigned char *const data{p} = list{p}->data;");
+            // The borrow checker rules out another way to a list that this
+            // function writes to, unless a callee gets the same reference.
+            let restrict = if self.unshared[p as usize] { "restrict " } else { "" };
+            let _ = writeln!(self.out, "unsigned char *const {restrict}data{p} = list{p}->data;");
         }
         self.out.push_str("goto b0;\n");
         for (n, block) in ir.blocks.iter().enumerate() {
@@ -395,6 +540,7 @@ impl<'a> FunctionWriter<'a> {
             }
             // Read when the function starts.
             Inst::Load { dst, .. } if self.lists[dst as usize].is_some() => {}
+            Inst::Load { dst, .. } if self.local.regs[dst as usize].is_some() => {}
             Inst::Load { dst, addr, offset } => {
                 let text = match self.promoted(addr) {
                     Some(slot) => format!("s{slot}"),
@@ -404,6 +550,10 @@ impl<'a> FunctionWriter<'a> {
             }
             Inst::Store { addr, offset, value } => {
                 let line = match self.promoted(addr) {
+                    Some(slot) if self.local.slots[slot].is_some() => {
+                        let element = self.local.slots[slot].filter(|_| self.local.new[value as usize]);
+                        format!("s{slot} = (qore_heap){{.width = {}}};", element.map_or(0, width))
+                    }
                     Some(slot) => format!("s{slot} = {};", self.value(value)),
                     None => format!("{} = {};", self.memory(addr, offset, value), self.bits(value)),
                 };
@@ -512,7 +662,10 @@ impl<'a> FunctionWriter<'a> {
         let heap = |n: usize| values[n].clone();
         let text = |n: usize| format!("STR({})", values[n]);
         let result = dst.map_or(String::new(), |r| format!("r{r} = "));
+        let is_local = args.first().is_some_and(|&r| self.local.regs[r as usize].is_some());
         let line = match function {
+            RuntimeFn::HeapDrop if is_local => format!("drop_local({});", heap(0)),
+            RuntimeFn::HeapReserve if is_local => format!("reserve_local({}, {}, {});", heap(0), values[1], text(2)),
             RuntimeFn::HeapLen => format!("{result}list_len({});", self.length(args[0])),
             RuntimeFn::HeapCapacity => format!("{result}(word){}->cap;", heap(0)),
             RuntimeFn::HeapClear => format!("{}->len = 0;", heap(0)),
@@ -531,7 +684,7 @@ impl<'a> FunctionWriter<'a> {
                 return;
             }
             RuntimeFn::VecPush(e) => {
-                let _ = writeln!(self.out, "{{ word at = push_index({}, {});", heap(0), text(2));
+                let _ = writeln!(self.out, "{{ word at = push_index{}({}, {});", if is_local { "_local" } else { "" }, heap(0), text(2));
                 self.store_element(args[0], "at", e, args[1]);
                 format!("{}->len = (size_t)at + 1; }}", heap(0))
             }
@@ -542,6 +695,7 @@ impl<'a> FunctionWriter<'a> {
                     None => "}".into(),
                 }
             }
+            RuntimeFn::VecNew(_) if dst.is_some_and(|r| self.local.new[r as usize]) => format!("count_header({});", text(0)),
             RuntimeFn::VecNew(e) => format!("{result}qore_vec_new({}, {});", width(e), text(0)),
             RuntimeFn::HeapDrop => format!("qore_heap_drop({});", heap(0)),
             RuntimeFn::HeapClone => format!("{result}qore_heap_clone({}, {});", heap(0), text(1)),

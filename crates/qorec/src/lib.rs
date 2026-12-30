@@ -326,6 +326,9 @@ pub enum Mode {
     Quick,
     /// Translated to C and optimized as a whole by the C compiler.
     Release,
+    /// A release build that may use every feature of this machine's processor,
+    /// and so may not start on an older one.
+    Native,
 }
 
 /// Check an output path against every loaded source, including file modules.
@@ -381,10 +384,10 @@ pub fn build_with(root: &Path, output: &Path, mode: Mode) -> Result<(), Error> {
             let temp = output_temp(output)?;
             publish(&link(&object, &temp)?, output)
         }
-        Mode::Release => {
+        Mode::Release | Mode::Native => {
             let source = qore_codegen::c::emit(&module).map_err(Error::Other)?;
             let temp = output_temp(output)?;
-            publish(&compile_c(&source, &temp)?, output)
+            publish(&compile_c(&source, &temp, mode)?, output)
         }
     }
 }
@@ -395,7 +398,7 @@ pub fn c_source(root: &Path) -> Result<String, Error> {
 }
 
 /// Compile generated C. The executable is inside `temp`.
-fn compile_c(source: &str, temp: &TempDir) -> Result<PathBuf, Error> {
+fn compile_c(source: &str, temp: &TempDir, mode: Mode) -> Result<PathBuf, Error> {
     let path = temp.path().join("program.c");
     let executable = temp.path().join(if cfg!(windows) { "program.exe" } else { "program" });
     std::fs::write(&path, source).map_err(|e| Error::Other(e.to_string()))?;
@@ -405,6 +408,14 @@ fn compile_c(source: &str, temp: &TempDir) -> Result<PathBuf, Error> {
     if cfg!(target_os = "linux") {
         // Large frames must touch every page so overflow hits the guard page.
         command.arg("-fstack-clash-protection");
+    }
+    if cfg!(target_arch = "x86_64") && cc.to_string_lossy().contains("clang") {
+        // Many Intel processors run loops much slower when a branch crosses a
+        // 32-byte boundary.
+        command.arg("-mbranches-within-32B-boundaries");
+    }
+    if mode == Mode::Native {
+        command.arg(if cfg!(target_arch = "x86_64") { "-march=native" } else { "-mcpu=native" });
     }
     let result = command
         .arg(&path)

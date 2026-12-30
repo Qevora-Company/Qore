@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 const USAGE: &str =
-    "usage: qorec <file.qore> [-o <path>] [--emit exe|obj|c|ast|hir|ir|graph|check] [--release] [--message-format human|json]";
+    "usage: qorec <file.qore> [-o <path>] [--emit exe|obj|c|ast|hir|ir|graph|check] [--release | --native] [--message-format human|json]";
 
 struct Options {
     input: PathBuf,
@@ -28,6 +28,7 @@ fn parse_args(format: &mut MessageFormat) -> Result<Option<Options>, Error> {
                 return Ok(None);
             }
             Some("--release") => mode = Mode::Release,
+            Some("--native") => mode = Mode::Native,
             Some("-o") => output = Some(PathBuf::from(args.next().ok_or_else(usage)?)),
             Some("--emit") => emit = args.next().and_then(|v| v.into_string().ok()).ok_or_else(usage)?,
             Some("--message-format") => {
@@ -42,7 +43,7 @@ fn parse_args(format: &mut MessageFormat) -> Result<Option<Options>, Error> {
             _ => return Err(usage()),
         }
     }
-    if mode == Mode::Release && emit != "exe" {
+    if mode != Mode::Quick && emit != "exe" {
         return Err(usage());
     }
     Ok(Some(Options { input: input.ok_or_else(usage)?, output, emit, mode }))

@@ -233,13 +233,17 @@ static void heap_fail(const char *message, const qore_str *at) {
     fail(message, strlen(message), at);
 }
 
-static qore_heap *heap_create(size_t width, const qore_str *at) {
+static void count_header(const qore_str *at) {
     if (heap_bytes > QORE_HEAP_LIMIT - sizeof(qore_heap))
         heap_fail("heap allocation limit exceeded", at);
+    heap_bytes += sizeof(qore_heap);
+}
+
+static qore_heap *heap_create(size_t width, const qore_str *at) {
+    count_header(at);
     qore_heap *h = (qore_heap *)calloc(1, sizeof *h);
     if (!h) heap_fail("heap allocation failed", at);
     h->width = width;
-    heap_bytes += sizeof *h;
     return h;
 }
 

@@ -440,7 +440,12 @@ bounds and range check stays, unless the compiler proves that it cannot fail:
 - Lists cannot exceed 256 MiB, so arithmetic on an index that passed its bounds
   check often needs no overflow check.
 - Small recursive functions are expanded up to three levels deep.
+- A list that stays inside one function keeps its length and address in registers.
 - Numbers are written into text without `printf`. This helps normal builds too.
+
+`--native` also uses every feature of this machine's processor, so the program may
+not start on an older one. `qore run --release` on a file does this by itself, because
+the program runs right here. Results do not change.
 
 Medians of eleven interleaved runs on one shared 4-core cloud VM, clang 18.1.3
 and rustc 1.100.1. "Rust, checked" makes the same overflow checks as Qore.

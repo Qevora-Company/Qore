@@ -8,7 +8,7 @@ use std::process::{Command, ExitCode};
 const USAGE: &str = "usage:
   qore new <directory>
   qore lock <project-directory>
-  qore build <file.qore | project-directory> [-o <path>] [--release]
+  qore build <file.qore | project-directory> [-o <path>] [--release | --native]
   qore run <file.qore | project-directory> [--release]
   qore check <project-directory>
   qore test <file.qore | project-directory> [--filter <text>] [--affected-by <function or type>]
@@ -116,6 +116,7 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
             Some("--max") if max.is_none() => max = Some(string(&mut args)?.parse::<i64>().map_err(|_| usage())?),
             Some("--source") if !source => source = true,
             Some("--release") if mode == Mode::Quick => mode = Mode::Release,
+            Some("--native") if mode == Mode::Quick => mode = Mode::Native,
             Some("--guess") if !guess => guess = true,
             Some("--filter") if filter.is_none() => filter = Some(string(&mut args)?),
             Some("--affected-by") if affected_by.is_none() => affected_by = Some(string(&mut args)?),
@@ -146,11 +147,15 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
         || ((all_bits || symbolic) && (min.is_some() || max.is_some()))
         || (assumption.is_some() && (command != "prove" || !symbolic))
         || (all_bits && symbolic)
-        || (mode == Mode::Release && !matches!(command.as_str(), "build" | "run"))
+        || (mode != Mode::Quick && !matches!(command.as_str(), "build" | "run"))
         || (guess && command != "fix")
         || ((filter.is_some() || affected_by.is_some()) && command != "test")
     {
         return Err(usage());
+    }
+    if command == "run" && mode == Mode::Release && !input.is_dir() {
+        // The program is only used here. A package keeps its executable.
+        mode = Mode::Native;
     }
     if command == "test" {
         return test(&input, &testing::Options { filter, affected_by }, *format);

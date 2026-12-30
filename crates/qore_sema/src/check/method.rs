@@ -110,6 +110,11 @@ impl Checker<'_> {
 
     /// `[a, b]` where a `vec` is expected.
     pub(super) fn vec_literal(&mut self, elem: &Type, values: &[ast::Expr], span: Span) -> Expr {
+        if values.is_empty() {
+            // The same as `vec_new()`: there is nothing to build in a temporary.
+            let ty = Type::Vec(Box::new(elem.clone()));
+            return Expr { ty, span, kind: ExprKind::Builtin(Builtin::VecNew, Vec::new()) };
+        }
         let mut stmts = Vec::new();
         let list = self.fill_vec(elem, &mut stmts, span);
         for v in values {
