@@ -1,0 +1,2 @@
+// expect: E0234
+fn main() { print("a".contain("b")) }

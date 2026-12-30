@@ -11,6 +11,10 @@
 #include <time.h>
 #ifdef _WIN32
 #include <io.h>
+#ifndef S_IFMT
+#define S_IFMT _S_IFMT
+#define S_IFREG _S_IFREG
+#endif
 #else
 #include <fcntl.h>
 #include <unistd.h>

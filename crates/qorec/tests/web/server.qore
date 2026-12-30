@@ -1,0 +1,33 @@
+// The server that tests/web.rs talks to.
+fn main() {
+    web::listen(env::get("PORT", "0").to_int(0))
+    web::allow("https://ok.example")
+    print("{web::port()}")
+    web::every(200)
+    var ticks = 0
+    while web::next() {
+        if web::tick() { ticks += 1 }
+        else if web::get("/") { web::text("hi") }
+        else if web::get("/u/:id/p/:p") { web::text("{web::param("id")}|{web::param("p")}|{web::query("q")}|{web::query("none")}") }
+        else if web::get("/deep/*rest") { web::text(web::param("rest")) }
+        else if web::post("/echo") { web::answer("application/octet-stream", web::body()) }
+        else if web::post("/form") { web::text("{web::form("a")}/{web::form("b c")}") }
+        else if web::get("/cookie") { web::set_cookie("sid", "a b;c", 60); web::set_header("X-Y", "z"); web::status(201); web::text(web::cookie("sid")) }
+        else if web::get("/ticks") { web::text("{ticks}") }
+        else if web::get("/go") { web::redirect("/") }
+        else if web::get("/hdr") { web::text(web::header("X-Test")) }
+        else if web::get("/big") { web::text(big()) }
+        else if web::get("/panic") { panic("oh no") }
+        else if web::get("/stop") { web::text("bye"); web::stop() }
+        else if web::opened("/ws/:room") { web::reply("welcome {web::param("room")}") }
+        else if web::opened("/private") { web::status(401); web::text("no") }
+        else if web::message("/ws/:room") {
+            if web::body() == "quit" { web::close(web::client()) }
+            else { web::broadcast(web::path(), "{web::param("room")}: {web::body()}") }
+        }
+        else if web::closed("/ws/:room") { web::broadcast(web::path(), "left") }
+        else if web::files(env::get("PUBLIC", "public")) {}
+    }
+    print("stopped")
+}
+fn big() -> text { var t = "".to_text(); for i in 0..300000 { t.append("0123456789") }; t }

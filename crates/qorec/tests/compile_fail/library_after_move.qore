@@ -1,0 +1,5 @@
+// expect: E0302
+fn show(t: text) { print(t) }
+fn main() { let t = "a".upper()
+ show(t)
+ print(t.lower()) }

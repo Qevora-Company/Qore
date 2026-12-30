@@ -1,0 +1,2 @@
+// expect: E0202
+fn main() { print(json { a: 1, a: 2 }) }

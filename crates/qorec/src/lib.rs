@@ -399,6 +399,15 @@ pub fn c_source(root: &Path) -> Result<String, Error> {
     qore_codegen::c::emit(&lower(root)?).map_err(Error::Other)
 }
 
+/// Declarations of the library, as Markdown, or only the lines with `wanted`.
+pub fn library(wanted: Option<&str>) -> String {
+    let all = qore_sema::library::markdown();
+    match wanted {
+        Some(text) => all.lines().filter(|l| l.starts_with("- ") && l.contains(text)).fold(String::new(), |out, l| out + l + "\n"),
+        None => all,
+    }
+}
+
 /// System libraries that the program needs besides the C library.
 fn libraries(module: &qore_ir::Module) -> &'static [&'static str] {
     if cfg!(windows) && qore_codegen::uses_library(module) {

@@ -1,0 +1,25 @@
+[Hello, Wörld]
+true false true true false
+2 -1 0 ana 65
+mixed MIXED a+b+c ba
+3 42 [] []
+12 7 9223372036854775807 -1
+-9223372036854775808 5 5 25.0 1.5
+true false
+&lt;b a=&quot;1&quot;&gt;&#39;&amp;&#39;&lt;/b&gt;
+a%20b%2F%C3%BC
+a b c%2
+{"id":1,"name":"a \"quoted\"\nline\\","done":true,"at":{"x":2,"y":0.5},"sizes":[3,4]}
+"tab\there \u0001 end"
+["Empty",{"Circle":1.5},{"Box":[1,2]}]
+{"id":7,"title":"Say 2","tags":["a",1,true,{"deep":"yes"}],"none":[],"empty":{},"item":{"x":2,"y":0.5},"raw":[1, 2],"bad":null,"upper":"SAY 2"}
+true false false false true false
+7 Say 2 a yes
+4 9 -1 false true
+true 0.5 -5 ["a",1,true,{"deep":"yes"}]
+😀 é � 2
+[]
+167 81 three [] true false
+key 0, key 3, key 498
+2026-01-01T00:00:00.123Z
+32 false none

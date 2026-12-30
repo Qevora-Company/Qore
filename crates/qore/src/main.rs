@@ -1,12 +1,13 @@
 //! The qore command: compile, inspect and profile native Qore programs.
 
 use qorec::{context, profile, proof, testing, Error, MessageFormat, Mode, TempDir};
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 const USAGE: &str = "usage:
-  qore new <directory>
+  qore new <directory> [--program | --website | --api]
+  qore library [<text>]
   qore lock <project-directory>
   qore build <file.qore | project-directory> [-o <path>] [--release | --native]
   qore run <file.qore | project-directory> [--release]
@@ -29,15 +30,83 @@ fn usage() -> Error {
     Error::Other(USAGE.into())
 }
 
-fn new_project(dir: &Path) -> Result<(), Error> {
+macro_rules! template {
+    ($($path:literal),*) => {
+        &[$(($path, include_str!(concat!("../templates/", $path)))),*]
+    };
+}
+
+/// The path and content of a file.
+type Template = (&'static str, &'static str);
+
+/// What `qore new` can make: the option, what it is, and its files.
+const PROJECTS: [(&str, &str, &[Template]); 3] = [
+    ("program", "a program for the command line", template!["program/main.qore"]),
+    (
+        "website",
+        "pages, forms and files for the browser",
+        template![
+            "website/main.qore",
+            "website/pages/layout.html",
+            "website/pages/home.html",
+            "website/pages/guestbook.html",
+            "website/public/style.css"
+        ],
+    ),
+    ("api", "JSON over HTTP, and realtime over WebSocket", template!["api/main.qore"]),
+];
+
+/// Ask which project to make. Scripts and agents, which have no terminal,
+/// get a program unless they pass an option.
+fn ask_project() -> Result<usize, Error> {
+    let io = |e: std::io::Error| Error::Other(e.to_string());
+    if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
+        return Ok(0);
+    }
+    eprintln!("What do you want to make?");
+    for (n, (name, about, _)) in PROJECTS.iter().enumerate() {
+        eprintln!("  {}. {name:<8} {about}", n + 1);
+    }
+    loop {
+        eprint!("Number or name [1]: ");
+        std::io::stderr().flush().map_err(io)?;
+        let mut answer = String::new();
+        if std::io::stdin().read_line(&mut answer).map_err(io)? == 0 {
+            return Err(Error::Other("no project was created".into()));
+        }
+        let answer = answer.trim().to_lowercase();
+        if answer.is_empty() {
+            return Ok(0);
+        }
+        let number = |n: usize| answer == (n + 1).to_string();
+        if let Some(n) = PROJECTS.iter().enumerate().position(|(n, p)| answer == p.0 || number(n)) {
+            return Ok(n);
+        }
+    }
+}
+
+fn new_project(dir: &Path, project: Option<usize>) -> Result<(), Error> {
     let io = |e: std::io::Error| Error::Other(format!("cannot create project `{}`: {e}", dir.display()));
+    if std::fs::symlink_metadata(dir).is_ok() {
+        return Err(Error::Other(format!("`{}` already exists", dir.display())));
+    }
+    let project = project.map_or_else(ask_project, Ok)?;
+    let (name, _, files) = PROJECTS[project];
     // Never overwrite an existing project, even an empty directory.
     std::fs::create_dir(dir).map_err(io)?;
-    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(dir.join("main.qore")).map_err(io)?;
-    file.write_all(b"fn main() {\n    print(\"Hello from Qore!\")\n}\n").map_err(io)?;
-    drop(file);
+    let ignored = if name == "program" { "build/\n" } else { "build/\n*.db\n" };
+    for (path, content) in files.iter().copied().chain([(".gitignore", ignored)]) {
+        let path = dir.join(path.strip_prefix(name).map_or(path, |p| &p[1..]));
+        std::fs::create_dir_all(path.parent().unwrap_or(dir)).map_err(io)?;
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(io)?;
+        file.write_all(content.as_bytes()).map_err(io)?;
+    }
     qorec::package::init(dir)?;
-    println!("Created {}", dir.display());
+    println!("Created {} ({name})", dir.display());
+    println!("Start it with: qore run {}", dir.display());
+    if name == "program" {
+        println!("Other choices: --website, --api");
+    }
     Ok(())
 }
 
@@ -77,6 +146,14 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
             println!("{USAGE}");
             return Ok(ExitCode::SUCCESS);
         }
+        "library" => {
+            let wanted = args.next().map(|a| a.into_string().map_err(|_| usage())).transpose()?;
+            if args.next().is_some() {
+                return Err(usage());
+            }
+            print!("{}", qorec::library(wanted.as_deref()));
+            return Ok(ExitCode::SUCCESS);
+        }
         "lsp" => {
             if args.next().is_some() {
                 return Err(usage());
@@ -97,6 +174,7 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
     let mut source = false;
     let mut guess = false;
     let mut mode = Mode::Quick;
+    let mut project = None;
     let (mut filter, mut affected_by) = (None, None);
     while let Some(a) = args.next() {
         let string = |args: &mut std::iter::Skip<std::env::ArgsOs>| args.next().and_then(|s| s.into_string().ok()).ok_or_else(usage);
@@ -117,6 +195,9 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
             Some("--source") if !source => source = true,
             Some("--release") if mode == Mode::Quick => mode = Mode::Release,
             Some("--native") if mode == Mode::Quick => mode = Mode::Native,
+            Some(name) if project.is_none() && command == "new" && PROJECTS.iter().any(|p| name.strip_prefix("--") == Some(p.0)) => {
+                project = PROJECTS.iter().position(|p| name.ends_with(p.0));
+            }
             Some("--guess") if !guess => guess = true,
             Some("--filter") if filter.is_none() => filter = Some(string(&mut args)?),
             Some("--affected-by") if affected_by.is_none() => affected_by = Some(string(&mut args)?),
@@ -169,7 +250,10 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
         } else {
             let executable = qorec::package::build_with(&input, mode)?;
             if command == "run" {
-                let status = Command::new(executable).status().map_err(|e| Error::Other(format!("cannot run package: {e}")))?;
+                // Files are named from the project's directory.
+                let executable = executable.canonicalize().map_err(|e| Error::Other(e.to_string()))?;
+                let status =
+                    Command::new(executable).current_dir(&input).status().map_err(|e| Error::Other(format!("cannot run package: {e}")))?;
                 return Ok(status.code().map_or(ExitCode::FAILURE, |code| ExitCode::from(code as u8)));
             }
             println!("{}", executable.display());
@@ -187,7 +271,7 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
             }
             eprintln!("{} fixed, no errors left", outcome.applied.len());
         }
-        "new" => new_project(&input)?,
+        "new" => new_project(&input, project)?,
         "lock" => qorec::package::lock(&input)?,
         "optimize-report" => println!("{}", qorec::optimization_report(&input)?),
         "session" => qorec::omega::serve(input, source, std::io::stdin().lock(), std::io::stdout().lock())?,

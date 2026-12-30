@@ -1,0 +1,3 @@
+// expect: call web::listen before web::next
+fn main() { print("before")
+ web::next() }

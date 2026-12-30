@@ -60,10 +60,34 @@ static void special_float(char *buf, double v) {
     strcpy(buf, v != v ? "nan" : v > 0 ? "inf" : "-inf");
 }
 
+/* Numbers of everyday size with few decimals: the first number of decimals
+ * that reads back as the same value. Both sides of the division are exact, so
+ * its result is what reading the digits gives. */
+static int short_float(char *buf, double v) {
+    static const double scales[] = {1, 10, 100, 1000, 10000, 100000, 1000000};
+    double size = v < 0 ? -v : v;
+    if (!(size >= 0.001 && size < 1e9)) return 0;
+    for (int decimals = 0; decimals < 7; decimals++) {
+        int64_t n = (int64_t)(size * scales[decimals] + 0.5);
+        if ((double)n / scales[decimals] != size) continue;
+        if (!decimals) n *= 10, decimals = 1;
+        char digits[24], *end = digits + sizeof digits, *first = format_int(end, n);
+        while (end - first <= decimals) *--first = '0';
+        if (v < 0) *buf++ = '-';
+        size_t whole = (size_t)(end - first) - (size_t)decimals;
+        memcpy(buf, first, whole);
+        buf[whole] = '.';
+        memcpy(buf + whole + 1, first + whole, (size_t)decimals);
+        buf[whole + 1 + (size_t)decimals] = 0;
+        return 1;
+    }
+    return 0;
+}
+
 static void format_float(char *buf, double v) {
     if (v - v != 0) {
         special_float(buf, v);
-    } else {
+    } else if (!short_float(buf, v)) {
         /* Fewest digits that read back as the same value. */
         int decimals = 0;
         while (decimals < 17) {
