@@ -392,4 +392,16 @@ signed semantics, including the minimum i64 value.
 Raw data: [first run](../benchmarks/results/qore-mersenne-local-first-20261230.json),
 [repeat](../benchmarks/results/qore-mersenne-local-repeat-20261230.json).
 The [Kaggle three-language rerun](https://www.kaggle.com/code/qevora/qore-mersenne-native-performance)
-was submitted separately; no results are asserted until it completes.
+completed with nine repetitions, all checksums matched, and no workload errors.
+Same-VM median native runtime (ms):
+
+| Workload | Qore baseline | Qore candidate | Rust | Blood |
+|---|---:|---:|---:|---:|
+| LCG | 47.504 | 47.658 | 46.271 | 43.914 |
+| GCD | 228.757 | 227.588 | 215.107 | 215.465 |
+
+The candidate did not beat Rust or Blood on these runtime workloads, and
+its LCG runtime was nearly unchanged from the baseline. Single application
+build observations were 34.275/33.815 ms for Qore, 99.154/106.576 ms for
+Rust and 1297.055/674.557 ms for Blood (LCG/GCD). These are not repeated
+build medians. [Raw report](../benchmarks/results/qore-mersenne-rust-blood-20261230.json).
