@@ -1,0 +1,5 @@
+{"id":"logic-01","kind":"exact","prompt":"Return only the integer: A queue starts with 12 items. 5 are removed, 9 added, then 4 removed. How many remain?","expected":"12"}
+{"id":"logic-02","kind":"exact","prompt":"Return only true or false: every multiple of 12 is also a multiple of 3.","expected":"true"}
+{"id":"code-01","kind":"qore_check","prompt":"Write a complete Qore program with a function sum(n: int) -> int that adds the integers from 0 through n, and fn main() printing sum(10). Qore uses var, for i in 0..=n, plus fn main(). Output code only."}
+{"id":"code-02","kind":"qore_check","prompt":"Write a complete Qore program with fn is_odd(x: int) -> bool that uses (x & 1) == 1, and fn main() printing is_odd(17). Output only Qore source code."}
+{"id":"code-03","kind":"qore_check","prompt":"Write a complete Qore program defining struct Point { x: int, y: int }, fn distance_squared(p: &Point) -> int, and fn main() constructing a Point and printing distance_squared(&p). Output code only."}

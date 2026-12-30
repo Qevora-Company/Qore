@@ -1,0 +1,4 @@
+// expect: E0217
+fn main() {
+    print(1.0 & 2.0)
+}

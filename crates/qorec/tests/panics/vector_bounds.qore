@@ -1,0 +1,6 @@
+// expect: vector index out of bounds
+fn main() {
+    var v: vec[int] = vec_new()
+    vec_push(v, 6)
+    print(vec_get(v, -1))
+}

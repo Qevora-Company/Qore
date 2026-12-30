@@ -1,0 +1,656 @@
+//! Cranelift backend.
+
+use crate::{slots, Backend};
+use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
+use cranelift_codegen::ir::{
+    self as clif, types, AbiParam, InstBuilder, MemFlagsData, Signature, StackSlotData, StackSlotKind, TrapCode, Value,
+};
+use cranelift_codegen::settings::{self, Configurable};
+use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
+use cranelift_module::{default_libcall_names, DataDescription, DataId, FuncId, Linkage, Module};
+use cranelift_object::{ObjectBuilder, ObjectModule};
+use qore_ir::{BinaryOp, Inst, RegType, RuntimeFn, Terminator, UnaryOp};
+
+#[derive(Default)]
+pub struct CraneliftBackend;
+
+const MAX_FRAME_BYTES: u64 = 4 * 1024 * 1024;
+
+/// Keep in step with `qore_trap` in the runtime.
+#[derive(Clone, Copy)]
+enum Check {
+    Overflow = 0,
+    DivideByZero = 1,
+    Bounds = 2,
+    FloatRange = 3,
+    ShiftRange = 4,
+}
+
+fn clif_type(t: RegType) -> types::Type {
+    match t {
+        RegType::I64 => types::I64,
+        RegType::F64 => types::F64,
+    }
+}
+
+struct Runtime {
+    print_int: FuncId,
+    print_float: FuncId,
+    print_bool: FuncId,
+    print_str: FuncId,
+    str_eq: FuncId,
+    panic: FuncId,
+    trap: FuncId,
+    copy: FuncId,
+    fill: FuncId,
+    vec_new: FuncId,
+    heap_drop: FuncId,
+    heap_clone: FuncId,
+    heap_len: FuncId,
+    heap_capacity: FuncId,
+    heap_bytes: FuncId,
+    heap_reserve: FuncId,
+    heap_clear: FuncId,
+    vec_push: FuncId,
+    vec_get: FuncId,
+    vec_set: FuncId,
+    vec_pop: FuncId,
+    text_new: FuncId,
+    text_append: FuncId,
+    text_append_text: FuncId,
+    text_eq: FuncId,
+    print_text: FuncId,
+}
+
+fn signature(module: &ObjectModule, params: &[types::Type], ret: Option<types::Type>) -> Signature {
+    let mut s = module.make_signature();
+    s.params.extend(params.iter().map(|&t| AbiParam::new(t)));
+    s.returns.extend(ret.map(AbiParam::new));
+    s
+}
+
+fn err(e: impl std::fmt::Display) -> String {
+    format!("code generation failed: {e}")
+}
+
+impl Backend for CraneliftBackend {
+    fn emit_object(&self, ir: &qore_ir::Module) -> Result<Vec<u8>, String> {
+        let mut flags = settings::builder();
+        for (name, value) in [
+            ("opt_level", "speed"),
+            ("is_pic", "true"),
+            // Large frames must touch every page so overflow hits the guard page.
+            ("enable_probestack", "true"),
+            ("probestack_strategy", "inline"),
+        ] {
+            flags.set(name, value).map_err(err)?;
+        }
+        let isa = cranelift_codegen::isa::lookup(target_lexicon::Triple::host())
+            .map_err(err)?
+            .finish(settings::Flags::new(flags))
+            .map_err(err)?;
+        let builder = ObjectBuilder::new(isa, "qore", default_libcall_names()).map_err(err)?;
+        let mut module = ObjectModule::new(builder);
+
+        let i = types::I64;
+        let mut import = |name: &str, params: &[types::Type], ret: Option<types::Type>| {
+            let s = signature(&module, params, ret);
+            module.declare_function(name, Linkage::Import, &s).map_err(err)
+        };
+        let runtime = Runtime {
+            print_int: import("qore_print_int", &[i, i], None)?,
+            print_float: import("qore_print_float", &[types::F64, i], None)?,
+            print_bool: import("qore_print_bool", &[i, i], None)?,
+            print_str: import("qore_print_str", &[i, i], None)?,
+            str_eq: import("qore_str_eq", &[i, i], Some(i))?,
+            panic: import("qore_panic", &[i, i], None)?,
+            trap: import("qore_trap", &[i, i], None)?,
+            copy: import("qore_copy", &[i, i, i], None)?,
+            fill: import("qore_fill", &[i, i, i], None)?,
+            vec_new: import("qore_vec_new", &[i], Some(i))?,
+            heap_drop: import("qore_heap_drop", &[i], None)?,
+            heap_clone: import("qore_heap_clone", &[i, i], Some(i))?,
+            heap_len: import("qore_heap_len", &[i], Some(i))?,
+            heap_capacity: import("qore_heap_capacity", &[i], Some(i))?,
+            heap_bytes: import("qore_heap_bytes", &[], Some(i))?,
+            heap_reserve: import("qore_heap_reserve", &[i, i, i], None)?,
+            heap_clear: import("qore_heap_clear", &[i], None)?,
+            vec_push: import("qore_vec_push", &[i, i, i], None)?,
+            vec_get: import("qore_vec_get", &[i, i, i, i], None)?,
+            vec_set: import("qore_vec_set", &[i, i, i, i], None)?,
+            vec_pop: import("qore_vec_pop", &[i, i, i], None)?,
+            text_new: import("qore_text_new", &[i, i], Some(i))?,
+            text_append: import("qore_text_append", &[i, i, i], None)?,
+            text_append_text: import("qore_text_append_text", &[i, i, i], None)?,
+            text_eq: import("qore_text_eq", &[i, i], Some(i))?,
+            print_text: import("qore_print_text", &[i, i], None)?,
+        };
+
+        let mut strings = Vec::new();
+        for (n, s) in ir.strings.iter().enumerate() {
+            let id = module.declare_data(&format!("qore.str.{n}"), Linkage::Local, false, false).map_err(err)?;
+            let mut data = DataDescription::new();
+            let mut bytes = (s.len() as u64).to_le_bytes().to_vec();
+            bytes.extend_from_slice(s.as_bytes());
+            data.define(bytes.into_boxed_slice());
+            data.set_align(8);
+            module.define_data(id, &data).map_err(err)?;
+            strings.push(id);
+        }
+
+        let mut functions = Vec::new();
+        for (n, f) in ir.functions.iter().enumerate() {
+            let params: Vec<_> = f.params.iter().map(|&t| clif_type(t)).collect();
+            let s = signature(&module, &params, f.ret.map(clif_type));
+            // The index keeps names unique and clear of runtime symbols.
+            let name = format!("qore.fn{n}.{}", f.name.replace("::", "."));
+            functions.push(module.declare_function(&name, Linkage::Local, &s).map_err(err)?);
+        }
+
+        let mut context = module.make_context();
+        let mut builder_context = FunctionBuilderContext::new();
+        for (n, f) in ir.functions.iter().enumerate() {
+            let params: Vec<_> = f.params.iter().map(|&t| clif_type(t)).collect();
+            context.func.signature = signature(&module, &params, f.ret.map(clif_type));
+            let builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
+            Translator {
+                module: &mut module,
+                builder,
+                ir: f,
+                runtime: &runtime,
+                functions: &functions,
+                strings: &strings,
+                regs: vec![None; f.regs.len()],
+                slots: Vec::new(),
+                slot_plan: slots::analyze(f),
+                constant_ints: constant_ints(f),
+            }
+            .run()?;
+            module.define_function(functions[n], &mut context).map_err(|e| format!("code generation failed in `{}`: {e:?}", f.name))?;
+            module.clear_context(&mut context);
+        }
+
+        // `qore_main`, called by the runtime's `main`.
+        let entry_signature = signature(&module, &[], Some(types::I64));
+        let entry = module.declare_function("qore_main", Linkage::Export, &entry_signature).map_err(err)?;
+        context.func.signature = entry_signature;
+        let mut builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
+        let block = builder.create_block();
+        builder.switch_to_block(block);
+        let main = module.declare_func_in_func(functions[ir.main], builder.func);
+        let call = builder.ins().call(main, &[]);
+        let status = match builder.inst_results(call).first() {
+            Some(&v) => v,
+            None => builder.ins().iconst(types::I64, 0),
+        };
+        builder.ins().return_(&[status]);
+        builder.seal_all_blocks();
+        builder.finalize(module.target_config());
+        module.define_function(entry, &mut context).map_err(err)?;
+
+        module.finish().emit().map_err(err)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum LocalStorage {
+    Stack(clif::StackSlot),
+    Ssa(Variable),
+}
+
+struct Translator<'a, 'b> {
+    module: &'a mut ObjectModule,
+    builder: FunctionBuilder<'b>,
+    ir: &'a qore_ir::Function,
+    runtime: &'a Runtime,
+    functions: &'a [FuncId],
+    strings: &'a [DataId],
+    regs: Vec<Option<Value>>,
+    slots: Vec<LocalStorage>,
+    slot_plan: slots::Plan,
+    constant_ints: Vec<Option<i64>>,
+}
+
+/// IR registers are single-assignment. Do not add a dynamic-width guard to
+/// literal divisors: the backend can strength-reduce constants directly.
+fn constant_ints(f: &qore_ir::Function) -> Vec<Option<i64>> {
+    let mut constants = vec![None; f.regs.len()];
+    for block in &f.blocks {
+        for inst in &block.insts {
+            if let Inst::ConstInt { dst, value } = *inst {
+                constants[dst as usize] = Some(value);
+            }
+        }
+    }
+    constants
+}
+
+/// Blocks reachable from the entry, in reverse postorder, so that every
+/// register definition is translated before its uses.
+fn reverse_postorder(f: &qore_ir::Function) -> Vec<usize> {
+    let successors = |b: usize| match f.blocks[b].terminator {
+        Terminator::Jump(t) => vec![t as usize],
+        Terminator::Branch { then, otherwise, .. } => vec![then as usize, otherwise as usize],
+        _ => Vec::new(),
+    };
+    let mut seen = vec![false; f.blocks.len()];
+    let mut order = Vec::new();
+    let mut stack = vec![(0, successors(0))];
+    seen[0] = true;
+    while let Some((block, pending)) = stack.last_mut() {
+        match pending.pop() {
+            Some(next) if !seen[next] => {
+                seen[next] = true;
+                stack.push((next, successors(next)));
+            }
+            Some(_) => {}
+            None => {
+                order.push(*block);
+                stack.pop();
+            }
+        }
+    }
+    order.reverse();
+    order
+}
+
+impl Translator<'_, '_> {
+    fn get(&self, r: u32) -> Result<Value, String> {
+        self.regs[r as usize].ok_or_else(|| format!("internal error: register {r} used before definition in `{}`", self.ir.name))
+    }
+
+    fn run(mut self) -> Result<(), String> {
+        let frame: u64 = self.ir.slots.iter().map(|&w| u64::from(w.max(1)) * 8).sum();
+        if frame > MAX_FRAME_BYTES {
+            return Err(format!("`{}` needs a {frame}-byte stack frame; the limit is {MAX_FRAME_BYTES}", self.ir.name));
+        }
+        for (index, &words) in self.ir.slots.iter().enumerate() {
+            let storage = if let Some(ty) = self.slot_plan.types[index] {
+                LocalStorage::Ssa(self.builder.declare_var(clif_type(ty)))
+            } else {
+                let size = words.max(1) * 8;
+                LocalStorage::Stack(self.builder.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, size, 3)))
+            };
+            self.slots.push(storage);
+        }
+        let order = reverse_postorder(self.ir);
+        let blocks: Vec<clif::Block> = self.ir.blocks.iter().map(|_| self.builder.create_block()).collect();
+        self.builder.append_block_params_for_function_params(blocks[0]);
+        for (i, &v) in self.builder.block_params(blocks[0]).iter().enumerate() {
+            self.regs[i] = Some(v);
+        }
+        let ir = self.ir;
+        for &n in &order {
+            self.builder.switch_to_block(blocks[n]);
+            for inst in &ir.blocks[n].insts {
+                self.inst(inst)?;
+            }
+            match ir.blocks[n].terminator {
+                Terminator::Jump(t) => {
+                    self.builder.ins().jump(blocks[t as usize], &[]);
+                }
+                Terminator::Branch { cond, then, otherwise } => {
+                    let c = self.get(cond)?;
+                    self.builder.ins().brif(c, blocks[then as usize], &[], blocks[otherwise as usize], &[]);
+                }
+                Terminator::Return(v) => {
+                    let values = match v {
+                        Some(v) => vec![self.get(v)?],
+                        // A path that the front end proved cannot be taken.
+                        None if ir.ret.is_some() => {
+                            self.builder.ins().trap(TrapCode::unwrap_user(1));
+                            continue;
+                        }
+                        None => Vec::new(),
+                    };
+                    self.builder.ins().return_(&values);
+                }
+                Terminator::Unreachable => {
+                    self.builder.ins().trap(TrapCode::unwrap_user(1));
+                }
+            }
+        }
+        self.builder.seal_all_blocks();
+        let config = self.module.target_config();
+        self.builder.finalize(config);
+        Ok(())
+    }
+
+    fn call(&mut self, id: FuncId, args: &[Value]) -> Option<Value> {
+        let f = self.module.declare_func_in_func(id, self.builder.func);
+        let call = self.builder.ins().call(f, args);
+        self.builder.inst_results(call).first().copied()
+    }
+
+    fn string(&mut self, index: usize) -> Value {
+        let data = self.module.declare_data_in_func(self.strings[index], self.builder.func);
+        self.builder.ins().symbol_value(types::I64, data)
+    }
+
+    fn int(&mut self, v: i64) -> Value {
+        self.builder.ins().iconst(types::I64, v)
+    }
+
+    /// Panic at `site` when `failed` is non-zero.
+    fn check(&mut self, failed: Value, check: Check, site: usize) {
+        let bad = self.builder.create_block();
+        let good = self.builder.create_block();
+        self.builder.set_cold_block(bad);
+        self.builder.ins().brif(failed, bad, &[], good, &[]);
+        self.builder.switch_to_block(bad);
+        let code = self.int(check as i64);
+        let location = self.string(site);
+        self.call(self.runtime.trap, &[code, location]);
+        self.builder.ins().trap(TrapCode::unwrap_user(1));
+        self.builder.switch_to_block(good);
+    }
+
+    fn address(&mut self, base: Value, words: u32) -> Value {
+        self.builder.ins().iadd_imm_u(base, i64::from(words) * 8)
+    }
+
+    fn promoted(&self, addr: u32) -> Option<Variable> {
+        let slot = self.slot_plan.addresses[addr as usize]?;
+        match self.slots[slot] {
+            LocalStorage::Ssa(var) => Some(var),
+            LocalStorage::Stack(_) => None,
+        }
+    }
+
+    fn inst(&mut self, inst: &Inst) -> Result<(), String> {
+        let flags = MemFlagsData::trusted();
+        match *inst {
+            Inst::ConstInt { dst, value } => self.regs[dst as usize] = Some(self.int(value)),
+            Inst::ConstFloat { dst, value } => self.regs[dst as usize] = Some(self.builder.ins().f64const(value)),
+            Inst::ConstStr { dst, index } => self.regs[dst as usize] = Some(self.string(index)),
+            Inst::SlotAddr { dst, slot } => {
+                if let LocalStorage::Stack(slot) = self.slots[slot as usize] {
+                    self.regs[dst as usize] = Some(self.builder.ins().stack_addr(types::I64, slot, 0));
+                }
+                // A promoted address is never materialized. The analysis
+                // proved only direct loads/stores can reference it.
+            }
+            Inst::Offset { dst, base, words } => {
+                let base = self.get(base)?;
+                self.regs[dst as usize] = Some(self.address(base, words));
+            }
+            Inst::ElemAddr { dst, base, index, len, elem_words, site } => {
+                let base = self.get(base)?;
+                let index = self.get(index)?;
+                let length = self.int(i64::from(len));
+                // Unsigned comparison also rejects negative indexes.
+                let outside = self.builder.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, index, length);
+                self.check(outside, Check::Bounds, site);
+                let scale = self.int(i64::from(elem_words) * 8);
+                let offset = self.builder.ins().imul(index, scale);
+                self.regs[dst as usize] = Some(self.builder.ins().iadd(base, offset));
+            }
+            Inst::Load { dst, addr, offset } => {
+                let result = if let Some(var) = self.promoted(addr) {
+                    debug_assert_eq!(offset, 0);
+                    self.builder.use_var(var)
+                } else {
+                    let addr = self.get(addr)?;
+                    let at = self.address(addr, offset);
+                    let ty = clif_type(self.ir.regs[dst as usize]);
+                    self.builder.ins().load(ty, flags, at, 0)
+                };
+                self.regs[dst as usize] = Some(result);
+            }
+            Inst::Store { addr, offset, value } => {
+                let value = self.get(value)?;
+                if let Some(var) = self.promoted(addr) {
+                    debug_assert_eq!(offset, 0);
+                    self.builder.def_var(var, value);
+                } else {
+                    let addr = self.get(addr)?;
+                    let at = self.address(addr, offset);
+                    self.builder.ins().store(flags, value, at, 0);
+                }
+            }
+            Inst::Copy { dst, src, words } => {
+                let dst = self.get(dst)?;
+                let src = self.get(src)?;
+                if words <= 8 {
+                    // Load everything first in case the ranges overlap.
+                    let values: Vec<Value> = (0..words)
+                        .map(|w| {
+                            let at = self.address(src, w);
+                            self.builder.ins().load(types::I64, flags, at, 0)
+                        })
+                        .collect();
+                    for (w, v) in (0..words).zip(values) {
+                        let at = self.address(dst, w);
+                        self.builder.ins().store(flags, v, at, 0);
+                    }
+                } else {
+                    let n = self.int(i64::from(words));
+                    self.call(self.runtime.copy, &[dst, src, n]);
+                }
+            }
+            Inst::Fill { dst, value, count } => {
+                let dst = self.get(dst)?;
+                let mut value_bits = self.get(value)?;
+                if self.ir.regs[value as usize] == RegType::F64 {
+                    value_bits = self.builder.ins().bitcast(types::I64, MemFlagsData::new(), value_bits);
+                }
+                let n = self.int(i64::from(count));
+                self.call(self.runtime.fill, &[dst, value_bits, n]);
+            }
+            Inst::Binary { dst, op, lhs, rhs, site } => {
+                let a = self.get(lhs)?;
+                let b = self.get(rhs)?;
+                let divisor = self.constant_ints[rhs as usize];
+                self.regs[dst as usize] = Some(self.binary(op, a, b, site, divisor));
+            }
+            Inst::Unary { dst, op, src, site } => {
+                let v = self.get(src)?;
+                let result = match op {
+                    UnaryOp::NegI => {
+                        let min = self.int(i64::MIN);
+                        let overflow = self.builder.ins().icmp(IntCC::Equal, v, min);
+                        self.check(overflow, Check::Overflow, site);
+                        self.builder.ins().ineg(v)
+                    }
+                    UnaryOp::NegF => self.builder.ins().fneg(v),
+                    UnaryOp::Not => {
+                        let one = self.int(1);
+                        self.builder.ins().bxor(v, one)
+                    }
+                    UnaryOp::BitNot => {
+                        let mask = self.int(-1);
+                        self.builder.ins().bxor(v, mask)
+                    }
+                    UnaryOp::IntToFloat => self.builder.ins().fcvt_from_sint(types::F64, v),
+                    UnaryOp::FloatToInt => {
+                        let low = self.builder.ins().f64const(-9_223_372_036_854_775_808.0);
+                        let high = self.builder.ins().f64const(9_223_372_036_854_775_808.0);
+                        // Unordered comparisons are true for NaN.
+                        let below = self.builder.ins().fcmp(FloatCC::UnorderedOrLessThan, v, low);
+                        let above = self.builder.ins().fcmp(FloatCC::UnorderedOrGreaterThanOrEqual, v, high);
+                        let bad = self.builder.ins().bor(below, above);
+                        self.check(bad, Check::FloatRange, site);
+                        self.builder.ins().fcvt_to_sint(types::I64, v)
+                    }
+                };
+                self.regs[dst as usize] = Some(result);
+            }
+            Inst::Call { dst, function, ref args } => {
+                let args = args.iter().map(|&a| self.get(a)).collect::<Result<Vec<_>, _>>()?;
+                let result = self.call(self.functions[function], &args);
+                if let Some(dst) = dst {
+                    self.regs[dst as usize] = result;
+                }
+            }
+            Inst::Runtime { dst, function, ref args } => {
+                let args = args.iter().map(|&a| self.get(a)).collect::<Result<Vec<_>, _>>()?;
+                let id = match function {
+                    RuntimeFn::PrintInt => self.runtime.print_int,
+                    RuntimeFn::PrintFloat => self.runtime.print_float,
+                    RuntimeFn::PrintBool => self.runtime.print_bool,
+                    RuntimeFn::PrintStr => self.runtime.print_str,
+                    RuntimeFn::StrEq => self.runtime.str_eq,
+                    RuntimeFn::Panic => self.runtime.panic,
+                    RuntimeFn::VecNew => self.runtime.vec_new,
+                    RuntimeFn::HeapDrop => self.runtime.heap_drop,
+                    RuntimeFn::HeapClone => self.runtime.heap_clone,
+                    RuntimeFn::HeapLen => self.runtime.heap_len,
+                    RuntimeFn::HeapCapacity => self.runtime.heap_capacity,
+                    RuntimeFn::HeapBytes => self.runtime.heap_bytes,
+                    RuntimeFn::HeapReserve => self.runtime.heap_reserve,
+                    RuntimeFn::HeapClear => self.runtime.heap_clear,
+                    RuntimeFn::VecPush => self.runtime.vec_push,
+                    RuntimeFn::VecGet => self.runtime.vec_get,
+                    RuntimeFn::VecSet => self.runtime.vec_set,
+                    RuntimeFn::VecPop => self.runtime.vec_pop,
+                    RuntimeFn::TextNew => self.runtime.text_new,
+                    RuntimeFn::TextAppend => self.runtime.text_append,
+                    RuntimeFn::TextAppendText => self.runtime.text_append_text,
+                    RuntimeFn::TextEq => self.runtime.text_eq,
+                    RuntimeFn::PrintText => self.runtime.print_text,
+                };
+                let result = self.call(id, &args);
+                if let Some(dst) = dst {
+                    self.regs[dst as usize] = result;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// On x86-64, 32-bit unsigned division can be much faster than 64-bit
+    /// signed division. A single unsigned range check proves both values fit
+    /// u32, not merely that their low bits fit. Negative and wide operands
+    /// always take the original checked path. Never change the zero/overflow
+    /// trap contract or narrow a literal divisor.
+    fn checked_division(&mut self, divide: bool, a: Value, b: Value, site: usize, dynamic_divisor: bool) -> Value {
+        let by_zero = self.builder.ins().icmp_imm_s(IntCC::Equal, b, 0);
+        self.check(by_zero, Check::DivideByZero, site);
+        if !cfg!(target_arch = "x86_64") || !dynamic_divisor {
+            return self.wide_division(divide, a, b, site);
+        }
+
+        let combined = self.builder.ins().bor(a, b);
+        let bound = self.int(i64::from(u32::MAX));
+        let small = self.builder.ins().icmp(IntCC::UnsignedLessThanOrEqual, combined, bound);
+        let narrow = self.builder.create_block();
+        let wide = self.builder.create_block();
+        let join = self.builder.create_block();
+        self.builder.append_block_param(join, types::I64);
+        self.builder.ins().brif(small, narrow, &[], wide, &[]);
+
+        self.builder.switch_to_block(narrow);
+        let low_a = self.builder.ins().ireduce(types::I32, a);
+        let low_b = self.builder.ins().ireduce(types::I32, b);
+        let low_result = if divide { self.builder.ins().udiv(low_a, low_b) } else { self.builder.ins().urem(low_a, low_b) };
+        let result = self.builder.ins().uextend(types::I64, low_result);
+        self.builder.ins().jump(join, &[result.into()]);
+
+        self.builder.switch_to_block(wide);
+        let result = self.wide_division(divide, a, b, site);
+        self.builder.ins().jump(join, &[result.into()]);
+        self.builder.switch_to_block(join);
+        self.builder.block_params(join)[0]
+    }
+
+    /// For d=2^k-1, k>=31, two unsigned folds reduce any magnitude in
+    /// 0..=2^63 to at most d+2, then one subtraction yields [0,d).
+    /// Restore the signed remainder's sign. INT_MIN is represented by its
+    /// unsigned magnitude; internal wrapping negation is intentional.
+    fn mersenne_remainder(&mut self, a: Value, mask: i64) -> Value {
+        let negative = self.builder.ins().icmp_imm_s(IntCC::SignedLessThan, a, 0);
+        let negated = self.builder.ins().ineg(a);
+        let mut magnitude = self.builder.ins().select(negative, negated, a);
+        let shift = self.int((mask as u64 + 1).trailing_zeros().into());
+        let divisor = self.int(mask);
+        for _ in 0..2 {
+            let low = self.builder.ins().band(magnitude, divisor);
+            let high = self.builder.ins().ushr(magnitude, shift);
+            magnitude = self.builder.ins().iadd(low, high);
+        }
+        let reduce = self.builder.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, magnitude, divisor);
+        let reduced = self.builder.ins().isub(magnitude, divisor);
+        let result = self.builder.ins().select(reduce, reduced, magnitude);
+        let negated = self.builder.ins().ineg(result);
+        self.builder.ins().select(negative, negated, result)
+    }
+
+    /// Called only after the original divisor was checked for zero.
+    fn wide_division(&mut self, divide: bool, a: Value, b: Value, site: usize) -> Value {
+        let is_min = self.builder.ins().icmp_imm_s(IntCC::Equal, a, i64::MIN);
+        let is_minus_one = self.builder.ins().icmp_imm_s(IntCC::Equal, b, -1);
+        let overflow = self.builder.ins().band(is_min, is_minus_one);
+        self.check(overflow, Check::Overflow, site);
+        if divide {
+            self.builder.ins().sdiv(a, b)
+        } else {
+            self.builder.ins().srem(a, b)
+        }
+    }
+
+    fn binary(&mut self, op: BinaryOp, a: Value, b: Value, site: usize, divisor: Option<i64>) -> Value {
+        use BinaryOp::*;
+        let int_cc = match op {
+            EqI => Some(IntCC::Equal),
+            NeI => Some(IntCC::NotEqual),
+            LtI => Some(IntCC::SignedLessThan),
+            LeI => Some(IntCC::SignedLessThanOrEqual),
+            GtI => Some(IntCC::SignedGreaterThan),
+            GeI => Some(IntCC::SignedGreaterThanOrEqual),
+            _ => None,
+        };
+        let float_cc = match op {
+            EqF => Some(FloatCC::Equal),
+            NeF => Some(FloatCC::NotEqual),
+            LtF => Some(FloatCC::LessThan),
+            LeF => Some(FloatCC::LessThanOrEqual),
+            GtF => Some(FloatCC::GreaterThan),
+            GeF => Some(FloatCC::GreaterThanOrEqual),
+            _ => None,
+        };
+        if let Some(cc) = int_cc {
+            let r = self.builder.ins().icmp(cc, a, b);
+            return self.builder.ins().uextend(types::I64, r);
+        }
+        if let Some(cc) = float_cc {
+            let r = self.builder.ins().fcmp(cc, a, b);
+            return self.builder.ins().uextend(types::I64, r);
+        }
+        match op {
+            AddI | SubI | MulI => {
+                let (value, overflow) = match op {
+                    AddI => self.builder.ins().sadd_overflow(a, b),
+                    SubI => self.builder.ins().ssub_overflow(a, b),
+                    _ => self.builder.ins().smul_overflow(a, b),
+                };
+                self.check(overflow, Check::Overflow, site);
+                value
+            }
+            DivI | RemI => {
+                if op == RemI {
+                    if let Some(mask) = divisor.filter(|&n| n >= i64::from(i32::MAX) && (n as u64 + 1).is_power_of_two()) {
+                        return self.mersenne_remainder(a, mask);
+                    }
+                }
+                self.checked_division(op == DivI, a, b, site, divisor.is_none())
+            }
+            BitAndI => self.builder.ins().band(a, b),
+            BitOrI => self.builder.ins().bor(a, b),
+            BitXorI => self.builder.ins().bxor(a, b),
+            ShlI | ShrI => {
+                let bound = self.int(64);
+                let invalid = self.builder.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, b, bound);
+                self.check(invalid, Check::ShiftRange, site);
+                if op == ShlI {
+                    self.builder.ins().ishl(a, b)
+                } else {
+                    self.builder.ins().sshr(a, b)
+                }
+            }
+            AddF => self.builder.ins().fadd(a, b),
+            SubF => self.builder.ins().fsub(a, b),
+            MulF => self.builder.ins().fmul(a, b),
+            _ => self.builder.ins().fdiv(a, b),
+        }
+    }
+}

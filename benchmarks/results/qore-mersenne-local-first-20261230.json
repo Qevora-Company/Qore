@@ -1,0 +1,190 @@
+{
+  "schema": 1,
+  "host": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "cpu": "Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz",
+  "reps": 9,
+  "measurement": "paired process wall time including startup; default linker, warm filesystem cache",
+  "compilers": {
+    "baseline": {
+      "sha256": "b5cbd9de3ec199ed4d5aaf30aff104a535aaf026b0e66490a989a55c93ab34de",
+      "version": "qore 0.1.0",
+      "commit": "4b26afc88e456fef68cf7e409a552e82427120bc"
+    },
+    "candidate": {
+      "sha256": "f314b057d72b3eb34e97d4bdd3e3d5d4762f7eac3e8b45f3df3ec3b0ad562373",
+      "version": "qore 0.1.0",
+      "commit": "4a05657a642fc9e1d687f22a57eda19d35b2fd1e"
+    }
+  },
+  "runtime": {
+    "lcg": {
+      "iterations": 8000000,
+      "checksum": "2032652381",
+      "variants": {
+        "baseline": {
+          "median_ms": 78.320621,
+          "min_ms": 68.873779,
+          "max_ms": 120.73819,
+          "samples_ms": [
+            89.556301,
+            120.73819,
+            76.693166,
+            82.246958,
+            113.730784,
+            71.991064,
+            78.320621,
+            76.336327,
+            68.873779
+          ]
+        },
+        "candidate": {
+          "median_ms": 74.838101,
+          "min_ms": 62.531227,
+          "max_ms": 107.823537,
+          "samples_ms": [
+            72.952954,
+            86.061038,
+            62.531227,
+            71.873428,
+            74.838101,
+            84.596544,
+            79.153513,
+            71.713468,
+            107.823537
+          ]
+        }
+      }
+    },
+    "gcd": {
+      "iterations": 1500000,
+      "checksum": "13698461",
+      "variants": {
+        "baseline": {
+          "median_ms": 257.996082,
+          "min_ms": 187.00945,
+          "max_ms": 400.830635,
+          "samples_ms": [
+            257.996082,
+            277.583624,
+            229.42432,
+            229.834532,
+            400.830635,
+            307.22981,
+            187.00945,
+            293.415512,
+            200.821559
+          ]
+        },
+        "candidate": {
+          "median_ms": 196.505615,
+          "min_ms": 166.704833,
+          "max_ms": 378.793548,
+          "samples_ms": [
+            168.137389,
+            196.505615,
+            215.936562,
+            174.690683,
+            378.793548,
+            166.704833,
+            210.397514,
+            210.688058,
+            196.354041
+          ]
+        }
+      }
+    },
+    "wide_signed": {
+      "iterations": 4000000,
+      "checksum": "-99969668045",
+      "variants": {
+        "baseline": {
+          "median_ms": 28.693098,
+          "min_ms": 22.852324,
+          "max_ms": 37.323039,
+          "samples_ms": [
+            22.852324,
+            26.436519,
+            33.212138,
+            28.693098,
+            34.765867,
+            29.737011,
+            26.575029,
+            28.341245,
+            37.323039
+          ]
+        },
+        "candidate": {
+          "median_ms": 28.943816,
+          "min_ms": 24.084034,
+          "max_ms": 36.143678,
+          "samples_ms": [
+            24.084034,
+            31.262675,
+            28.455233,
+            28.706884,
+            36.143678,
+            33.380717,
+            28.943816,
+            24.10594,
+            29.824211
+          ]
+        }
+      }
+    }
+  },
+  "build": {
+    "baseline": {
+      "median_ms": 52.28182,
+      "min_ms": 41.281331,
+      "max_ms": 82.412089,
+      "samples_ms": [
+        58.027106,
+        41.281331,
+        50.566625,
+        44.081871,
+        82.412089,
+        52.28182,
+        69.687949,
+        64.511076,
+        43.235921
+      ]
+    },
+    "candidate": {
+      "median_ms": 71.354234,
+      "min_ms": 39.356302,
+      "max_ms": 112.437704,
+      "samples_ms": [
+        71.354234,
+        39.356302,
+        39.872464,
+        102.738263,
+        112.437704,
+        50.622266,
+        109.423622,
+        84.539813,
+        48.001866
+      ]
+    },
+    "candidate_source": {
+      "median_ms": 331.065522,
+      "min_ms": 263.24252,
+      "max_ms": 616.343276,
+      "samples_ms": [
+        387.215059,
+        263.24252,
+        320.840887,
+        310.075252,
+        331.065522,
+        355.358351,
+        616.343276,
+        315.89586,
+        553.681724
+      ]
+    }
+  },
+  "provenance": {
+    "baseline_ci_run": 52705707225,
+    "candidate_ci_run": 52728256633,
+    "notes": "Verified Linux release CI artifacts; workspace VM shared CPU, no affinity/power control; native workload checksums independently verified."
+  }
+}

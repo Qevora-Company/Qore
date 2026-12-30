@@ -1,0 +1,8 @@
+pub enum Kind { Box, Ball }
+
+pub fn describe(k: Kind) -> str {
+    match k {
+        Kind::Box => "box"
+        Kind::Ball => "ball"
+    }
+}

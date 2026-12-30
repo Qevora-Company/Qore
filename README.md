@@ -3,128 +3,242 @@
   <h1>Qore</h1>
   <p><strong>The Next Core of Computing.</strong></p>
   <p>Human-friendly. Agent-native. Hardware-aware.</p>
-  <p><strong>By Qevora · Pre-alpha · Target version 0.1.0</strong></p>
+  <p><strong>By Qevora · Pre-alpha · Version 0.1.0</strong></p>
 </div>
 
-## Vision
+A compiled programming language by Qevora.
 
-Qore is a proposed general-purpose compiled programming language designed for humans, AI models and autonomous coding agents. It aims to combine native performance, memory safety, expressive syntax, fast incremental feedback and verifiable software development. Qore is intended to remain usable offline without AI or paid APIs.
+Qore 0.1.0 is an early compiler: it builds small native programs through
+[Cranelift](https://cranelift.dev/). It is not production ready; exploratory comparisons are archived in the benchmark reports.
 
-Qore draws inspiration from Rust, Blood, Rattle, Zig, Python and Mojo. It is an independent language project, not a claim of compatibility with or superiority over those languages.
-
-## Project status
-
-**Pre-alpha planning.** The features and examples below are design targets, not implemented capabilities. No performance or security guarantees have been established. The first milestone is a tested compiler producing native executables.
-
-## Design principles
-
-- Native execution with predictable resource use and no mandatory garbage collector.
-- Explicit ownership and borrowing, with inference where sound.
-- Static typing, useful diagnostics, deterministic builds and incremental compilation.
-- Machine-readable compiler feedback and semantic project context for AI tools.
-- Capability-based security and optional contract verification.
-- Hardware-aware computation and interoperable libraries.
-- Measured performance, reproducible tests and honest feature reporting.
-
-## Proposed syntax
-
-```rust
+```qore
 fn main() {
-    let name = "Qore";
-    print("Hello, {name}!");
+    print("Hello from Qore!")
 }
 ```
 
-```rust
-fn divide(a: f64, b: f64) -> f64
-    requires b != 0.0
-{
-    return a / b;
-}
-```
+## Build and run
 
-These examples are illustrative; the language specification will determine final syntax and semantics.
-
-## Architecture
-
-```mermaid
-flowchart TD
-    A[Qore source] --> B[Lexer and parser]
-    B --> C[Typed semantic IR]
-    C --> D[Ownership and effect checks]
-    D --> E[Compiler IR]
-    E --> F[Cranelift native backend]
-    E -. Future .-> G[LLVM backend]
-    E -. Future .-> H[MLIR compute backend]
-    C --> I[Synapse semantic tools]
-    F --> J[Native executable]
-```
-
-The initial compiler is planned in Rust. Cranelift is the proposed first native backend; LLVM and MLIR are later candidates. Each backend requires its own validation.
-
-## Ecosystem roadmap
-
-| Component | Intended role | Status |
-|---|---|---|
-| Qore Core | Compiler, type system, ownership, standard library | Planned |
-| Synapse / Cortex | Semantic code graph, context budgets, structured diagnostics, project memory | Planned |
-| Agent SDK / Swarm | Permissioned tools, MCP integration and agent collaboration | Planned |
-| Omega / Vision | Profiling, safe optimization, autotuning and build profiles | Planned |
-| HyperEngine | Model inference, batching, KV caches, quantization and optimized kernels | Planned |
-| Genesis / Tensor | Tokenization, autodiff, model training and evaluation | Planned |
-| Titan / Fusion / Edge | CPU, GPU and accelerator computing; low-resource and distributed execution | Planned |
-| Nexus / Bridge | Rust, C, C++, Python and other language interoperability | Planned |
-| Sentinel / Guardian | Capability security, sandboxing and dependency integrity | Planned |
-| Verify | Contracts and formal verification | Planned |
-| Phoenix / Repair | Tested, approval-gated code repair | Planned |
-| Replay / TimeMachine | Deterministic debugging and supported state recovery | Planned |
-| Forge / Pulse | Application development and validated hot reload | Planned |
-| Hub / Studio | Package registry and editor tooling | Planned |
-
-## Veyra integration
-
-Qore is intended to improve Qevora's Veyra Nano, Kestrel, Kestrel Plus and future models through structured code context, constrained generation, compiler feedback, coding datasets, targeted tests and efficient inference. Ordinary language models and autonomous agents should both benefit. Qore alone cannot improve model intelligence; training, evaluation and runtime optimization remain necessary. Existing Veyra implementations should not be replaced until compatibility and performance are demonstrated.
-
-## Roadmap
-
-| Milestone | Exit criteria |
-|---|---|
-| 0.1 | Lexer, parser, typed subset, native executable, CLI and tests |
-| 0.2 | Sound ownership subset, structs, modules and diagnostics |
-| 0.3 | Standard library, C ABI, package tooling and editor support |
-| 0.4 | Semantic graph, structured diagnostics, affected-test selection |
-| 0.5 | Contracts, verification, sandboxed agent tools |
-| 0.6 | Profiling, optimization and initial accelerator support |
-| 0.7 | Tensor operations, inference and training integrations |
-| 0.8 | Expanded platforms, interoperability and application frameworks |
-| 0.9 | Security review, compatibility tests and reproducible benchmarks |
-| 1.0 | Stable specification and supported production toolchain |
-
-## Proposed CLI
+Requirements: a current stable Rust toolchain, and a C compiler for linking
+(`cc` on Linux; `clang` or `gcc` on Windows, or set `QORE_CC`).
+Native x86-64 GNU/Linux builds can reuse an embedded runtime object; set
+`QORE_RUNTIME_SOURCE=1` to force the C source path.
+See the [human and AI coding trial](docs/coding-trial.md) for functional evaluation.
+The [paired native-build benchmark](benchmarks/results/qore-low-latency-build-20261230.json)
+measured 32.57 ms versus 184.40 ms baseline on one CPU VM (9 repetitions);
+[three-way results](benchmarks/results/qore-low-latency-rust-blood-20261230.json)
+show Rust and Blood still ahead in the tested runtime workloads.
 
 ```sh
-qore new hello
-qore check
-qore build
-qore run
-qore test
-qore inspect --format json
-qore verify --changed
-qore bench
+cargo build --locked --release
+./target/release/qore new hello-project
+./target/release/qore run hello-project/main.qore
+./target/release/qore run examples/hello.qore
+./target/release/qorec examples/tour.qore -o tour && ./tour
 ```
 
-These commands are proposed, not installation instructions. Working commands and supported platforms will be documented as they are implemented.
+`qore build | run | check <file.qore>`; `qorec --help` lists the emit options.
+Project directories now support [offline locked packages and a bundled standard library](docs/packages.md).
+For optional real-model CUDA integration via PyTorch/PEFT see [GPU backend](docs/gpu-backend.md).
+The native compiler needs no network or AI service. Native build and object output are
+staged before publication, and loaded source files cannot be used as output
+paths. An existing artifact stays intact if a build fails.
 
-## Development workflow
+Pre-alpha Windows and Linux packages are produced by the CI workflow after
+platform tests and a packaged-toolchain smoke test. Download the matching
+artifact from [Actions](https://github.com/Qevora-Company/Qore/actions).
+Rust is not required to run the packaged compiler, but a local C toolchain
+is still needed to link executables. They are CI artifacts, not stable releases.
 
-Use separate feature branches, a versioned language specification and shared IR contracts. Require passing CI before merging. Start with Rust formatting, linting, unit tests, integration tests and native executable smoke tests on supported platforms. Add parser fuzzing, compile-fail tests and differential tests as the compiler matures. Benchmark compilation latency, execution time, memory use, inference throughput and agent task success/token cost against clearly identified baselines.
+## What works
 
-Never report planned features as implemented. Never fabricate benchmark results. Preserve third-party license notices and document dependencies. Do not claim memory safety before the relevant semantics and checks are implemented and validated.
+Functions, recursion, constants, `let`/`var`, checked arithmetic, `if`, `while`,
+`loop`, `for`, exhaustive `match`, structs, enums with payloads, fixed arrays,
+string literals, modules, `?` error propagation, move checking, `&`/`&mut`
+parameters, explicit generic functions, structs and enums with native monomorphization, and JSON diagnostics, AST, HIR, IR and a semantic call/type dependency graph.
+
+The scoped heap preview supports typed growable vectors and mutable UTF-8
+text, automatic lexical cleanup and explicit cloning. Run
+`qore run examples/heap.qore` for a native demonstration. Owners may be borrowed, transferred across function calls and returned by
+value; they cannot yet be nested in aggregates. Run
+`qore run examples/heap_transfer.qore` to exercise ownership transfer and
+early-exit cleanup.
+
+## AI-assisted development (Synapse foundation)
+
+Qore can expose resolved function signatures and call dependencies directly
+from the compiler, without sending function bodies to an AI model:
+
+```sh
+qore inspect examples/tour.qore
+qore impact examples/tour.qore --symbol digit
+qorec examples/tour.qore --emit graph
+qore search examples/tour.qore --query digit
+qore context examples/tour.qore --symbol digit --budget-bytes 2048
+qore profile examples/tour.qore --iterations 3
+```
+
+Use the JSON for focused code context and conservative call-based change
+analysis. The tools work offline with any model or without AI. This is an
+initial foundation for Veyra and agent tooling. Context output has a strict
+UTF-8 byte budget; source bodies are opt-in with `--source`. Profiling reports
+actual compiler stage timings and graph/HIR JSON sizes. These are not model
+token counts or inference benchmarks. Full dependency analysis and function-level incremental compilation remain future work.
+
+## Persistent compiler sessions (Omega)
+
+`qore session examples/tour.qore` accepts newline-delimited JSON over stdin.
+For example, send `{"id":1,"op":"check"}`, followed by
+`{"id":2,"op":"context","symbol":"digit","budget_bytes":2048}`.
+Unchanged source snapshots reuse the parsed program, checked HIR, function
+graph and, on `verify`, the emitted native object. Every request checks exact
+source contents and canonical file identities; an invalid edit cannot return
+a previously valid snapshot. After a file edit, unchanged file ASTs can be reused while the entire program
+is checked again. This is process-local file-level incremental parsing, not
+function-level incremental type checking or code generation. The `qore_client` Rust crate provides a subprocess
+client for models and agents; it never executes model-generated shell commands.
+`qore verify` checks a program and emits a native object in memory, not a formal
+proof. See the [protocol](docs/spec/compiler-interface.md).
+
+## Experimental neural engine
+
+`qore-ai` is an independent CPU reference implementation of next-token learning:
+learned token and positional embeddings, causal self-attention, residual
+feed-forward layers, exact backpropagation, AdamW, and incremental KV caching.
+
+```sh
+qore-ai train examples/neural-toy.json toy-checkpoint.json 200
+qore-ai infer toy-checkpoint.json 0,1,2 3
+qore-ai bench toy-checkpoint.json 0,1,2,3,0
+```
+
+The toy dataset uses integer token IDs, not natural language. Training reports
+separate training and validation loss, shuffles examples reproducibly each epoch,
+and accepts an optional learning rate after the step count (default 0.003); the benchmark compares cached and
+uncached logits and reports timings. The optional Q8 K/V cache stores signed int8 rows with per-row scales and
+performs direct quantized grouped-query attention with runtime-detected AVX2
+and portable scalar fallback. Titan also supports an opt-in native CUDA
+grouped-query decode kernel and full FP32 inference extension for the small
+Genesis checkpoint model. Training remains CPU-only; no production language
+model or Veyra checkpoint compatibility is claimed.
+
+## Bounded property verification and systems operators
+
+```sh
+qore prove examples/properties.qore --symbol parity --min -128 --max 127
+qore prove examples/properties.qore --symbol triangular --min 0 --max 32
+qore prove examples/properties.qore --symbol xor_identity --all-bits
+qore prove examples/properties.qore --symbol checked_increment --symbolic
+```
+
+The verifier exhaustively checks a finite domain of int/bool arguments using
+the checked lowered IR. It returns a proof, counterexample, or an explicit
+unknown if a safety/resource/feature limit is reached. This is not a proof
+of the whole compiler. The all-bits mode also proves supported bitwise
+equalities over every 64-bit input using independent bit-position truth tables.
+The symbolic mode uses reduced ordered binary decision diagrams (ROBDDs) to
+prove supported checked arithmetic, signed comparisons, bitwise and shift
+expressions, boolean short-circuiting, branches and assertions across every
+64-bit input. Any counterexample is independently replayed in the lowered IR;
+unsupported syntax and resource exhaustion return unknown.
+Qore now supports native bitwise operations, signed
+checked-count shifts, compound bitwise assignments, and radix literals.
+
+## Titan CUDA accelerator preview
+
+Linux with an NVIDIA GPU and CUDA toolkit can build the native accelerator
+and invoke it through the ordinary Qore Rust CLI, without making CUDA a
+dependency of the default compiler or CPU runtime:
+
+```sh
+nvcc -O3 -std=c++17 -shared -Xcompiler -fPIC crates/qore_neural/cuda/titan.cu -o libqore_titan.so
+cargo build --locked --release -p qore_neural
+./target/release/qore-ai bench-cuda ./libqore_titan.so 16384 15 0
+```
+
+Load only a trusted library built from the supplied source. Cache upload,
+host round-trip and CUDA-event kernel timings are separate. Qore's first
+[Kaggle GPU run](https://www.kaggle.com/code/qevora/qore-titan-cuda-validation)
+validated six shapes on a Tesla T4; see the [raw measured results](benchmarks/results/titan-t4-20261229.json).
+A [second Kaggle run](https://www.kaggle.com/code/qevora/qore-titan-rust-integration)
+verified the Rust CLI on hardware, with identical synthetic inputs on CPU
+and GPU; [raw results](benchmarks/results/titan-rust-t4-20261229.json).
+These measured results are a single decode-layer experiment, not a complete model benchmark.
+
+The optional Genesis inference extension uploads a schema-1 checkpoint once,
+keeps its full weights and growing KV cache on GPU, and executes embedding,
+Q/K/V projection, attention, output projection, residual FFN and vocabulary
+projection on the device. It is FP32 only and bounded by the current research
+model configuration (up to 512 vocabulary IDs, width 128, context 256).
+
+```sh
+./target/release/qore-ai train examples/neural-toy.json toy.json 200
+./target/release/qore-ai infer-cuda ./libqore_titan.so toy.json 0,1,2 3 0
+./target/release/qore-ai bench-model-cuda ./libqore_titan.so toy.json 0,1,2,3 10 0
+```
+
+The full-model command reports CPU cached versus GPU end-to-end token latency,
+all-logit numerical agreement and GPU-event timing. It is not an LLM-scale
+benchmark; only the toy model's inference is implemented on CUDA.
+
+## Model benchmarking
+
+The CPU grouped-query decode kernel supports realistic LLM layer dimensions
+and context lengths up to 16K, with an independent f64 correctness oracle.
+`qore-ai bench-attention 16384 5 4` measures a synthetic single-layer workload.
+`qore-ai bench-q8 16384 5 4` compares actual CPU f32 and Q8 storage, latency
+and numerical error against an f64 oracle on identical synthetic data. The Python benchmark harness runs against an operator-selected real model
+endpoint and reports measured latency, token usage when supplied, and
+compile-only/exact-task accuracy. See [benchmark documentation](docs/benchmarks.md).
+
+## Documentation
+
+* [Language specification](docs/spec/language.md), including current limits
+* [Grammar](docs/spec/grammar.ebnf)
+* [Compiler interfaces](docs/spec/compiler-interface.md)
+* [Long-term vision](docs/vision.md)
+* [Development roadmap and release gates](docs/roadmap.md)
+* [Public release checklist](docs/public-release.md)
+* [Editor language server preview](docs/editor.md)
+* [Public launch plan](docs/launch-plan.md)
+* [Contributing](CONTRIBUTING.md) and [security reporting](SECURITY.md)
+
+## Layout
+
+| Crate | Role |
+|---|---|
+| `qore_diag` | spans and diagnostics |
+| `qore_syntax` | lexer, parser, AST |
+| `qore_sema` | names, types, ownership |
+| `qore_ir` | intermediate representation and lowering |
+| `qore_codegen` | backend trait, Cranelift, C runtime |
+| `qorec`, `qore` | compiler driver and CLI |
+| `qore_client` | local persistent compiler protocol client |
+| `qore_neural` | experimental neural engine, optional CUDA attention and Genesis inference, `qore-ai` CLI |
+
+## Testing
+
+```sh
+cargo test                     # unit, native, panic, compile-fail, mutation tests
+QORE_FUZZ_ITERATIONS=200000 cargo test --release -p qorec --test robustness
+cargo clippy --all-targets -- -D warnings
+cargo deny check
+```
 
 ## License
 
-Proposed license: MIT. The repository LICENSE file governs actual licensing.
+MIT. Dependencies keep their own licenses; see `deny.toml`.
 
----
+### Native Qwen3 checkpoint inference
 
-**Qore · Developed by Qevora**
+The experimental dense Qwen3 CPU decoder loads real local BF16/F32
+Safetensors checkpoints and runs complete transformer inference, with
+persistent KV caches, lossless native BF16 matrix storage, reusable CPU
+worker threads and AVX2/scalar matrix-vector kernels.
+A persistent local JSONL inference session lets applications reuse weights
+and KV state across requests ([verified real checkpoint test](benchmarks/results/qwen3-0.6b-persistent-session-20261230.json)). See [supported model scope and validation instructions](docs/qwen-inference.md).
+The [full Qwen3-0.6B CPU report](benchmarks/results/qwen3-0.6b-full-cpu-20261229.json)
+records real checkpoint parity with PyTorch. The [native BF16 CPU optimization report](benchmarks/results/qwen3-0.6b-native-bf16-cpu-20261230.json)
+measured 1.97x faster decode versus previous Qore and about half the
+parameter-buffer memory, with exact native/expanded logit parity on two prompts. This is not a claim of
+production-scale speed or GPU Qwen3 support.

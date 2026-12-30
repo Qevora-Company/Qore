@@ -1,0 +1,13 @@
+[package]
+name = "qore"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+qorec.workspace = true
+
+[dev-dependencies]
+qore_client = { path = "../qore_client", version = "0.1.0" }
+serde_json.workspace = true

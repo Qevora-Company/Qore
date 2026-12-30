@@ -1,0 +1,3 @@
+// expect: E0210
+fn id[T](x: T) -> T { x }
+fn main() { print(id::[bool](1)) }

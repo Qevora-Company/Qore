@@ -1,0 +1,202 @@
+//! The qore command: compile, inspect and profile native Qore programs.
+
+use qorec::{context, profile, proof, Error, MessageFormat, TempDir};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+
+const USAGE: &str = "usage:
+  qore new <directory>
+  qore lock <project-directory>
+  qore build <file.qore | project-directory> [-o <path>]
+  qore run|check <project-directory>
+  qore run|check|inspect <file.qore>
+  qore impact <file.qore> --symbol <name>
+  qore search <file.qore> --query <text> [--limit <n>]
+  qore context <file.qore> --symbol <name> [--budget-bytes <n>] [--source]
+  qore profile <file.qore> [--iterations <n>]
+  qore session <file.qore> [--source]
+  qore lsp
+  qore optimize-report <file.qore>
+  qore verify <file.qore>
+  qore prove <file.qore> --symbol <bool-property> [--min <int> --max <int> | --all-bits | --symbolic [--assume <predicate>]]
+  options: --message-format human|json, --help, --version";
+
+fn usage() -> Error {
+    Error::Other(USAGE.into())
+}
+
+fn new_project(dir: &Path) -> Result<(), Error> {
+    let io = |e: std::io::Error| Error::Other(format!("cannot create project `{}`: {e}", dir.display()));
+    // Never overwrite an existing project, even an empty directory.
+    std::fs::create_dir(dir).map_err(io)?;
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(dir.join("main.qore")).map_err(io)?;
+    file.write_all(b"fn main() {\n    print(\"Hello from Qore!\")\n}\n").map_err(io)?;
+    drop(file);
+    qorec::package::init(dir)?;
+    println!("Created {}", dir.display());
+    Ok(())
+}
+
+fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
+    let mut args = std::env::args_os().skip(1);
+    let command = args.next().and_then(|c| c.into_string().ok()).ok_or_else(usage)?;
+    match command.as_str() {
+        "--version" | "-V" => {
+            println!("qore {}", qorec::VERSION);
+            return Ok(ExitCode::SUCCESS);
+        }
+        "--help" | "-h" | "help" => {
+            println!("{USAGE}");
+            return Ok(ExitCode::SUCCESS);
+        }
+        "lsp" => {
+            if args.next().is_some() {
+                return Err(usage());
+            }
+            qorec::lsp::serve(std::io::stdin().lock(), std::io::stdout().lock())?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        "new" | "lock" | "build" | "run" | "check" | "inspect" | "impact" | "search" | "context" | "profile" | "session" | "verify"
+        | "prove" | "optimize-report" => {}
+        _ => return Err(usage()),
+    }
+    let (mut input, mut output, mut symbol, mut query) = (None, None, None, None);
+    let (mut budget, mut limit, mut iterations) = (None, None, None);
+    let (mut min, mut max) = (None, None);
+    let mut all_bits = false;
+    let mut symbolic = false;
+    let mut assumption = None;
+    let mut source = false;
+    while let Some(a) = args.next() {
+        let string = |args: &mut std::iter::Skip<std::env::ArgsOs>| args.next().and_then(|s| s.into_string().ok()).ok_or_else(usage);
+        let number = |args: &mut std::iter::Skip<std::env::ArgsOs>| string(args)?.parse::<usize>().map_err(|_| usage());
+        match a.to_str() {
+            Some("--help" | "-h") => {
+                println!("{USAGE}");
+                return Ok(ExitCode::SUCCESS);
+            }
+            Some("-o") if output.is_none() => output = Some(PathBuf::from(args.next().ok_or_else(usage)?)),
+            Some("--symbol") if symbol.is_none() => symbol = Some(string(&mut args)?),
+            Some("--query") if query.is_none() => query = Some(string(&mut args)?),
+            Some("--budget-bytes") if budget.is_none() => budget = Some(number(&mut args)?),
+            Some("--limit") if limit.is_none() => limit = Some(number(&mut args)?),
+            Some("--iterations") if iterations.is_none() => iterations = Some(number(&mut args)?),
+            Some("--min") if min.is_none() => min = Some(string(&mut args)?.parse::<i64>().map_err(|_| usage())?),
+            Some("--max") if max.is_none() => max = Some(string(&mut args)?.parse::<i64>().map_err(|_| usage())?),
+            Some("--source") if !source => source = true,
+            Some("--all-bits") if !all_bits => all_bits = true,
+            Some("--symbolic") if !symbolic => symbolic = true,
+            Some("--assume") if assumption.is_none() => assumption = Some(string(&mut args)?),
+            Some("--message-format") => {
+                *format = match args.next().as_ref().and_then(|v| v.to_str()) {
+                    Some("human") => MessageFormat::Human,
+                    Some("json") => MessageFormat::Json,
+                    _ => return Err(usage()),
+                }
+            }
+            Some(s) if s.starts_with('-') => return Err(usage()),
+            _ if input.is_none() => input = Some(PathBuf::from(a)),
+            _ => return Err(usage()),
+        }
+    }
+    let input = input.ok_or_else(usage)?;
+    if (matches!(command.as_str(), "impact" | "context" | "prove") != symbol.is_some())
+        || ((command == "search") != query.is_some())
+        || (output.is_some() && command != "build")
+        || (budget.is_some() && command != "context")
+        || (source && !matches!(command.as_str(), "context" | "session"))
+        || (limit.is_some() && command != "search")
+        || (iterations.is_some() && command != "profile")
+        || ((min.is_some() || max.is_some() || all_bits || symbolic) && command != "prove")
+        || ((all_bits || symbolic) && (min.is_some() || max.is_some()))
+        || (assumption.is_some() && (command != "prove" || !symbolic))
+        || (all_bits && symbolic)
+    {
+        return Err(usage());
+    }
+    if input.is_dir() && matches!(command.as_str(), "build" | "run" | "check") {
+        if output.is_some() {
+            return Err(Error::Other("package outputs use build/<package-name>".into()));
+        }
+        if command == "check" {
+            qorec::package::check(&input)?;
+        } else {
+            let executable = qorec::package::build(&input)?;
+            if command == "run" {
+                let status = Command::new(executable).status().map_err(|e| Error::Other(format!("cannot run package: {e}")))?;
+                return Ok(status.code().map_or(ExitCode::FAILURE, |code| ExitCode::from(code as u8)));
+            }
+            println!("{}", executable.display());
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+    match command.as_str() {
+        "new" => new_project(&input)?,
+        "lock" => qorec::package::lock(&input)?,
+        "optimize-report" => println!("{}", qorec::optimization_report(&input)?),
+        "session" => qorec::omega::serve(input, source, std::io::stdin().lock(), std::io::stdout().lock())?,
+        "prove" => {
+            let symbol = symbol.ok_or_else(usage)?;
+            let report = if all_bits {
+                proof::prove_all_bits(&input, &symbol)?
+            } else if let Some(precondition) = assumption {
+                proof::prove_contract(&input, &symbol, &precondition)?
+            } else if symbolic {
+                proof::prove_symbolic(&input, &symbol)?
+            } else {
+                proof::prove(&input, &symbol, min.unwrap_or(proof::DEFAULT_MIN), max.unwrap_or(proof::DEFAULT_MAX))?
+            };
+            println!("{report}");
+            return Ok(match report["status"].as_str() {
+                Some("proved") => ExitCode::SUCCESS,
+                Some("disproved") => ExitCode::FAILURE,
+                _ => ExitCode::from(2),
+            });
+        }
+        "verify" => {
+            let bytes = qorec::object(&input)?;
+            println!("Verified type/ownership checking and native code generation ({} object bytes); not a formal proof.", bytes.len());
+        }
+        "inspect" => println!("{}", qorec::semantic::graph_json(&input)?),
+        "impact" => println!("{}", qorec::semantic::impact_json(&input, &symbol.ok_or_else(usage)?)?),
+        "search" => {
+            println!("{}", context::search_json(&input, &query.ok_or_else(usage)?, limit.unwrap_or(context::DEFAULT_SEARCH_LIMIT))?);
+        }
+        "context" => println!(
+            "{}",
+            context::context_json(&input, &symbol.ok_or_else(usage)?, budget.unwrap_or(context::DEFAULT_BUDGET_BYTES), source)?
+        ),
+        "profile" => println!("{}", profile::profile_json(&input, iterations.unwrap_or(profile::DEFAULT_ITERATIONS))?),
+        "check" => {
+            qorec::check(&input)?;
+        }
+        "build" => qorec::build(&input, &output.unwrap_or_else(|| qorec::default_output(&input)))?,
+        _ => {
+            let temp = TempDir::new()?;
+            let program = temp.path().join(if cfg!(windows) { "program.exe" } else { "program" });
+            qorec::build(&input, &program)?;
+            let status = Command::new(&program).status().map_err(|e| Error::Other(format!("cannot run program: {e}")))?;
+            return Ok(match status.code() {
+                Some(code) => ExitCode::from(code as u8),
+                None => {
+                    eprintln!("error: program terminated abnormally ({status})");
+                    ExitCode::FAILURE
+                }
+            });
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn main() -> ExitCode {
+    qorec::with_compiler_stack(cli_main).unwrap_or(ExitCode::FAILURE)
+}
+
+fn cli_main() -> ExitCode {
+    let mut format = MessageFormat::Human;
+    execute(&mut format).unwrap_or_else(|e| {
+        e.report(format);
+        ExitCode::FAILURE
+    })
+}

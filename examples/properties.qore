@@ -1,0 +1,40 @@
+// The verifier checks every int in the requested range, both bool values.
+fn parity(x: int, flip: bool) -> bool {
+    let bit = x & 1
+    if flip { (~x & 1) == (bit ^ 1) } else { (x >> 1 << 1 | bit) == x }
+}
+
+fn sum(n: int) -> int {
+    var result = 0
+    for i in 0..=n {
+        result += i
+    }
+    result
+}
+
+fn triangular(n: int) -> bool {
+    if n < 0 { true } else { sum(n) == n * (n + 1) / 2 }
+}
+
+fn xor_identity(x: int, y: int) -> bool {
+    let combined = x | y
+    (x ^ y) == (combined & ~(x & y))
+}
+
+fn false_property(x: int) -> bool {
+    x * x == x
+}
+
+// Full-width symbolic proof includes the signed overflow boundary.
+fn checked_increment(x: int) -> bool {
+    x == 9223372036854775807 || x + 1 > x
+}
+
+fn main() {
+    assert(parity(42, true))
+    assert(triangular(10))
+    print("Qore checked properties")
+}
+
+fn safe_increment_input(x: int) -> bool { x < 9223372036854775807 }
+fn increment_contract(x: int) -> bool { x + 1 > x }

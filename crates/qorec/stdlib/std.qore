@@ -1,0 +1,89 @@
+// Qore's bundled, checked standard-library preview.
+pub fn min(a: int, b: int) -> int { if a < b { a } else { b } }
+pub fn max(a: int, b: int) -> int { if a > b { a } else { b } }
+pub fn clamp(n: int, low: int, high: int) -> int {
+    assert(low <= high)
+    min(max(n, low), high)
+}
+pub fn abs(n: int) -> int { if n < 0 { -n } else { n } }
+pub fn gcd(a: int, b: int) -> int {
+    assert(a >= 0 && b >= 0)
+    var x = a
+    var y = b
+    while y != 0 {
+        let r = x % y
+        x = y
+        y = r
+    }
+    x
+}
+pub fn is_power_of_two(n: int) -> bool { n > 0 && (n & (n - 1)) == 0 }
+pub fn pow(base: int, exponent: int) -> int {
+    assert(exponent >= 0)
+    var result = 1
+    var x = base
+    var n = exponent
+    while n > 0 {
+        if (n & 1) != 0 { result *= x }
+        n >>= 1
+        if n != 0 { x *= x }
+    }
+    result
+}
+pub fn vector_sum(xs: &vec[int]) -> int {
+    var total = 0
+    for i in 0..len(xs) { total += vec_get(xs, i) }
+    total
+}
+pub fn vector_contains(xs: &vec[int], n: int) -> bool {
+    for i in 0..len(xs) {
+        if vec_get(xs, i) == n { return true }
+    }
+    false
+}
+
+// In-place O(n log n) heapsort with O(1) auxiliary storage.
+fn sift(xs: &mut vec[int], start: int, end: int) {
+    var root = start
+    while root < end / 2 {
+        var child = 2 * root + 1
+        if child + 1 < end && vec_get(xs, child) < vec_get(xs, child + 1) { child += 1 }
+        let value = vec_get(xs, root)
+        let next = vec_get(xs, child)
+        if value >= next { return }
+        vec_set(xs, root, next)
+        vec_set(xs, child, value)
+        root = child
+    }
+}
+pub fn vector_sort(xs: &mut vec[int]) {
+    let length = len(xs)
+    var start = length / 2
+    while start > 0 {
+        start -= 1
+        sift(&mut xs, start, length)
+    }
+    var end = length
+    while end > 1 {
+        end -= 1
+        let first = vec_get(xs, 0)
+        let last = vec_get(xs, end)
+        vec_set(xs, 0, last)
+        vec_set(xs, end, first)
+        sift(&mut xs, 0, end)
+    }
+}
+// First index whose value is >= target, or len(xs). Requires ascending order.
+pub fn vector_lower_bound(xs: &vec[int], target: int) -> int {
+    var lo = 0
+    var hi = len(xs)
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if vec_get(xs, mid) < target { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+pub fn vector_binary_search(xs: &vec[int], target: int) -> int {
+    let index = vector_lower_bound(&xs, target)
+    if index < len(xs) && vec_get(xs, index) == target { index } else { -1 }
+}

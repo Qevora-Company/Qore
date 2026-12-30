@@ -1,0 +1,10 @@
+// expect: integer overflow
+fn main() {
+    var i = 0
+    var value = 9223372036854775805
+    while i < 4 {
+        value += 1
+        i += 1
+    }
+    print(value)
+}

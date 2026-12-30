@@ -1,0 +1,2 @@
+// expect: E0403
+fn main() { match 1 { _ => {}, 1 => {} } }

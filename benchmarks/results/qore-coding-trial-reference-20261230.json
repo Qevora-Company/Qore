@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "participant": "ci-reference",
+  "compiler_version": "qore 0.1.0",
+  "seed": 73019,
+  "random_cases": 32,
+  "tasks_passed": 6,
+  "tasks_total": 6,
+  "cases_passed": 230,
+  "cases_total": 230,
+  "results": {
+    "clamp": {
+      "cases": 37,
+      "passed": 37,
+      "status": "pass",
+      "compile_ms": 16.607328,
+      "run_ms": 0.585953
+    },
+    "gcd": {
+      "cases": 38,
+      "passed": 38,
+      "status": "pass",
+      "compile_ms": 15.787726,
+      "run_ms": 0.55693
+    },
+    "longest_run": {
+      "cases": 36,
+      "passed": 36,
+      "status": "pass",
+      "compile_ms": 16.476054,
+      "run_ms": 0.564671
+    },
+    "digit_sum": {
+      "cases": 38,
+      "passed": 38,
+      "status": "pass",
+      "compile_ms": 15.195975,
+      "run_ms": 0.55031
+    },
+    "is_prime": {
+      "cases": 43,
+      "passed": 43,
+      "status": "pass",
+      "compile_ms": 15.134082,
+      "run_ms": 0.552653
+    },
+    "rotate": {
+      "cases": 38,
+      "passed": 38,
+      "status": "pass",
+      "compile_ms": 20.015079,
+      "run_ms": 0.574566
+    }
+  },
+  "note": "Compilation and native execution only; authoring time must be recorded separately. Not a sandbox.",
+  "provenance": {
+    "commit": "d33e30f0fc8970f07bf27921a72dcf50ab241741",
+    "artifact": 18221144989,
+    "ci_job": 163112470660,
+    "note": "Maintainer reference solutions, not human/Claude submissions."
+  }
+}

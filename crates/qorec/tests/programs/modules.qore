@@ -1,0 +1,13 @@
+mod geometry
+
+mod util {
+    pub const LIMIT: int = 10
+    pub fn clamp(v: int) -> int { if v > LIMIT { LIMIT } else { v } }
+}
+
+fn main() {
+    let r = geometry::Rect { w: 3, h: util::LIMIT }
+    print(geometry::area(&r))
+    print(geometry::shapes::describe(geometry::shapes::Kind::Box))
+    print(util::clamp(99))
+}

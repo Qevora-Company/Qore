@@ -1,0 +1,9 @@
+pub fn digit_sum(n: int) -> int {
+    var x = n
+    var total = 0
+    while x > 0 {
+        total += x % 10
+        x = x / 10
+    }
+    total
+}

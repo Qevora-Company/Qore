@@ -1,0 +1,203 @@
+{
+  "schema": 1,
+  "measurement": "exploratory process wall-time incl startup, shared CPU VM",
+  "host": "Linux-6.18.67+-x86_64-with-glibc2.39",
+  "cpu": "Architecture:                            x86_64\nCPU op-mode(s):                          32-bit, 64-bit\nAddress sizes:                           46 bits physical, 48 bits virtual\nByte Order:                              Little Endian\nCPU(s):                                  4\nOn-line CPU(s) list:                     0-3\nVendor ID:                               GenuineIntel\nModel name:                              Intel(R) Xeon(R) CPU @ 2.20GHz\nCPU family:                              6\nModel:                                   79\nThread(s) per core:                      2\nCore(s) per socket:                      2\nSocket(s):                               1\nStepping:                                0\nBogoMIPS:                                4399.99\nFlags:                                   fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ss ht syscall nx pdpe1gb rdtscp lm constant_tsc rep_good nopl xtopology nonstop_tsc cpuid tsc_known_freq pni pclmulqdq ssse3 fma cx16 pcid sse4_1 sse4_2 x2apic movbe popcnt aes xsave avx f16c rdrand hypervisor lahf_lm abm 3dnowprefetch pti ssbd ibrs ibpb stibp fsgsbase tsc_adjust bmi1 hle avx2 smep bmi2 erms invpcid rtm rdseed adx smap xsaveopt arat md_clear arch_capabilities\nHypervisor vendor:                       KVM\nVirtualization type:                     full\nL1d cache:                               64 KiB (2 instances)\nL1i cache:                               64 KiB (2 instances)\nL2 cache:                                512 KiB (2 instances)\nL3 cache:                                55 MiB (1 instance)\nNUMA node(s):                            1\nNUMA node0 CPU(s):                       0-3\nVulnerability Gather data sampling:      Not affected\nVulnerability Ghostwrite:                Not affected\nVulnerability Indirect target selection: Mitigation; Aligned branch/return thunks\nVulnerability Itlb multihit:             Not affected\nVulnerability L1tf:                      Mitigation; PTE Inversion\nVulnerability Mds:                       Mitigation; Clear CPU buffers; SMT Host state unknown\nVulnerability Meltdown:                  Mitigation; PTI\nVulnerability Mmio stale data:           Vulnerable: Clear CPU buffers attempted, no microcode; SMT Host state unknown\nVulnerability Old microcode:             Not affected\nVulnerability Reg file data sampling:    Not affected\nVulnerability Retbleed:                  Mitigation; IBRS\nVulnerability Spec rstack overflow:      Not affected\nVulnerability Spec store bypass:         Mitigation; Speculative Store Bypass disabled via prctl\nVulnerability Spectre v1:                Mitigation; usercopy/swapgs barriers and __user pointer sanitization\nVulnerability Spectre v2:                Mitigation; IBRS; IBPB conditional; STIBP conditional; RSB filling; PBRSB-eIBRS Not affected; BHI SW loop, KVM SW loop\nVulnerability Srbds:                     Not affected\nVulnerability Tsa:                       Not affected\nVulnerability Tsx async abort:           Mitigation; Clear CPU buffers; SMT Host state unknown\nVulnerability Vmscape:                   Not affected",
+  "compilers": {
+    "qore": "qore 0.1.0",
+    "rust": "rustc 1.101.0 (4fe83d837 2026-12-22)",
+    "blood": "blood 0.0.28 (#de7e0ab5, store vintage #b6a0044a)",
+    "qore_baseline": "qore 0.1.0"
+  },
+  "repetitions": 9,
+  "results": [
+    {
+      "workload": "lcg",
+      "iterations": 8000000,
+      "expected_checksum": "2032652381",
+      "builds": {
+        "qore": {
+          "first_application_build_ms": 34.274847,
+          "bytes": 18320
+        },
+        "rust": {
+          "first_application_build_ms": 99.153956,
+          "bytes": 4607544
+        },
+        "blood": {
+          "first_application_build_ms": 1297.055344,
+          "bytes": 107736
+        },
+        "qore_baseline": {
+          "first_application_build_ms": 36.013551,
+          "bytes": 18320
+        }
+      },
+      "runtimes": {
+        "qore": {
+          "median_ms": 47.658095,
+          "min_ms": 46.415608,
+          "max_ms": 52.502976,
+          "samples_ms": [
+            52.502976,
+            47.832546,
+            50.582678,
+            46.415608,
+            46.472431,
+            47.658095,
+            46.815134,
+            47.815326,
+            47.555597
+          ]
+        },
+        "rust": {
+          "median_ms": 46.270598,
+          "min_ms": 45.900377,
+          "max_ms": 46.776058,
+          "samples_ms": [
+            46.776058,
+            46.270598,
+            46.055895,
+            46.482915,
+            46.419387,
+            45.930404,
+            46.287277,
+            45.900377,
+            45.992887
+          ]
+        },
+        "blood": {
+          "median_ms": 43.91372,
+          "min_ms": 43.183693,
+          "max_ms": 51.795757,
+          "samples_ms": [
+            44.547736,
+            51.795757,
+            44.389444,
+            43.55042,
+            43.566894,
+            43.183693,
+            43.91372,
+            43.640166,
+            44.020134
+          ]
+        },
+        "qore_baseline": {
+          "median_ms": 47.503625,
+          "min_ms": 46.94592,
+          "max_ms": 63.426117,
+          "samples_ms": [
+            47.075821,
+            63.426117,
+            53.026902,
+            47.324279,
+            48.280379,
+            47.022426,
+            47.503625,
+            47.801332,
+            46.94592
+          ]
+        }
+      },
+      "errors": {}
+    },
+    {
+      "workload": "gcd",
+      "iterations": 1500000,
+      "expected_checksum": "13698461",
+      "builds": {
+        "qore": {
+          "first_application_build_ms": 33.81472,
+          "bytes": 18464
+        },
+        "rust": {
+          "first_application_build_ms": 106.57639,
+          "bytes": 4608256
+        },
+        "blood": {
+          "first_application_build_ms": 674.557072,
+          "bytes": 107928
+        },
+        "qore_baseline": {
+          "first_application_build_ms": 34.185351,
+          "bytes": 18464
+        }
+      },
+      "runtimes": {
+        "qore": {
+          "median_ms": 227.587574,
+          "min_ms": 225.250852,
+          "max_ms": 239.908896,
+          "samples_ms": [
+            228.139455,
+            227.578444,
+            227.587574,
+            225.250852,
+            227.551599,
+            225.903319,
+            239.908896,
+            229.627651,
+            229.631181
+          ]
+        },
+        "rust": {
+          "median_ms": 215.106544,
+          "min_ms": 212.680733,
+          "max_ms": 227.239261,
+          "samples_ms": [
+            215.049133,
+            215.106544,
+            212.680733,
+            212.973164,
+            216.039366,
+            212.703591,
+            221.663417,
+            225.448918,
+            227.239261
+          ]
+        },
+        "blood": {
+          "median_ms": 215.465157,
+          "min_ms": 212.697829,
+          "max_ms": 225.549259,
+          "samples_ms": [
+            225.549259,
+            214.134538,
+            214.294254,
+            212.697829,
+            223.408101,
+            213.293193,
+            215.465157,
+            220.234553,
+            225.060881
+          ]
+        },
+        "qore_baseline": {
+          "median_ms": 228.757191,
+          "min_ms": 226.376318,
+          "max_ms": 232.375253,
+          "samples_ms": [
+            228.757191,
+            226.894152,
+            230.645036,
+            226.376318,
+            226.406277,
+            228.172108,
+            232.375253,
+            229.147115,
+            232.039669
+          ]
+        }
+      },
+      "errors": {}
+    }
+  ],
+  "note": "Rust checks integer overflow, Blood and Qore use their checked defaults. No compiler installation time included; no claim about entire languages.",
+  "provenance": {
+    "notebook": "https://www.kaggle.com/code/qevora/qore-mersenne-native-performance",
+    "notebook_version": 1,
+    "notebook_id": 156289416,
+    "candidate_commit": "4a05657a642fc9e1d687f22a57eda19d35b2fd1e",
+    "baseline_commit": "4b26afc88e456fef68cf7e409a552e82427120bc"
+  }
+}

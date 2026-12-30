@@ -1,0 +1,32 @@
+// Heap owners are released at the end of their lexical scope.
+fn append_many[T](v: &mut vec[T], value: T, count: int) {
+    for i in 0..count {
+        vec_push(v, value)
+    }
+}
+fn calculate() -> int {
+    var values: vec[int] = vec_new()
+    append_many::[int](&mut values, 7, 10000)
+    vec_set(values, 9999, 42)
+    assert(len(values) == 10000)
+    assert(heap_capacity(values) >= len(values))
+    let copied = clone(values)
+    assert(vec_pop(values) == 42)
+    assert(vec_get(copied, 9999) == 42)
+    let moved = values
+    vec_get(moved, 0)
+}
+fn main() {
+    assert(heap_bytes() == 0)
+    assert(calculate() == 7)
+    assert(heap_bytes() == 0)
+    {
+        var message = text_new("Qore")
+        text_append(message, " heap")
+        text_append_text(message, message)
+        assert(text_eq(message, "Qore heapQore heap"))
+        print(message)
+    }
+    assert(heap_bytes() == 0)
+    print("scoped heap verified")
+}

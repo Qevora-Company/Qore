@@ -1,0 +1,3 @@
+// expect: E0204
+mod library { struct Hidden[T] { value: T } }
+fn main() { let x = library::Hidden::[int] { value: 1 } }

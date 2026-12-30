@@ -1,0 +1,22 @@
+mod library {
+    struct Data { n: bool }
+    fn helper(n: int) -> int { n + 1 }
+    pub fn take[T](x: T) -> T {
+        assert(helper(1) == 2)
+        x
+    }
+}
+mod application {
+    struct Data { n: int }
+    fn helper(n: int) -> int { n + 100 }
+    pub fn run() {
+        let original = Data { n: 42 }
+        let result = library::take::[Data](original)
+        assert(result.n == 42)
+        assert(helper(1) == 101)
+    }
+}
+fn main() {
+    application::run()
+    print("generic lexical scope passed")
+}
