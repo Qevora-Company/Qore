@@ -1,9 +1,10 @@
-"""Time equivalent Qore, Rust and, if asked, Blood programs from benchmarks/native.
+"""Time equivalent Qore, Rust and, if asked, Blood and C# programs from benchmarks/native.
 
 Qore is built both ways, and Rust with and without overflow checks: `rust` is
 its release default, `rust_checked` makes the same checks as Qore. `native`
 variants may use every feature of this processor. Blood's own default needs
-AVX2; `blood_generic` does not. Every binary must print the same result.
+AVX2; `blood_generic` does not. `csharp` compiles while it runs, as C# normally
+does, and `csharp_aot` is compiled ahead for this processor. Every binary must print the same result.
 Samples are process wall time and include startup; results are exploratory and
 depend on the machine.
 """
@@ -12,6 +13,7 @@ import json
 import os
 import pathlib
 import platform
+import shutil
 import statistics
 import subprocess
 import tempfile
@@ -49,8 +51,20 @@ def build_blood(blood, source, cpu, work, output):
     return (time.perf_counter_ns() - start) / 1e6
 
 
-def compare(compilers, repeat, work, blood=None):
+def build_csharp(work):
+    """Both builds hold every program, picked by its name."""
+    source = shutil.copytree(PROGRAMS / "csharp", work / "csharp-source")
+    builds = {}
+    for name, flags in (("csharp", []), ("csharp_aot", ["-p:PublishAot=true", "-p:IlcInstructionSet=native"])):
+        subprocess.run(["dotnet", "publish", "-c", "Release", *flags, "-o", work / name, source], check=True, capture_output=True)
+        builds[name] = work / name / "bench"
+    os.environ.setdefault("DOTNET_ROOT", os.path.dirname(os.path.realpath(shutil.which("dotnet"))))
+    return builds
+
+
+def compare(compilers, repeat, work, blood=None, csharp=False):
     report = {}
+    csharp = build_csharp(work) if csharp else {}
     for source in sorted(PROGRAMS.glob("*.qore")):
         binaries, builds = {}, {}
         for name, compiler in compilers.items():
@@ -68,18 +82,19 @@ def compare(compilers, repeat, work, blood=None):
         for name, cpu in (("blood", None), ("blood_generic", "generic")) if blood else ():
             binaries[name] = work / f"{source.stem}-{name}"
             builds[name] = build_blood(blood, source, cpu, work, binaries[name])
-        samples = {name: [] for name in binaries}
+        commands = {name: [binary] for name, binary in binaries.items()} | {n: [b, source.stem] for n, b in csharp.items()}
+        samples = {name: [] for name in commands}
         outputs = set()
         # Interleave variants so machine noise affects all of them.
         for _ in range(repeat):
-            for name, binary in binaries.items():
-                output, ms = timed([binary])
+            for name, command in commands.items():
+                output, ms = timed(command)
                 outputs.add(same_form(source.stem, output))
                 samples[name].append(ms)
         if len(outputs) != 1:
             raise RuntimeError(f"{source.stem}: outputs differ: {outputs}")
         report[source.stem] = {
-            name: {"median_ms": statistics.median(ms), "first_build_ms": builds[name], "samples_ms": ms}
+            name: {"median_ms": statistics.median(ms), "first_build_ms": builds.get(name), "samples_ms": ms}
             for name, ms in samples.items()
         }
     return report
@@ -90,6 +105,7 @@ def main():
     parser.add_argument("--qore", required=True)
     parser.add_argument("--baseline-qore", help="an older compiler to compare against")
     parser.add_argument("--blood", help="the Blood compiler, to include it")
+    parser.add_argument("--csharp", action="store_true", help="include C#, which needs `dotnet`")
     parser.add_argument("--repeat", type=int, default=9)
     parser.add_argument("--output", type=pathlib.Path)
     args = parser.parse_args()
@@ -102,9 +118,9 @@ def main():
     if args.baseline_qore:
         compilers["qore_baseline"] = [pathlib.Path(args.baseline_qore).resolve(), "build"]
     with tempfile.TemporaryDirectory() as work:
-        results = compare(compilers, args.repeat, pathlib.Path(work), args.blood)
+        results = compare(compilers, args.repeat, pathlib.Path(work), args.blood, args.csharp)
     rustc = subprocess.run(["rustc", "--version"], check=True, capture_output=True, text=True).stdout.strip()
-    report = {"schema": 3, "host": platform.platform(), "rust": rustc, "repeat": args.repeat, "results": results}
+    report = {"schema": 4, "host": platform.platform(), "rust": rustc, "repeat": args.repeat, "results": results}
     if args.output:
         args.output.write_text(json.dumps(report, indent=2) + "\n")
     for name, row in results.items():

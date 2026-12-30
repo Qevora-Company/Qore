@@ -1,6 +1,6 @@
-# The Qore language, version 0.1
+# The Qore language, version 1.0
 
-This describes what `qorec` 0.1.0 implements. Planned features are not listed
+This describes what `qorec` 1.0.0-rc.1 implements. Planned features are not listed
 here as part of the language. Syntax is defined in [grammar.ebnf](grammar.ebnf).
 
 ## Types
@@ -69,13 +69,13 @@ generic `impl Pair[T, U]`. Methods are private to the module unless `pub`.
 
 | Type | Methods |
 |---|---|
-| `int` | `abs()`, `min(x)`, `max(x)`, `to_float()`, `to_text()` |
-| `float` | `sqrt()`, `abs()`, `min(x)`, `max(x)`, `to_int()`, `to_text()` |
-| `str` | `len()`, `is_empty()`, `to_text()` |
-| arrays | `len()`, `is_empty()`, `clone()`, `to_text()` |
-| `vec[T]` | `push(x)`, `pop()`, `get(i)`, `set(i, x)`, `len()`, `is_empty()`, `clear()`, `reserve(n)`, `capacity()`, `clone()`, `to_text()` |
-| `text` | `append(x)`, `len()`, `is_empty()`, `clear()`, `reserve(n)`, `capacity()`, `clone()`, `to_text()` |
-| `bool`, structs, enums | `clone()`, `to_text()` |
+| `int` | `abs()`, `min(x)`, `max(x)`, `to_float()`, `to_text()`, `to_json()` |
+| `float` | `sqrt()`, `abs()`, `min(x)`, `max(x)`, `to_int()`, `to_text()`, `to_json()` |
+| `str` | `len()`, `is_empty()`, `to_text()`, `to_json()` |
+| arrays | `len()`, `is_empty()`, `clone()`, `to_text()`, `to_json()` |
+| `vec[T]` | `push(x)`, `pop()`, `get(i)`, `set(i, x)`, `len()`, `is_empty()`, `clear()`, `reserve(n)`, `capacity()`, `clone()`, `to_text()`, `to_json()` |
+| `text` | `append(x)`, `len()`, `is_empty()`, `clear()`, `reserve(n)`, `capacity()`, `clone()`, `to_text()`, `to_json()` |
+| `bool`, structs, enums | `clone()`, `to_text()`, `to_json()` |
 
 ## Text with values inside
 
@@ -91,6 +91,18 @@ and vectors are written as `Point { x: 1.0, y: 2.0 }`, `Some(3)` and
 
 A `float` is written with the fewest digits that read back as the same value,
 and without an exponent from 0.00001 up to, but not including, 1e16.
+
+## JSON
+
+`x.to_json()` writes any value as JSON: structs become objects, arrays and
+vectors become lists, `Red` becomes `"Red"`, `Circle(2)` becomes `{"Circle":2}`
+and `Box(1, 2)` becomes `{"Box":[1,2]}`. Strings are escaped, and a `float` that
+JSON cannot hold becomes `null`.
+
+`json { id: 7, tags: ["a", 1], owner: json { name: name } }` builds the `text` of
+an object. Values are written as by `to_json`, and lists may mix types. A `text`
+that already is JSON would become a string; `json::raw(x)` puts it in as it is.
+A struct named `json` in the program takes the place of this form.
 
 ## Ownership and borrowing
 
@@ -196,6 +208,12 @@ looked up in the current module, then in the root. There is no `use` yet.
 a `str` or `text`; `assert(bool)`. `==` and `!=` compare numbers, `bool`, `str`,
 `text` and enums without payloads.
 
+The bundled library adds `web::`, `db::`, `file::`, `env::`, `time::` and
+`random::`, and more methods of `text` and `str`. [Library](../library.md) lists
+every function, and [Websites and APIs](../web.md) shows how they work together.
+Where they take a `str`, a `text` works too and is only read. An item of the
+program with the same name comes first.
+
 `fn main()` or `fn main() -> int` (the process exit status) is the entry point.
 
 ## Safety guarantees and their limits
@@ -268,7 +286,7 @@ limited to 256 MiB and total live accounted allocations to 1 GiB.
 Allocation failure traps; panic terminates the process. The heap runtime
 is single-threaded and is not formally verified.
 
-## Not in 0.1
+## Not in 1.0
 
 General heap ownership (nested owners), trait bounds and traits,
 closures, `use`, other integer widths, C or Rust interop, concurrency,

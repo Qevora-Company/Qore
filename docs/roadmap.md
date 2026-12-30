@@ -47,7 +47,7 @@ owner must approve any stable release or merge once the checks are green.
 | 0.7 | Titan accelerator backends and Tensor/Genesis/HyperEngine integrations; real inference and training evaluation against known baselines |
 | 0.8 | Broader platform support, Nexus interoperability and Forge application tooling |
 | 0.9 | Fuzzing, security review, compatibility testing and reproducible benchmarks |
-| 1.0 | Stable language specification, supported toolchain and documented compatibility guarantees |
+| 1.0 | Stable language specification, supported toolchain and documented compatibility guarantees. `1.0.0-rc.1` is the candidate; [CHANGELOG](../CHANGELOG.md) lists what it has and what it lacks |
 
 ## Veyra integration
 

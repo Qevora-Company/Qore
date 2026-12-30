@@ -3,13 +3,14 @@
   <h1>Qore</h1>
   <p><strong>The Next Core of Computing.</strong></p>
   <p>Human-friendly. Agent-native. Hardware-aware.</p>
-  <p><strong>By Qevora · Pre-alpha · Version 0.1.0</strong></p>
+  <p><strong>By Qevora · Release candidate · Version 1.0.0-rc.1</strong></p>
 </div>
 
 A compiled programming language by Qevora.
 
-Qore 0.1.0 is an early compiler: it builds small native programs through
-[Cranelift](https://cranelift.dev/), or through C for release builds. It is not production ready; exploratory comparisons are archived in the benchmark reports.
+It builds small native programs through [Cranelift](https://cranelift.dev/), or through C
+for release builds, and it has a web server built in. This is a release candidate: it has
+not been used in production yet. [What 1.0 has and lacks](CHANGELOG.md).
 
 ```qore
 struct Player { name: str, wins: int, games: int }
@@ -28,6 +29,31 @@ test "half the games won" {
     assert(Player { name: "Ada", wins: 1, games: 2 }.rate() == 50.0)
 }
 ```
+
+## Websites and APIs
+
+```qore
+fn main() {
+    web::listen(8080)
+    while web::next() {
+        if web::get("/") {
+            web::html("<h1>Hello!</h1>")
+        } else if web::get("/api/square/:n") {
+            let n = web::param("n").to_int(0)
+            web::json(json { n: n, square: n * n })
+        } else if web::opened("/chat") {
+            web::reply("Welcome")
+        } else if web::message("/chat") {
+            web::broadcast("/chat", web::body())
+        }
+    }
+}
+```
+
+That is a whole server: pages, a JSON API and a realtime chat, in one executable of
+about 100 KB that needs nothing installed. `qore new` starts you with a choice of three
+projects: a program, a website or an API. [Guide](docs/web.md), [library](docs/library.md)
+and [the race against C#, Rust and Blood](docs/benchmarks.md#web-servers-2026-12-30).
 
 ## Build and run
 
@@ -50,8 +76,9 @@ fastest program: it goes through the C compiler's optimizer, with every safety c
 
 ```sh
 cargo build --locked --release
-./target/release/qore new hello-project
-./target/release/qore run hello-project/main.qore
+./target/release/qore new hello-project          # asks: program, website or api
+./target/release/qore run hello-project
+./target/release/qore new my-api --api && ./target/release/qore run my-api
 ./target/release/qore run examples/hello.qore
 ./target/release/qore run --release examples/video/mandelbrot.qore
 ./target/release/qorec examples/tour.qore -o tour && ./tour
