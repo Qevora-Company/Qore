@@ -237,7 +237,7 @@ impl Checker<'_> {
         self.build_text(pieces, stmts, span)
     }
 
-    pub(super) fn to_text(&mut self, value: Expr, span: Span) -> Expr {
+    pub(super) fn text_of(&mut self, value: Expr, span: Span) -> Expr {
         let mut stmts = Vec::new();
         let value = self.hold(value, &mut stmts);
         self.build_text(vec![Piece::Value(value, None)], stmts, span)
@@ -297,9 +297,7 @@ impl Checker<'_> {
     pub(super) fn assert(&mut self, arg: &ast::Expr, span: Span) -> Expr {
         let done = |args| Expr { ty: Type::Unit, span, kind: ExprKind::Builtin(Builtin::Assert, args) };
         let sides = match &arg.kind {
-            ast::ExprKind::Binary(op, l, r)
-                if matches!(op, BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge) =>
-            {
+            ast::ExprKind::Binary(op, l, r) if matches!(op, BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge) => {
                 Some((*op, l, r))
             }
             _ => None,

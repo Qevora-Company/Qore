@@ -169,6 +169,12 @@ void qore_trap(int64_t code, const qore_str *at) {
     fail(m, strlen(m), at);
 }
 
+/* Which test `qore test` wants this process to run. */
+int64_t qore_test_index(void) {
+    const char *s = getenv("QORE_TEST");
+    return s ? strtoll(s, NULL, 10) : -1;
+}
+
 extern int64_t qore_main(void);
 
 int main(void) {

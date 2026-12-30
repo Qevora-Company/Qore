@@ -175,11 +175,16 @@ fn lex_range(file: u32, src: &str, start: usize, depth: u32) -> Result<Vec<Token
                     }
                     '}' => {
                         let at = span(i - 1, i);
-                        errors.push(Diagnostic::new("E0006", at, "unmatched `}` in a string").with_fix("write `}}` for a literal brace", vec![(at, "}}".into())]));
+                        errors.push(
+                            Diagnostic::new("E0006", at, "unmatched `}` in a string")
+                                .with_fix("write `}}` for a literal brace", vec![(at, "}}".into())]),
+                        );
                     }
                     '{' => {
                         let open = span(i - 1, i);
-                        let literal = |m: &str| Diagnostic::new("E0006", open, m).with_fix("write `{{` for a literal brace", vec![(open, "{{".into())]);
+                        let literal = |m: &str| {
+                            Diagnostic::new("E0006", open, m).with_fix("write `{{` for a literal brace", vec![(open, "{{".into())])
+                        };
                         let Some(end) = closing_brace(bytes, i) else {
                             errors.push(literal("this `{` is never closed"));
                             continue;
@@ -209,6 +214,11 @@ fn lex_range(file: u32, src: &str, start: usize, depth: u32) -> Result<Vec<Token
                             '0' => value.push('\0'),
                             '\\' => value.push('\\'),
                             '"' => value.push('"'),
+                            // `\x1b`, any ASCII character.
+                            'x' if src.get(i..i + 2).is_some_and(|h| h.bytes().all(|b| b.is_ascii_hexdigit()) && h < "80") => {
+                                value.push(u8::from_str_radix(&src[i..i + 2], 16).unwrap_or_default() as char);
+                                i += 2;
+                            }
                             _ => errors.push(Diagnostic::new("E0003", span(i - 1 - esc.len_utf8(), i), "unknown escape sequence")),
                         }
                     }
@@ -264,6 +274,10 @@ mod tests {
     #[test]
     fn strings_and_comments() {
         assert_eq!(kinds("\"a\\n\" // no"), vec![TokenKind::Str("a\n".into()), TokenKind::Eof]);
+        assert_eq!(kinds("\"\\x1b[0m\""), vec![TokenKind::Str("\u{1b}[0m".into()), TokenKind::Eof]);
+        for bad in ["\\x", "\\x1", "\\xff", "\\x+1", "\\xé"] {
+            assert_eq!(lex(0, &format!("\"{bad}\"")).unwrap_err()[0].code, "E0003", "{bad}");
+        }
     }
 
     #[test]

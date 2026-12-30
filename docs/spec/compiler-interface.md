@@ -27,8 +27,8 @@ The compiler recurses over the syntax tree. Run it through
 
 ## JSON
 
-`qorec <file> --emit ast|hir|ir` prints one object: `{"schema": 3, "items": [...]}`,
-`{"schema": 2, "program": {...}}` or `{"schema": 3, "module": {...}}`. Field
+`qorec <file> --emit ast|hir|ir` prints one object: `{"schema": 5, "items": [...]}`,
+`{"schema": 3, "program": {...}}` or `{"schema": 4, "module": {...}}`. Field
 names follow the Rust definitions in `qore_syntax::ast`, `qore_sema::hir` and
 `qore_ir`. Enums are externally tagged (serde's default).
 
@@ -66,7 +66,7 @@ stack slots measured in 8-byte words, basic blocks with one terminator. Each
 register is assigned once and its definition dominates its uses. Block 0 is the
 entry. See `crates/qore_ir/src/lib.rs`.
 
-IR schema 3 passes vector elements to `VecPush`/`VecSet` and returns them from `VecGet`/`VecPop` as registers instead of through a stack slot, and gives vector operations an element size (`Byte` for `bool`, otherwise `Word`). AST schema 4 adds generic aggregate type parameters, applied type expressions and explicit type arguments on struct literals and enum patterns. AST schema 3 added vector type expressions; HIR and IR schema 2 add owned heap types and runtime operations. AST schema 2 introduced `Function.type_params` and `Call.type_args` arrays.
+AST schema 5 adds `Template` and `Method` expressions, `ForEach` statements, methods as functions named `Type::method` and tests as functions named `test <name>`. HIR schema 3 adds `For.each`, vector elements as `Index` places, `Sqrt` and `Append`, and lets `Assert` carry the values it compared. IR schema 4 adds `Element::Words` for structs in vectors, `VecAddr`, `SqrtF`, formatting calls, and `Note`, which records a value to show if the next instruction panics. IR schema 3 passes vector elements to `VecPush`/`VecSet` and returns them from `VecGet`/`VecPop` as registers instead of through a stack slot, and gives vector operations an element size (`Byte` for `bool`, otherwise `Word`). AST schema 4 adds generic aggregate type parameters, applied type expressions and explicit type arguments on struct literals and enum patterns. AST schema 3 added vector type expressions; HIR and IR schema 2 add owned heap types and runtime operations. AST schema 2 introduced `Function.type_params` and `Call.type_args` arrays.
 AST output shows the source templates; HIR/IR and function graph show concrete
 instances, with names such as `math::identity[int]`. Multiple instances share
 the original template source span; context source excerpts point to the template.

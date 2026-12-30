@@ -276,7 +276,7 @@ impl Checker<'_> {
                 let kind = ExprKind::Binary(BinOp::Eq, Box::new(len), Box::new(int(0, span)));
                 return Expr { ty: Type::Bool, span, kind };
             }
-            "to_text" if receiver.ty != Type::Text => return self.to_text(receiver, span),
+            "to_text" if receiver.ty != Type::Text => return self.text_of(receiver, span),
             "to_text" => Builtin::Clone,
             _ => return self.number_method(receiver, name, args, span),
         };

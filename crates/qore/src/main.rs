@@ -1,6 +1,6 @@
 //! The qore command: compile, inspect and profile native Qore programs.
 
-use qorec::{context, profile, proof, Error, MessageFormat, TempDir};
+use qorec::{context, profile, proof, testing, Error, MessageFormat, TempDir};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -10,6 +10,8 @@ const USAGE: &str = "usage:
   qore lock <project-directory>
   qore build <file.qore | project-directory> [-o <path>]
   qore run|check <project-directory>
+  qore test <file.qore | project-directory> [--filter <text>] [--affected-by <function or type>]
+  qore fix <file.qore> [--guess]
   qore run|check|inspect <file.qore>
   qore impact <file.qore> --symbol <name>
   qore search <file.qore> --query <text> [--limit <n>]
@@ -38,6 +40,30 @@ fn new_project(dir: &Path) -> Result<(), Error> {
     Ok(())
 }
 
+fn test(input: &Path, options: &testing::Options, format: MessageFormat) -> Result<ExitCode, Error> {
+    let start = std::time::Instant::now();
+    let report = if input.is_dir() { qorec::package::test(input, options)? } else { testing::run(input, options)? };
+    let failed = report.results.iter().filter(|r| !r.passed).count();
+    let passed = report.results.len() - failed;
+    let seconds = start.elapsed().as_secs_f64();
+    if format == MessageFormat::Json {
+        for r in &report.results {
+            println!("{}", serde_json::json!({"schema": 1, "test": r.name, "passed": r.passed, "seconds": r.seconds, "output": r.output}));
+        }
+        println!("{}", serde_json::json!({"schema": 1, "passed": passed, "failed": failed, "skipped": report.skipped, "seconds": seconds}));
+    } else {
+        for r in &report.results {
+            println!("{} {}", if r.passed { "ok    " } else { "FAILED" }, r.name);
+            for line in r.output.lines() {
+                println!("       {line}");
+            }
+        }
+        let skipped = if report.skipped > 0 { format!(", {} skipped", report.skipped) } else { String::new() };
+        println!("{passed} passed, {failed} failed{skipped} in {seconds:.2}s");
+    }
+    Ok(if failed == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+}
+
 fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
     let mut args = std::env::args_os().skip(1);
     let command = args.next().and_then(|c| c.into_string().ok()).ok_or_else(usage)?;
@@ -57,8 +83,8 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
             qorec::lsp::serve(std::io::stdin().lock(), std::io::stdout().lock())?;
             return Ok(ExitCode::SUCCESS);
         }
-        "new" | "lock" | "build" | "run" | "check" | "inspect" | "impact" | "search" | "context" | "profile" | "session" | "verify"
-        | "prove" | "optimize-report" => {}
+        "new" | "lock" | "build" | "run" | "test" | "fix" | "check" | "inspect" | "impact" | "search" | "context" | "profile"
+        | "session" | "verify" | "prove" | "optimize-report" => {}
         _ => return Err(usage()),
     }
     let (mut input, mut output, mut symbol, mut query) = (None, None, None, None);
@@ -68,6 +94,8 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
     let mut symbolic = false;
     let mut assumption = None;
     let mut source = false;
+    let mut guess = false;
+    let (mut filter, mut affected_by) = (None, None);
     while let Some(a) = args.next() {
         let string = |args: &mut std::iter::Skip<std::env::ArgsOs>| args.next().and_then(|s| s.into_string().ok()).ok_or_else(usage);
         let number = |args: &mut std::iter::Skip<std::env::ArgsOs>| string(args)?.parse::<usize>().map_err(|_| usage());
@@ -85,6 +113,9 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
             Some("--min") if min.is_none() => min = Some(string(&mut args)?.parse::<i64>().map_err(|_| usage())?),
             Some("--max") if max.is_none() => max = Some(string(&mut args)?.parse::<i64>().map_err(|_| usage())?),
             Some("--source") if !source => source = true,
+            Some("--guess") if !guess => guess = true,
+            Some("--filter") if filter.is_none() => filter = Some(string(&mut args)?),
+            Some("--affected-by") if affected_by.is_none() => affected_by = Some(string(&mut args)?),
             Some("--all-bits") if !all_bits => all_bits = true,
             Some("--symbolic") if !symbolic => symbolic = true,
             Some("--assume") if assumption.is_none() => assumption = Some(string(&mut args)?),
@@ -112,8 +143,13 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
         || ((all_bits || symbolic) && (min.is_some() || max.is_some()))
         || (assumption.is_some() && (command != "prove" || !symbolic))
         || (all_bits && symbolic)
+        || (guess && command != "fix")
+        || ((filter.is_some() || affected_by.is_some()) && command != "test")
     {
         return Err(usage());
+    }
+    if command == "test" {
+        return test(&input, &testing::Options { filter, affected_by }, *format);
     }
     if input.is_dir() && matches!(command.as_str(), "build" | "run" | "check") {
         if output.is_some() {
@@ -132,6 +168,16 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
         return Ok(ExitCode::SUCCESS);
     }
     match command.as_str() {
+        "fix" => {
+            let outcome = qorec::fix::fix(&input, guess)?;
+            for change in &outcome.applied {
+                eprintln!("fixed {change}");
+            }
+            if let Some(errors) = outcome.remaining {
+                return Err(errors);
+            }
+            eprintln!("{} fixed, no errors left", outcome.applied.len());
+        }
         "new" => new_project(&input)?,
         "lock" => qorec::package::lock(&input)?,
         "optimize-report" => println!("{}", qorec::optimization_report(&input)?),

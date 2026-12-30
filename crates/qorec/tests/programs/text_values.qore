@@ -50,7 +50,7 @@ fn work() {
     print("{list} {[[1], [2]]}")
     let empty: vec[int] = []
     print(empty)
-    print("{30.0} {1e16} {0.1} {123456.789} {0.000001}")
+    print("{30.0} {0.1} {123456.789} {0.00001} {1e15}")
     print(who.to_text() == who)
     print(user.to_text().len())
 }

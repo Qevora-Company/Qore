@@ -13,6 +13,7 @@ here as part of the language. Syntax is defined in [grammar.ebnf](grammar.ebnf).
 | `str` | immutable UTF-8 string literal; `len` counts bytes |
 | `[T; N]` | fixed-size array; `N` is a constant expression |
 | `struct`, `enum` | user-defined; enum variants may carry values |
+| `vec[T]`, `text` | growable list and growable UTF-8 text, on the heap |
 
 There are no implicit conversions; use `float(i)` and `int(f)`. Types of `let`
 and `var` bindings are inferred from the initializer. Parameter, field, return
@@ -37,9 +38,59 @@ logical OR. Binary operators associate left; unary `&` remains a borrow.
 
 `let` is immutable and `var` is mutable. `if`, `match` and blocks are
 expressions: the final expression of a block is its value. `while`, `loop` and
-`for i in a..b` (or `a..=b`) repeat; `break` and `continue` apply to the
+`for i in a..b` (or `a..=b`) repeat. `for x in list` goes through an array or a
+`vec`: scalars are copied into `x`, and structs, arrays and enums with payloads
+are borrowed, so nothing is copied or moved. The list cannot be changed, moved
+or replaced inside its own loop. `break` and `continue` apply to the
 innermost loop. `match` must be exhaustive and unreachable arms are errors.
 Variant patterns bind names or `_`; nested patterns are not supported yet.
+
+## Methods
+
+```qore
+struct Point { x: float, y: float }
+
+impl Point {
+    fn new(x: float, y: float) -> Self { Self { x: x, y: y } }
+    fn length(&self) -> float { (self.x * self.x + self.y * self.y).sqrt() }
+    fn scale(&mut self, by: float) {
+        self.x *= by
+        self.y *= by
+    }
+}
+```
+
+`impl` adds functions to a struct or enum of the same module. `p.length()`
+calls a function whose first parameter is `self`, `&self` or `&mut self`; `p`
+is borrowed or moved as that parameter says, without writing `&`. A shared
+borrow accepts a temporary. `Point::new(1.0, 2.0)` and `Point::length(&p)` name
+the same functions directly. `Self` is the type, with its type parameters for a
+generic `impl Pair[T, U]`. Methods are private to the module unless `pub`.
+
+| Type | Methods |
+|---|---|
+| `int` | `abs()`, `min(x)`, `max(x)`, `to_float()`, `to_text()` |
+| `float` | `sqrt()`, `abs()`, `min(x)`, `max(x)`, `to_int()`, `to_text()` |
+| `str` | `len()`, `is_empty()`, `to_text()` |
+| arrays | `len()`, `is_empty()`, `clone()`, `to_text()` |
+| `vec[T]` | `push(x)`, `pop()`, `get(i)`, `set(i, x)`, `len()`, `is_empty()`, `clear()`, `reserve(n)`, `capacity()`, `clone()`, `to_text()` |
+| `text` | `append(x)`, `len()`, `is_empty()`, `clear()`, `reserve(n)`, `capacity()`, `clone()`, `to_text()` |
+| `bool`, structs, enums | `clone()`, `to_text()` |
+
+## Text with values inside
+
+`"{name} is {age + 1}"` builds a `text`. Any expression may stand in the
+braces, including one with strings in it, on one line. `{x:.2}` writes a `float`
+with that many decimals, up to 17. `{{` and `}}` are plain braces. Values are
+computed from left to right before anything is written. Structs, enums, arrays
+and vectors are written as `Point { x: 1.0, y: 2.0 }`, `Some(3)` and
+`[1, 2]`; a `str` inside them is quoted, without escapes. `print`, `write` and
+`append` write the parts directly, without building a `text` first.
+
+`\x1b` and the like in a string are ASCII characters by their hexadecimal code.
+
+A `float` is written with the fewest digits that read back as the same value,
+and without an exponent from 0.00001 up to, but not including, 1e16.
 
 ## Ownership and borrowing
 
@@ -50,12 +101,13 @@ Variant patterns bind names or `_`; nested patterns are not supported yet.
   assigned again.
 * A move out of a field, element or borrow is an error. `clone(x)` copies.
 * A parameter of type `&T` or `&mut T` borrows. The caller writes `&x` or
-  `&mut x`; a reference parameter can be passed on by name.
+  `&mut x`; a reference parameter can be passed on by name. A temporary value
+  can be passed for a `&T` as it is; it lives until the call returns.
 * References exist only as parameters. They cannot be stored or returned, so
   Qore has no lifetime annotations.
 * In one call, a variable borrowed with `&mut` cannot be borrowed by another
-  argument, and a borrowed variable cannot be moved. The check is per variable,
-  so borrowing two different fields of one struct mutably is also rejected.
+  argument, and a borrowed variable cannot be moved. Different fields count
+  as different variables; see "Disjoint borrows" below.
 
 ## Generic functions and aggregate types
 
@@ -64,11 +116,17 @@ fn choose[T](a: T, b: T, first: bool) -> T {
     if first { a } else { b }
 }
 fn main() {
-    print(choose::[int](1, 2, true))
+    print(choose(1, 2, true))
+    print(choose::[float](1.0, 2.0, false))
 }
 ```
 
-Explicit type arguments use `::[...]`; declaration parameters use `[...]`.
+Type arguments are worked out from the values given and from the type that is
+expected, so `choose(1, 2, true)`, `Maybe::Some(3)`, `Pair { first: 1, second: 2 }`
+and the patterns that match them need none. Where they cannot be, as in
+`let m = Maybe::None`, the compiler asks for them (E0250). Explicit type
+arguments use `::[...]`; declaration parameters use `[...]`. Types always write
+their arguments, as in `Maybe[int]`.
 The compiler emits one concrete function or aggregate layout for each distinct template/type-argument
 tuple, checks its types and ownership, and resolves helper calls in the
 template's declaring module. Concrete types may be primitives, named structs
@@ -77,20 +135,17 @@ Reference arguments such as `T = &int` are not allowed, but `&T` and `&mut T`
 parameters are. Specializations are checked when instantiated; unused bodies
 are parsed but are not type-checked. A recursive call using the identical
 type arguments reuses its instance. Recursive type growth and specialization
-explosions are bounded (8 type parameters, 256 instances, 16 nested type
+explosions are bounded (8 type parameters, 1024 instances, 16 nested type
 levels for type arguments, 4096-byte instance names, 8 MiB expanded source-span budget).
-Generic structs and enums have explicit arguments in types, literals, constructors,
-and match patterns. Unit variants use a zero-argument constructor in expressions.
 
 ```qore
 struct Pair[T, U] { first: T, second: U }
 enum Maybe[T] { Some(T), None }
 fn main() {
-    let p: Pair[int, bool] = Pair::[int, bool] { first: 42, second: true }
-    let m = Maybe::[int]::Some(p.first)
-    match m {
-        Maybe::[int]::Some(v) => print(v)
-        Maybe::[int]::None => print(0)
+    let p = Pair { first: 42, second: true }
+    match Maybe::Some(p.first) {
+        Maybe::Some(v) => print(v)
+        Maybe::None => print(0)
     }
 }
 ```
@@ -98,21 +153,33 @@ fn main() {
 Specialized aggregate layouts are nominal and distinct across differing arguments.
 Nested applications and generic result enums work with existing `?` propagation.
 Recursive by-value layouts, heap-owner fields and reference type arguments are
-rejected. No implicit generic inference or trait bounds are implemented.
+rejected. Trait bounds are not implemented.
 See `examples/generics.qore` and `examples/generic_types.qore`.
 
 ## Errors
 
 An enum with exactly the variants `Ok(T)` and `Err(E)` works with `?`. In a
 function returning such an enum, `value?` yields the `Ok` payload or returns
-`Err` immediately. Both error types must be identical. Generic enum declarations are not supported yet, so each combination is declared separately.
+`Err` immediately. Both error types must be identical. A generic
+`enum Result[T, E] { Ok(T), Err(E) }` covers every combination.
 
 ## Runtime checks
 
 These stop the program with a message and source location, exit status 101, in
 every build: integer overflow, division or remainder by zero, invalid shift counts, out-of-bounds
 indexing, `int(f)` of NaN or an out-of-range value, `panic(msg)` and
-`assert(cond)`.
+`assert(cond)`. A failed `assert` of a comparison also prints both sides.
+
+## Tests
+
+```qore
+test "adding" { assert(1 + 1 == 2) }
+```
+
+A `test` may stand anywhere an item may, and sees what its module sees. `qore
+test` runs each one in its own process, several at a time, and stops any that
+takes over 60 seconds. A test passes if it returns. Tests are type checked by
+`qore check` and left out of `qore build` and `qore run`.
 
 ## Modules
 
@@ -124,9 +191,10 @@ looked up in the current module, then in the root. There is no `use` yet.
 
 ## Built-ins
 
-`print(x)`, `write(x)` (no newline) for `int`, `float`, `bool`, `str`;
-`len(array_or_str)`; `clone(x)`; `float(i)`; `int(f)`; `panic(str)`;
-`assert(bool)`.
+`print(x)` and `write(x)` (no newline) for any value; `len(x)` for arrays,
+`str`, `text` and `vec`; `clone(x)`; `float(i)`; `int(f)`; `panic(message)` with
+a `str` or `text`; `assert(bool)`. `==` and `!=` compare numbers, `bool`, `str`,
+`text` and enums without payloads.
 
 `fn main()` or `fn main() -> int` (the process exit status) is the entry point.
 
@@ -145,23 +213,31 @@ lowered integer/boolean subset over a stated finite input domain.
 ## Scoped heap collections and text
 
 ```qore
-fn add[T](v: &mut vec[T], x: T) { vec_push(v, x) }
+struct Player { name: str, score: int }
+
 fn main() {
-    var v: vec[int] = vec_new()
-    add::[int](&mut v, 42)
-    print(vec_get(v, 0))
-    var t = text_new("Hello")
-    text_append(t, " Qore")
-    print(t)
+    var players: vec[Player] = []
+    players.push(Player { name: "Ada", score: 3 })
+    players[0].score += 1
+    for p in players { print("{p.name}: {p.score}") }
+
+    let zeros: vec[int] = [0; players.len() * 10]
+    var line: text = "Hello"
+    line.append(" Qore")
+    print("{line}, {zeros.len()}")
 }
 ```
 
-`vec[T]` is a growable, heap-backed vector for `int`, `float`, `bool`
-and immutable literal `str` values. `vec_new()` needs an explicit `vec[T]`
-annotation or assignment target. `vec_push(v, value)`, `vec_set(v, index,
-value)`, `vec_get(v, index)`, and `vec_pop(v)` manipulate elements by
-value. No interior pointer escapes to user code. Bounds and empty-pop
-violations panic at the call site. `text_new(str)` creates an owned UTF-8
+`vec[T]` is a growable, heap-backed vector of anything but `vec` and `text`.
+`[a, b]`, `[]` and `[value; count]` build one where a `vec` is expected; that
+count may be computed at run time. `v[i]` reads, assigns and borrows elements
+like those of an array, except that an element of a `vec[bool]` cannot be
+borrowed. A struct stays in the vector until it is cloned or popped. The
+functions `vec_new()`, `vec_push(v, x)`, `vec_set(v, i, x)`, `vec_get(v, i)` and
+`vec_pop(v)` do the same as the literals and methods. No call can grow, shrink
+or replace a vector while one of its elements is borrowed. Bounds and empty-pop
+violations panic at the call site. A string literal becomes a `text` where one
+is expected. `text_new(str)` creates an owned UTF-8
 buffer; `text_append(t, str)`, `text_append_text(t, other)` (including self
 append), `text_eq(t, str)`, `print(t)`, and `write(t)` are supported.
 `len` of text counts UTF-8 bytes, not Unicode code points.
@@ -173,8 +249,8 @@ or mutable borrowed parameter; a borrowed owner cannot be rebound.
 Other operands are evaluated before the receiver's handle is loaded.
 Owners can be produced by conditionals, match arms (on non-heap values),
 blocks and function calls. They cannot be embedded in arrays, structs or
-enums or matched directly in this preview. Heap built-ins still require
-named owners or borrowed parameters. Constructed and returned values can
+enums or matched directly in this preview. Heap built-ins that change their
+owner require a named one or a borrowed parameter. Constructed and returned values can
 be discarded safely. The compiler clears moved slots and releases owners
 on normal scope exit, break, continue, return and error propagation with
 `?`. During argument evaluation, previously evaluated owned arguments are
@@ -186,8 +262,8 @@ interface is exposed.
 `heap_capacity(owner)` returns allocated capacity; `heap_clear(owner)`
 resets length without releasing capacity. `heap_bytes()` reports live
 runtime payload capacity plus allocation headers, excluding allocator
-metadata. `vec[bool]` elements take one byte; other vector elements take
-eight. Growth is checked and geometric; each allocation payload is
+metadata. `vec[bool]` elements take one byte, other scalar elements
+eight, and structs, arrays and enums their own size. Growth is checked and geometric; each allocation payload is
 limited to 256 MiB and total live accounted allocations to 1 GiB.
 Allocation failure traps; panic terminates the process. The heap runtime
 is single-threaded and is not formally verified.
@@ -195,7 +271,7 @@ is single-threaded and is not formally verified.
 ## Not in 0.1
 
 General heap ownership (nested owners), trait bounds and traits,
-closures, methods, `use`, other integer widths, C or Rust interop, concurrency,
+closures, `use`, other integer widths, C or Rust interop, concurrency,
 WebAssembly and cross-compilation.
 
 ### Disjoint borrows and verification contracts

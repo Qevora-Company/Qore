@@ -45,6 +45,10 @@ jobs:
           ASAN_OPTIONS=detect_leaks=1 ./heap-sanitized
           QORE_CC="$RUNNER_TEMP/qore-sanitized-cc" cargo run --locked -p qorec -- crates/qorec/tests/programs/heap_transfer.qore -o heap-transfer-sanitized
           ASAN_OPTIONS=detect_leaks=1 ./heap-transfer-sanitized
+          for name in methods lists text_values inference; do
+            QORE_CC="$RUNNER_TEMP/qore-sanitized-cc" cargo run --locked -p qorec -- "crates/qorec/tests/programs/$name.qore" -o "$name-sanitized"
+            ASAN_OPTIONS=detect_leaks=1 "./$name-sanitized" | diff - "crates/qorec/tests/programs/$name.out"
+          done
       - name: Compile and run a native executable
         shell: bash
         run: |
@@ -81,6 +85,10 @@ jobs:
           ./qore$ext run examples/heap.qore
           ./qore$ext run examples/heap_transfer.qore
           ./qore$ext run examples/generic_types.qore
+          ./qore$ext run examples/video/tour.qore
+          ./qore$ext test examples/video/tour.qore
+          ./qore$ext fix examples/video/mistakes.qore
+          ./qore$ext run examples/video/mistakes.qore
           ./qore$ext impact examples/tour.qore --symbol Point > type-impact.json
           python -c 'import json; d=json.load(open("type-impact.json")); assert d["schema"]==2 and "main" in d["impact"]["affected"]'
           ./qore$ext context examples/tour.qore --symbol digit --budget-bytes 1024 > context.json

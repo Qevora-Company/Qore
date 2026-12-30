@@ -86,9 +86,7 @@ impl<'a> Checker<'a> {
             (TypeExpr::Path(p), _) if p.segments.len() == 1 && names.contains(&p.segments[0].name) => {
                 let name = &p.segments[0].name;
                 match bound.get(name) {
-                    Some(t) if t != actual => {
-                        Err(format!("`{name}` cannot be both `{}` and `{}`", self.name(t), self.name(actual)))
-                    }
+                    Some(t) if t != actual => Err(format!("`{name}` cannot be both `{}` and `{}`", self.name(t), self.name(actual))),
                     _ => {
                         bound.insert(name.clone(), actual.clone());
                         Ok(())

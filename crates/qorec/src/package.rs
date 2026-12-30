@@ -248,6 +248,10 @@ pub fn check(dir: &Path) -> Result<(), Error> {
     let p = prepare(dir)?;
     crate::check(&p.entry).map(|_| ())
 }
+pub fn test(dir: &Path, options: &crate::testing::Options) -> Result<crate::testing::Report, Error> {
+    let p = prepare(dir)?;
+    crate::testing::run(&p.entry, options)
+}
 pub fn build(dir: &Path) -> Result<PathBuf, Error> {
     let p = prepare(dir)?;
     let target = dir.join("build");

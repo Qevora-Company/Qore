@@ -71,8 +71,8 @@ pub struct Diagnostic {
     pub span: Span,
     pub note: Option<String>,
     /// Another place that explains the error, such as where a value was moved.
-    pub related: Option<(Span, String)>,
-    pub fix: Option<Fix>,
+    pub related: Option<Box<(Span, String)>>,
+    pub fix: Option<Box<Fix>>,
 }
 
 /// A change that resolves the error. Applying every edit is one fix.
@@ -81,6 +81,8 @@ pub struct Fix {
     pub message: String,
     /// Non-overlapping replacements. An empty span inserts.
     pub edits: Vec<(Span, String)>,
+    /// False for a guess, such as the intended spelling of a name.
+    pub certain: bool,
 }
 
 /// The candidate a misspelled name most likely meant, if any is close.
@@ -124,19 +126,22 @@ impl Diagnostic {
     }
 
     pub fn with_related(mut self, span: Span, message: impl Into<String>) -> Self {
-        self.related = Some((span, message.into()));
+        self.related = Some(Box::new((span, message.into())));
         self
     }
 
     pub fn with_fix(mut self, message: impl Into<String>, edits: Vec<(Span, String)>) -> Self {
-        self.fix = Some(Fix { message: message.into(), edits });
+        self.fix = Some(Box::new(Fix { message: message.into(), edits, certain: true }));
         self
     }
 
     /// Suggest replacing the misspelled name at `span`.
     pub fn did_you_mean(self, span: Span, candidate: Option<&str>) -> Self {
         match candidate {
-            Some(c) => self.with_fix(format!("did you mean `{c}`?"), vec![(span, c.to_string())]),
+            Some(c) => {
+                let edits = vec![(span, c.to_string())];
+                Self { fix: Some(Box::new(Fix { message: format!("did you mean `{c}`?"), edits, certain: false })), ..self }
+            }
             None => self,
         }
     }
@@ -153,7 +158,7 @@ impl Diagnostic {
             out.push_str(&format!("     |\n{line:>4} | {text}\n     | {pad}{marks}{label}\n"));
         };
         quote(self.span, line, col, "");
-        if let Some((span, message)) = &self.related {
+        if let Some((span, message)) = self.related.as_deref() {
             let (line, col) = map.line_col(span.file, span.start);
             quote(*span, line, col, &format!(" {message}"));
         }
@@ -161,7 +166,8 @@ impl Diagnostic {
             out.push_str(&format!("     = note: {note}\n"));
         }
         if let Some(fix) = &self.fix {
-            out.push_str(&format!("     = help: {} (`qore fix` can do this)\n", fix.message));
+            let how = if fix.certain { " (`qore fix` can do this)" } else { "" };
+            out.push_str(&format!("     = help: {}{how}\n", fix.message));
         }
         out
     }
@@ -177,10 +183,11 @@ impl Diagnostic {
                 "byte_start": span.start, "byte_end": span.end, "line": line, "column": column,
             })
         };
-        let related = self.related.as_ref().map(|(span, message)| serde_json::json!({"message": message, "at": location(*span)}));
+        let related = self.related.as_deref().map(|(span, message)| serde_json::json!({"message": message, "at": location(*span)}));
         let fix = self.fix.as_ref().map(|fix| {
-            let edits: Vec<_> = fix.edits.iter().map(|(span, text)| serde_json::json!({"at": location(*span), "replacement": text})).collect();
-            serde_json::json!({"message": fix.message, "edits": edits})
+            let edits: Vec<_> =
+                fix.edits.iter().map(|(span, text)| serde_json::json!({"at": location(*span), "replacement": text})).collect();
+            serde_json::json!({"message": fix.message, "certain": fix.certain, "edits": edits})
         });
         serde_json::json!({
             "schema": DIAGNOSTIC_SCHEMA_VERSION,

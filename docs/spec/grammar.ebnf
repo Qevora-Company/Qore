@@ -2,10 +2,16 @@
 
    Newlines: a statement ends at ";", "}" or a line break. A binary operator,
    "(", "[", "{" or "?" continues an expression only on the same line, unless
-   inside "(" ")" or "[" "]". "." may start a line. *)
+   inside "(" ")" or "[" "]". "." may start a line. "impl", "test", "self" and
+   "Self" are ordinary names elsewhere. *)
 
 program     = { item } ;
-item        = [ "pub" ] ( function | struct | enum | const | module ) ;
+item        = [ "pub" ] ( function | struct | enum | const | module )
+            | impl | test ;
+impl        = "impl" IDENT [ type_params ] "{" { [ "pub" ] method } "}" ;
+method      = "fn" IDENT [ type_params ] "(" [ parameter { "," field } [ "," ] ] ")" [ "->" type ] block ;
+parameter   = field | [ "&" [ "mut" ] ] "self" ;
+test        = "test" STRING block ;
 type_params = "[" IDENT { "," IDENT } [ "," ] "]" ;
 type_args   = "[" type { "," type } [ "," ] "]" ;
 expr_path   = path [ "::" type_args [ "::" IDENT ] ] ;
@@ -24,6 +30,7 @@ statement   = ( "let" | "var" ) IDENT [ ":" type ] "=" expr end
             | "while" expr block
             | "loop" block
             | "for" IDENT "in" expr ( ".." | "..=" ) expr block
+            | "for" IDENT "in" expr block
             | "break" end
             | "continue" end
             | "return" [ expr ] end
@@ -44,8 +51,8 @@ shift       = sum { ( "<<" | ">>" ) sum } ;
 sum         = product { ( "+" | "-" ) product } ;
 product     = unary { ( "*" | "/" | "%" ) unary } ;
 unary       = ( "-" | "!" | "~" | "&" [ "mut" ] ) unary | postfix ;
-postfix     = primary { "." IDENT | "[" expr "]" | "?" } ;
-primary     = INT | FLOAT | STRING | "true" | "false"
+postfix     = primary { "." IDENT [ "(" [ expr { "," expr } [ "," ] ] ")" ] | "[" expr "]" | "?" } ;
+primary     = INT | FLOAT | STRING | TEMPLATE | "true" | "false"
             | path
             | expr_path "(" [ expr { "," expr } [ "," ] ] ")"
             | expr_path "{" [ IDENT ":" expr { "," IDENT ":" expr } [ "," ] ] "}"
@@ -65,4 +72,7 @@ INT         = digit { digit | "_" } | "0x" hex-digit { hex-digit | "_" }
             | "0b" ( "0" | "1" ) { "0" | "1" | "_" }
             | "0o" octal-digit { octal-digit | "_" } ;
 FLOAT       = INT "." INT [ exponent ] | INT exponent ;
-STRING      = '"' { character | "\" ( "n" | "t" | "r" | "0" | "\" | '"' ) } '"' ;
+STRING      = '"' { char } '"' ;
+TEMPLATE    = '"' { char | "{" expr [ ":" "." INT ] "}" } '"' ;  (* the code stays on one line *)
+char        = character | "{{" | "}}"
+            | "\" ( "n" | "t" | "r" | "0" | "\" | '"' | "x" hex-digit hex-digit ) ;

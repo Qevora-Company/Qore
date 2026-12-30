@@ -135,6 +135,8 @@ pub enum RuntimeFn {
     /// `(text, text)`.
     TextEqText,
     PrintText,
+    /// `() -> int`: which test to run, or -1.
+    TestIndex,
 }
 
 #[derive(Debug, Clone, Serialize)]

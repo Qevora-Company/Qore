@@ -177,17 +177,43 @@ pub enum ExprKind {
     Path(Path),
     Unary(UnOp, Box<Expr>),
     Binary(BinOp, Box<Expr>, Box<Expr>),
-    Call { callee: Path, type_args: Vec<TypeExpr>, args: Vec<Expr> },
+    Call {
+        callee: Path,
+        type_args: Vec<TypeExpr>,
+        args: Vec<Expr>,
+    },
     /// `target` is filled in when a generic method has been specialized.
-    Method { receiver: Box<Expr>, name: Ident, args: Vec<Expr>, target: Option<Path> },
-    Struct { path: Path, type_args: Vec<TypeExpr>, fields: Vec<(Ident, Expr)> },
+    Method {
+        receiver: Box<Expr>,
+        name: Ident,
+        args: Vec<Expr>,
+        target: Option<Path>,
+    },
+    Struct {
+        path: Path,
+        type_args: Vec<TypeExpr>,
+        fields: Vec<(Ident, Expr)>,
+    },
     Array(Vec<Expr>),
-    Repeat { value: Box<Expr>, len: Box<Expr> },
+    Repeat {
+        value: Box<Expr>,
+        len: Box<Expr>,
+    },
     Field(Box<Expr>, Ident),
     Index(Box<Expr>, Box<Expr>),
-    Borrow { mutable: bool, expr: Box<Expr> },
-    If { cond: Box<Expr>, then: Block, otherwise: Option<Box<Expr>> },
-    Match { scrutinee: Box<Expr>, arms: Vec<Arm> },
+    Borrow {
+        mutable: bool,
+        expr: Box<Expr>,
+    },
+    If {
+        cond: Box<Expr>,
+        then: Block,
+        otherwise: Option<Box<Expr>>,
+    },
+    Match {
+        scrutinee: Box<Expr>,
+        arms: Vec<Arm>,
+    },
     Block(Block),
     Try(Box<Expr>),
 }
@@ -196,7 +222,10 @@ pub enum ExprKind {
 pub enum TemplatePart {
     Text(String),
     /// `{value}` or `{value:.2}`, which prints a float with two decimals.
-    Value { expr: Expr, decimals: Option<u8> },
+    Value {
+        expr: Expr,
+        decimals: Option<u8>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize)]

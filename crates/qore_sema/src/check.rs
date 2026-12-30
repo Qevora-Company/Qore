@@ -650,12 +650,8 @@ impl<'a> Checker<'a> {
                 done(inner.ty.clone(), ExprKind::Unary(*op, Box::new(inner)))
             }
             ast::ExprKind::Binary(op, l, r) => self.binary(*op, l, r, span),
-            ast::ExprKind::Call { callee, type_args, args } => {
-                self.call(callee, type_args, args, expected, span)
-            }
-            ast::ExprKind::Method { receiver, name, args, target } => {
-                self.method(receiver, name, args, target.as_ref(), expected, span)
-            }
+            ast::ExprKind::Call { callee, type_args, args } => self.call(callee, type_args, args, expected, span),
+            ast::ExprKind::Method { receiver, name, args, target } => self.method(receiver, name, args, target.as_ref(), expected, span),
             ast::ExprKind::Struct { path, type_args, fields } => {
                 if !type_args.is_empty() {
                     return self.error("E0250", span, "a generic struct needs all or none of its type arguments");
@@ -743,11 +739,7 @@ impl<'a> Checker<'a> {
                 match &base.ty {
                     Type::Vec(elem) => {
                         let elem = (**elem).clone();
-                        self.with_owner(base, elem, |_, base, ty| Expr {
-                            ty,
-                            span,
-                            kind: ExprKind::Index(Box::new(base), Box::new(index)),
-                        })
+                        self.with_owner(base, elem, |_, base, ty| Expr { ty, span, kind: ExprKind::Index(Box::new(base), Box::new(index)) })
                     }
                     Type::Array(elem, _) => done((**elem).clone(), ExprKind::Index(Box::new(base.clone()), Box::new(index))),
                     Type::Error => done(Type::Error, ExprKind::Unit),
@@ -844,7 +836,8 @@ impl<'a> Checker<'a> {
     fn variant(&mut self, p: &ast::Path, expected: Option<&Type>) -> Option<(usize, usize)> {
         let (last, prefix) = p.segments.split_last()?;
         if let Some(id) = self.generic_enum(p) {
-            let Some(Type::Enum(instance)) = expected.filter(|t| self.instance(t).is_some_and(|(name, _)| *name == self.templates.enums[id].name))
+            let Some(Type::Enum(instance)) =
+                expected.filter(|t| self.instance(t).is_some_and(|(name, _)| *name == self.templates.enums[id].name))
             else {
                 return None;
             };
@@ -1188,8 +1181,7 @@ impl<'a> Checker<'a> {
                 None => {
                     let is_ref = matches!(place.kind, ExprKind::Local(id) if matches!(self.locals[id].kind, LocalKind::Ref { .. }));
                     if !is_ref {
-                        let (m, and) =
-                            if mutable { ("pass a mutable borrow: `&mut ..`", "&mut ") } else { ("pass a borrow: `&..`", "&") };
+                        let (m, and) = if mutable { ("pass a mutable borrow: `&mut ..`", "&mut ") } else { ("pass a borrow: `&..`", "&") };
                         let fix = format!("borrow it with `{}`", and.trim_end());
                         self.errors.push(Diagnostic::new("E0232", a.span, m).with_fix(fix, before(and)));
                     }

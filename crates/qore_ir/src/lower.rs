@@ -520,14 +520,7 @@ impl<'a> Builder<'a> {
 
     /// Read or point at `vector[index]`. The handle is loaded last, because
     /// computing the index may call code that replaces the vector.
-    fn vector_access(
-        &mut self,
-        vector: &hir::Expr,
-        index: &hir::Expr,
-        span: Span,
-        function: fn(Element) -> RuntimeFn,
-        ty: RegType,
-    ) -> Reg {
+    fn vector_access(&mut self, vector: &hir::Expr, index: &hir::Expr, span: Span, function: fn(Element) -> RuntimeFn, ty: RegType) -> Reg {
         let index = self.eval(index).unwrap_or(0);
         let site = self.location(span);
         let handle = self.eval(vector).unwrap_or(0);

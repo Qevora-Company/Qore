@@ -87,6 +87,7 @@ struct Runtime {
     text_eq: FuncId,
     text_eq_text: FuncId,
     print_text: FuncId,
+    test_index: FuncId,
 }
 
 fn signature(module: &ObjectModule, params: &[types::Type], ret: Option<types::Type>) -> Signature {
@@ -162,6 +163,7 @@ impl Backend for CraneliftBackend {
             text_eq: import("qore_text_eq", &[i, i], Some(i))?,
             text_eq_text: import("qore_text_eq_text", &[i, i], Some(i))?,
             print_text: import("qore_print_text", &[i, i], None)?,
+            test_index: import("qore_test_index", &[], Some(i))?,
         };
 
         let mut strings = Vec::new();
@@ -685,6 +687,7 @@ impl Translator<'_, '_> {
                     RuntimeFn::TextEq => self.runtime.text_eq,
                     RuntimeFn::TextEqText => self.runtime.text_eq_text,
                     RuntimeFn::PrintText => self.runtime.print_text,
+                    RuntimeFn::TestIndex => self.runtime.test_index,
                 };
                 let result = self.call(id, &args);
                 if let Some(dst) = dst {

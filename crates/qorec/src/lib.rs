@@ -9,12 +9,14 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 pub mod context;
+pub mod fix;
 pub mod lsp;
 pub mod omega;
 pub mod package;
 pub mod profile;
 pub mod proof;
 pub mod semantic;
+pub mod testing;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -197,8 +199,23 @@ fn parse_with(root: &Path, pass: &mut ParsePass) -> Result<Sources, Error> {
     }
 }
 
+/// Check a program together with its tests.
 pub fn check(root: &Path) -> Result<(qore_sema::hir::Program, SourceMap), Error> {
-    let Sources { map, items } = parse_program(root)?;
+    let mut sources = parse_program(root)?;
+    if testing::any(&sources.items) {
+        testing::add_main(&mut sources.items);
+    }
+    analyze(sources)
+}
+
+/// Check only what goes into the finished program.
+fn check_without_tests(root: &Path) -> Result<(qore_sema::hir::Program, SourceMap), Error> {
+    let mut sources = parse_program(root)?;
+    qore_syntax::ast::strip_tests(&mut sources.items);
+    analyze(sources)
+}
+
+fn analyze(Sources { map, items }: Sources) -> Result<(qore_sema::hir::Program, SourceMap), Error> {
     match qore_sema::analyze(&items) {
         Ok(program) => Ok((program, map)),
         Err(d) => Err(Error::Source(d, map)),
@@ -217,7 +234,7 @@ pub fn check_source(name: &str, text: &str) -> Result<(qore_sema::hir::Program, 
 }
 
 pub fn lower(root: &Path) -> Result<qore_ir::Module, Error> {
-    let (program, map) = check(root)?;
+    let (program, map) = check_without_tests(root)?;
     Ok(qore_ir::lower(&program, &map))
 }
 
@@ -294,7 +311,7 @@ fn linker() -> Result<std::ffi::OsString, Error> {
 
 /// Check an output path against every loaded source, including file modules.
 fn object_for_output(root: &Path, output: &Path) -> Result<Vec<u8>, Error> {
-    let (program, map) = check(root)?;
+    let (program, map) = check_without_tests(root)?;
     let destination = match output.canonicalize() {
         Ok(path) => Some(path),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -336,6 +353,11 @@ pub fn write_object(root: &Path, output: &Path) -> Result<(), Error> {
 pub fn build(root: &Path, output: &Path) -> Result<(), Error> {
     let object = object_for_output(root, output)?;
     let temp = output_temp(output)?;
+    publish(&link(&object, &temp)?, output)
+}
+
+/// Link an object file with the runtime. The executable is inside `temp`.
+fn link(object: &[u8], temp: &TempDir) -> Result<PathBuf, Error> {
     let object_path = temp.path().join(if cfg!(windows) { "program.obj" } else { "program.o" });
     let executable = temp.path().join(if cfg!(windows) { "program.exe" } else { "program" });
     let io = |e: std::io::Error| Error::Other(e.to_string());
@@ -357,7 +379,7 @@ pub fn build(root: &Path, output: &Path) -> Result<(), Error> {
         let runtime_path = temp.path().join("qore-runtime.o");
         std::fs::write(&runtime_path, RUNTIME_OBJECT).map_err(io)?;
         if link(&runtime_path).is_ok_and(|result| result.status.success()) {
-            return publish(&executable, output);
+            return Ok(executable);
         }
         // A different host distribution/linker may not accept the embedded
         // object. Retry from C source instead of requiring a cached ABI.
@@ -368,7 +390,7 @@ pub fn build(root: &Path, output: &Path) -> Result<(), Error> {
     if !result.status.success() {
         return Err(Error::Other(format!("linking failed:\n{}", String::from_utf8_lossy(&result.stderr))));
     }
-    publish(&executable, output)
+    Ok(executable)
 }
 
 /// `foo.qore` -> `foo` (`foo.exe` on Windows), in the current directory.

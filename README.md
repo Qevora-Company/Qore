@@ -12,8 +12,20 @@ Qore 0.1.0 is an early compiler: it builds small native programs through
 [Cranelift](https://cranelift.dev/). It is not production ready; exploratory comparisons are archived in the benchmark reports.
 
 ```qore
+struct Player { name: str, wins: int, games: int }
+
+impl Player {
+    fn rate(&self) -> float { 100.0 * float(self.wins) / float(self.games) }
+}
+
 fn main() {
-    print("Hello from Qore!")
+    var players: vec[Player] = [Player { name: "Ada", wins: 3, games: 4 }]
+    players.push(Player { name: "Grace", wins: 1, games: 2 })
+    for p in players { print("{p.name} won {p.rate():.1}%") }
+}
+
+test "half the games won" {
+    assert(Player { name: "Ada", wins: 1, games: 2 }.rate() == 50.0)
 }
 ```
 
@@ -39,7 +51,7 @@ cargo build --locked --release
 ./target/release/qorec examples/tour.qore -o tour && ./tour
 ```
 
-`qore build | run | check <file.qore>`; `qorec --help` lists the emit options.
+`qore build | run | check | test | fix <file.qore>`; `qorec --help` lists the emit options.
 Project directories now support [offline locked packages and a bundled standard library](docs/packages.md).
 For optional real-model CUDA integration via PyTorch/PEFT see [GPU backend](docs/gpu-backend.md).
 The native compiler needs no network or AI service. Native build and object output are
@@ -52,12 +64,30 @@ artifact from [Actions](https://github.com/Qevora-Company/Qore/actions).
 Rust is not required to run the packaged compiler, but a local C toolchain
 is still needed to link executables. They are CI artifacts, not stable releases.
 
+## Errors that repair themselves
+
+```text
+error[E0219]: cannot assign to immutable `count`
+  --> main.qore:14:5
+     |
+  14 |     count += 1
+     |     ^^^^^
+     = help: declare it with `var` to allow changes (`qore fix` can do this)
+```
+
+`qore fix main.qore` applies every suggestion the compiler is sure of, and
+`--guess` adds likely spellings of unknown names. With `--message-format json`,
+each error carries its exact edits, so an agent can apply them without asking a
+model. `qore test main.qore --affected-by Player` runs only the tests that reach
+the thing you changed. Try both on the [demo programs](examples/video/README.md).
+
 ## What works
 
-Functions, recursion, constants, `let`/`var`, checked arithmetic, `if`, `while`,
+Methods, text with values inside, lists of structs, generic functions that need
+no written types, built-in tests, functions, recursion, constants, `let`/`var`, checked arithmetic, `if`, `while`,
 `loop`, `for`, exhaustive `match`, structs, enums with payloads, fixed arrays,
 string literals, modules, `?` error propagation, move checking, `&`/`&mut`
-parameters, explicit generic functions, structs and enums with native monomorphization, and JSON diagnostics, AST, HIR, IR and a semantic call/type dependency graph.
+parameters, generic functions, structs and enums with native monomorphization, and JSON diagnostics, AST, HIR, IR and a semantic call/type dependency graph.
 
 The scoped heap preview supports typed growable vectors and mutable UTF-8
 text, automatic lexical cleanup and explicit cloning. Run
