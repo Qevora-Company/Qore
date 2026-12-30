@@ -15,8 +15,8 @@
 
 use crate::counted::{self, Counted, Fixed, Linear};
 use crate::cranelift::{constant_ints, mersenne_mask, width, Check, MAX_FRAME_BYTES};
-use crate::{slots, steady, RUNTIME_C};
-use qore_ir::{BinaryOp, Element, Function, Inst, Module, Reg, RegType, RuntimeFn, Scalar, Terminator, UnaryOp};
+use crate::{slots, steady};
+use qore_ir::{BinaryOp, Element, Function, Inst, Kind, Module, Reg, RegType, RuntimeFn, Scalar, Terminator, UnaryOp};
 use std::fmt::Write;
 
 /// Flags the generated code needs. Contracting `a * b + c` into one operation
@@ -172,8 +172,9 @@ fn string_literal(out: &mut String, s: &str) {
 
 /// Translate a module to C source, to be compiled with `C_FLAGS`.
 pub fn emit(ir: &Module) -> Result<String, String> {
-    let mut out = String::with_capacity(RUNTIME_C.len() + 64 * 1024);
-    out.push_str(RUNTIME_C);
+    let runtime = crate::runtime_c(ir);
+    let mut out = String::with_capacity(runtime.len() + 64 * 1024);
+    out.push_str(&runtime);
     out.push_str(PRELUDE);
     for (n, s) in ir.strings.iter().enumerate() {
         let _ = write!(out, "static const qore_str str{n} = {{{}, ", s.len());
@@ -960,6 +961,23 @@ impl<'a> FunctionWriter<'a> {
             RuntimeFn::TextEq => format!("{result}qore_text_eq({}, {});", heap(0), text(1)),
             RuntimeFn::TextEqText => format!("{result}qore_text_eq_text({}, {});", heap(0), heap(1)),
             RuntimeFn::TestIndex => format!("{result}qore_test_index();"),
+            RuntimeFn::Lib(f) => {
+                let f = f.get();
+                let mut parts = Vec::new();
+                for kind in &f.params {
+                    let n = parts.len();
+                    match kind {
+                        Kind::Int | Kind::Float | Kind::Bool => parts.push(values[n].clone()),
+                        Kind::Out => parts.push(heap(n)),
+                        Kind::Str => {
+                            parts.push(format!("(const void *)({})", values[n]));
+                            parts.push(values[n + 1].clone());
+                        }
+                    }
+                }
+                parts.push(text(parts.len()));
+                format!("{result}{}({});", f.symbol, parts.join(", "))
+            }
         };
         self.line(&line);
     }

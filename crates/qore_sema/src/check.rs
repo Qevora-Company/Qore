@@ -3,6 +3,7 @@
 use crate::consteval::{Consts, Value};
 use crate::hir::*;
 use crate::items::{self, Items, SymbolKind, RESERVED};
+use crate::library::{self, Lib};
 use crate::specialize::{Inferred, Instance};
 use qore_diag::{closest, Diagnostic, Span};
 use qore_syntax::ast::{self, BinOp, UnOp};
@@ -603,7 +604,7 @@ impl<'a> Checker<'a> {
                     | ExprKind::If { .. }
                     | ExprKind::Match { .. }
                     | ExprKind::Block(_)
-                    | ExprKind::Builtin(Builtin::VecNew | Builtin::TextNew | Builtin::Clone, _)
+                    | ExprKind::Builtin(Builtin::VecNew | Builtin::TextNew | Builtin::Clone | Builtin::Lib(_), _)
             )
         {
             return self.error("E0260", out.span, "heap values must be moved, constructed or returned as owned values");
@@ -1102,8 +1103,15 @@ impl<'a> Checker<'a> {
                     if let Some(id) = self.generic_enum(callee) {
                         return self.infer_variant(id, callee, args, expected, span);
                     }
-                    let d = Diagnostic::new("E0228", callee.span, format!("cannot find function `{}`", callee.text()));
-                    let d = d.did_you_mean(callee.span, self.similar_value(callee).as_deref());
+                    let name = callee.text();
+                    if let Some(f) = Lib::find(&name).filter(|_| !name.starts_with('_') && !name.starts_with("text::")) {
+                        return self.library(f, None, args, span);
+                    }
+                    let d = Diagnostic::new("E0228", callee.span, format!("cannot find function `{name}`"));
+                    let module = name.split_once("::").map(|(m, _)| format!("{m}::"));
+                    let names = library::public().map(|f| f.name).filter(|n| module.as_ref().is_some_and(|m| n.starts_with(m.as_str())));
+                    let similar = closest(&name, names).map(str::to_string).or_else(|| self.similar_value(callee));
+                    let d = d.did_you_mean(callee.span, similar.as_deref());
                     return self.report(d);
                 };
                 let fields = self.program.enums[id].variants[tag].fields.clone();
@@ -1210,6 +1218,7 @@ impl<'a> Checker<'a> {
     fn struct_lit(&mut self, path: &ast::Path, fields: &[(ast::Ident, ast::Expr)], expected: Option<&Type>, span: Span) -> Expr {
         let id = match self.items.resolve(&self.module, &path.segments) {
             Ok(Some(SymbolKind::Struct(id))) => id,
+            Ok(None) if path.text() == "json" => return self.json_literal(fields, span),
             Ok(_) => match self.generic_struct(path) {
                 Some(template) => match self.infer_struct(template, path, fields, expected, span) {
                     Ok(id) => id,

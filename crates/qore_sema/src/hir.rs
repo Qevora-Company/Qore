@@ -3,6 +3,7 @@
 //! Every value occupies a whole number of 8-byte words. Offsets and sizes here
 //! are in words.
 
+use crate::library::Lib;
 use qore_diag::Span;
 use qore_syntax::ast::{BinOp, UnOp};
 use serde::Serialize;
@@ -220,6 +221,8 @@ pub enum Builtin {
     Append,
     /// `(str or text, text)`.
     TextEq,
+    /// A library function. Its arguments match the declared parameters.
+    Lib(Lib),
 }
 
 #[derive(Debug, Clone, Serialize)]

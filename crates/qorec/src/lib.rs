@@ -1,6 +1,6 @@
 //! The compiler driver: load modules, check, lower, generate and link.
 
-use qore_codegen::{Backend, CraneliftBackend, RUNTIME_C};
+use qore_codegen::{Backend, CraneliftBackend};
 use qore_diag::{Diagnostic, SourceMap};
 use qore_syntax::ast::{Item, ItemKind};
 use std::collections::{HashMap, HashSet};
@@ -22,6 +22,8 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 // Empty on unsupported targets or if a host C compiler was unavailable.
 const RUNTIME_OBJECT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/qore-runtime.o"));
+/// The same with the library.
+const LIBRARY_OBJECT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/qore-library.o"));
 
 /// Stack needed to compile the most deeply nested program the parser accepts.
 pub const STACK_BYTES: usize = 32 << 20;
@@ -382,12 +384,12 @@ pub fn build_with(root: &Path, output: &Path, mode: Mode) -> Result<(), Error> {
         Mode::Quick => {
             let object = CraneliftBackend.emit_object(&module).map_err(Error::Other)?;
             let temp = output_temp(output)?;
-            publish(&link(&object, &temp)?, output)
+            publish(&link(&object, &module, &temp)?, output)
         }
         Mode::Release | Mode::Native => {
             let source = qore_codegen::c::emit(&module).map_err(Error::Other)?;
             let temp = output_temp(output)?;
-            publish(&compile_c(&source, &temp, mode)?, output)
+            publish(&compile_c(&source, &temp, mode, libraries(&module))?, output)
         }
     }
 }
@@ -397,8 +399,17 @@ pub fn c_source(root: &Path) -> Result<String, Error> {
     qore_codegen::c::emit(&lower(root)?).map_err(Error::Other)
 }
 
+/// System libraries that the program needs besides the C library.
+fn libraries(module: &qore_ir::Module) -> &'static [&'static str] {
+    if cfg!(windows) && qore_codegen::uses_library(module) {
+        &["-lws2_32"]
+    } else {
+        &[]
+    }
+}
+
 /// Compile generated C. The executable is inside `temp`.
-fn compile_c(source: &str, temp: &TempDir, mode: Mode) -> Result<PathBuf, Error> {
+fn compile_c(source: &str, temp: &TempDir, mode: Mode, libraries: &[&str]) -> Result<PathBuf, Error> {
     let path = temp.path().join("program.c");
     let executable = temp.path().join(if cfg!(windows) { "program.exe" } else { "program" });
     std::fs::write(&path, source).map_err(|e| Error::Other(e.to_string()))?;
@@ -421,6 +432,7 @@ fn compile_c(source: &str, temp: &TempDir, mode: Mode) -> Result<PathBuf, Error>
         .arg(&path)
         .arg("-o")
         .arg(&executable)
+        .args(libraries)
         .output()
         .map_err(|e| Error::Other(format!("cannot run `{}`: {e}", cc.to_string_lossy())))?;
     if !result.status.success() {
@@ -430,7 +442,7 @@ fn compile_c(source: &str, temp: &TempDir, mode: Mode) -> Result<PathBuf, Error>
 }
 
 /// Link an object file with the runtime. The executable is inside `temp`.
-fn link(object: &[u8], temp: &TempDir) -> Result<PathBuf, Error> {
+fn link(object: &[u8], module: &qore_ir::Module, temp: &TempDir) -> Result<PathBuf, Error> {
     let object_path = temp.path().join(if cfg!(windows) { "program.obj" } else { "program.o" });
     let executable = temp.path().join(if cfg!(windows) { "program.exe" } else { "program" });
     let io = |e: std::io::Error| Error::Other(e.to_string());
@@ -443,14 +455,16 @@ fn link(object: &[u8], temp: &TempDir) -> Result<PathBuf, Error> {
             .arg(runtime_path)
             .arg("-o")
             .arg(&executable)
+            .args(libraries(module))
             .output()
             .map_err(|e| Error::Other(format!("cannot run `{}`: {e}", cc.to_string_lossy())))
     };
+    let embedded = if qore_codegen::uses_library(module) { LIBRARY_OBJECT } else { RUNTIME_OBJECT };
     // Custom wrappers (for example sanitizers), cross targets and explicit
     // source mode must compile the C runtime with the requested toolchain.
-    if !RUNTIME_OBJECT.is_empty() && std::env::var_os("QORE_CC").is_none() && std::env::var_os("QORE_RUNTIME_SOURCE").is_none() {
+    if !embedded.is_empty() && std::env::var_os("QORE_CC").is_none() && std::env::var_os("QORE_RUNTIME_SOURCE").is_none() {
         let runtime_path = temp.path().join("qore-runtime.o");
-        std::fs::write(&runtime_path, RUNTIME_OBJECT).map_err(io)?;
+        std::fs::write(&runtime_path, embedded).map_err(io)?;
         if link(&runtime_path).is_ok_and(|result| result.status.success()) {
             return Ok(executable);
         }
@@ -458,7 +472,7 @@ fn link(object: &[u8], temp: &TempDir) -> Result<PathBuf, Error> {
         // object. Retry from C source instead of requiring a cached ABI.
     }
     let runtime_path = temp.path().join("qore_rt.c");
-    std::fs::write(&runtime_path, RUNTIME_C).map_err(io)?;
+    std::fs::write(&runtime_path, qore_codegen::runtime_c(module)).map_err(io)?;
     let result = link(&runtime_path)?;
     if !result.status.success() {
         return Err(Error::Other(format!("linking failed:\n{}", String::from_utf8_lossy(&result.stderr))));

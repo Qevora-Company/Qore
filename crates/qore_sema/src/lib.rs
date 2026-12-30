@@ -7,6 +7,7 @@ mod check;
 mod consteval;
 pub mod hir;
 mod items;
+pub mod library;
 mod moveck;
 mod specialize;
 

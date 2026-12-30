@@ -8,6 +8,7 @@ mod lower;
 
 pub use lower::lower;
 
+pub use qore_sema::library::{Kind, Lib};
 use serde::Serialize;
 
 pub const IR_SCHEMA_VERSION: u32 = 5;
@@ -138,6 +139,9 @@ pub enum RuntimeFn {
     /// `(text, text)`.
     TextEqText,
     PrintText,
+    /// A library function. A `str` parameter is two arguments: the `str` or
+    /// `text`, and 1 if it is a `text`. The last argument is the site.
+    Lib(Lib),
     /// `() -> int`: which test to run, or -1.
     TestIndex,
 }

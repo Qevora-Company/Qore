@@ -1,11 +1,12 @@
 //! Method calls, lists, and suggestions for misspelled names.
 
 use super::*;
+use crate::library::{self, Kind};
 
 /// Methods of the built-in types, for suggestions.
 const NUMBER: &[&str] = &["abs", "min", "max", "to_text"];
-const VEC: &[&str] = &["push", "pop", "get", "set", "len", "is_empty", "clear", "reserve", "capacity", "clone", "to_text"];
-const TEXT: &[&str] = &["append", "len", "is_empty", "clear", "reserve", "capacity", "clone", "to_text"];
+const VEC: &[&str] = &["push", "pop", "get", "set", "len", "is_empty", "clear", "reserve", "capacity", "clone", "to_text", "to_json"];
+const TEXT: &[&str] = &["append", "len", "is_empty", "clear", "reserve", "capacity", "clone", "to_text", "to_json"];
 
 /// Names that other languages use for Qore's types and functions.
 const FOREIGN_TYPES: &[(&str, &str)] = &[
@@ -229,15 +230,19 @@ impl Checker<'_> {
                 }
             }
         }
+        let is_text = matches!(receiver.ty, Type::Text | Type::Str);
+        if let Some(f) = Lib::find(&format!("text::{}", name.name)).filter(|_| is_text) {
+            return self.library(f, Some(receiver), args, span);
+        }
         let builtins = match &receiver.ty {
             Type::Vec(_) => VEC,
             Type::Text => TEXT,
-            Type::Str => &["len", "is_empty", "to_text"],
-            Type::Array(..) => &["len", "is_empty", "clone", "to_text"],
+            Type::Str => &["len", "is_empty", "to_text", "to_json"],
+            Type::Array(..) => &["len", "is_empty", "clone", "to_text", "to_json"],
             Type::Int => &["abs", "min", "max", "to_float", "to_text"],
             Type::Float => &["sqrt", "abs", "min", "max", "to_int", "to_text"],
             Type::Unit => &[][..],
-            _ => &["clone", "to_text"],
+            _ => &["clone", "to_text", "to_json"],
         };
         if builtins.contains(&name.name.as_str()) {
             let count = match name.name.as_str() {
@@ -258,7 +263,8 @@ impl Checker<'_> {
         let templates = self.templates;
         let prefix = owner.map(|(o, _)| format!("{o}::"));
         let own = templates.functions.iter().filter_map(|f| prefix.as_ref().and_then(|p| f.name.strip_prefix(p.as_str())));
-        self.report(d.did_you_mean(name.span, closest(&name.name, own.chain(builtins.iter().copied()))))
+        let library = library::public().filter_map(|f| f.name.strip_prefix("text::")).filter(|_| is_text);
+        self.report(d.did_you_mean(name.span, closest(&name.name, own.chain(builtins.iter().copied()).chain(library))))
     }
 
     fn builtin_method(&mut self, receiver: Expr, name: &str, args: &[ast::Expr], span: Span) -> Expr {
@@ -281,6 +287,7 @@ impl Checker<'_> {
                 let kind = ExprKind::Binary(BinOp::Eq, Box::new(len), Box::new(int(0, span)));
                 return Expr { ty: Type::Bool, span, kind };
             }
+            "to_json" => return self.json_of(receiver, span),
             "to_text" if receiver.ty != Type::Text => return self.text_of(receiver, span),
             "to_text" => Builtin::Clone,
             _ => return self.number_method(receiver, name, args, span),
@@ -314,6 +321,47 @@ impl Checker<'_> {
         let cond = Box::new(Expr { ty: Type::Bool, span, kind: cond });
         let then = Block { stmts: Vec::new(), tail: Some(Box::new(then)), ty: ty.clone() };
         block(stmts, Expr { ty, span, kind: ExprKind::If { cond, then, otherwise: Some(Box::new(a)) } })
+    }
+
+    /// Call a library function. A method call passes its receiver separately.
+    pub(super) fn library(&mut self, f: Lib, receiver: Option<Expr>, args: &[ast::Expr], span: Span) -> Expr {
+        let def = f.get();
+        let implied = usize::from(receiver.is_some());
+        if def.params.len() != args.len() + implied {
+            let name = def.name.trim_start_matches("text::");
+            let m = format!("`{name}` takes {} argument(s), found {}", def.params.len() - implied, args.len());
+            return self.report(Diagnostic::new("E0229", span, m).with_note(format!("declared as `{}`", def.signature)));
+        }
+        let mut stmts = Vec::new();
+        let mut out = Vec::new();
+        out.extend(receiver.map(|r| self.hold(r, &mut stmts)));
+        for (arg, kind) in args.iter().zip(&def.params[implied..]) {
+            let expected = match kind {
+                Kind::Int => Type::Int,
+                Kind::Float => Type::Float,
+                Kind::Bool => Type::Bool,
+                Kind::Str | Kind::Out => Type::Str,
+            };
+            // Without a hint a text literal stays a constant.
+            let value = self.expr(arg, Some(&expected).filter(|t| **t != Type::Str));
+            if *kind == Kind::Str {
+                if !matches!(value.ty, Type::Str | Type::Text | Type::Error | Type::Never) {
+                    let m = format!("expected `str` or `text`, found `{}`", self.name(&value.ty));
+                    let (before, after) = (Span { end: value.span.start, ..value.span }, Span { start: value.span.end, ..value.span });
+                    let fix = vec![(before, "\"{".into()), (after, "}\"".into())];
+                    self.report(Diagnostic::new("E0210", value.span, m).with_fix("put it in a string", fix));
+                }
+            } else {
+                self.expect_type(&expected, &value.ty, value.span);
+            }
+            out.push(self.hold(value, &mut stmts));
+        }
+        let call = Expr { ty: def.ret.clone(), span, kind: ExprKind::Builtin(Builtin::Lib(f), out) };
+        if stmts.is_empty() {
+            call
+        } else {
+            block(stmts, call)
+        }
     }
 
     // ----- suggestions -----

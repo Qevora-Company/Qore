@@ -29,6 +29,24 @@ pub fn slot_promotion_stats(function: &qore_ir::Function) -> SlotPromotionStats 
 /// C source of the runtime that must be linked with every object file.
 pub const RUNTIME_C: &str = include_str!("../runtime/qore_rt.c");
 
+/// C source of the library, which needs `RUNTIME_C` before it.
+const LIBRARY_C: [&str; 2] = [include_str!("../runtime/qore_lib.c"), include_str!("../runtime/qore_web.c")];
+
+/// Whether the program calls the library.
+pub fn uses_library(ir: &qore_ir::Module) -> bool {
+    let insts = || ir.functions.iter().flat_map(|f| &f.blocks).flat_map(|b| &b.insts);
+    insts().any(|i| matches!(i, qore_ir::Inst::Runtime { function: qore_ir::RuntimeFn::Lib(_), .. }))
+}
+
+/// C source of everything that the program needs at run time.
+pub fn runtime_c(ir: &qore_ir::Module) -> String {
+    if uses_library(ir) {
+        [RUNTIME_C, LIBRARY_C[0], LIBRARY_C[1]].concat()
+    } else {
+        RUNTIME_C.to_string()
+    }
+}
+
 pub trait Backend {
     /// Emit a relocatable object file for the host target.
     fn emit_object(&self, module: &qore_ir::Module) -> Result<Vec<u8>, String>;

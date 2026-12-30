@@ -172,7 +172,13 @@ static void print_notes(void) {
     }
 }
 
+/* Last words of a part of the runtime that others are waiting for. */
+static void (*qore_on_fail)(void);
+
 static void fail(const char *message, size_t len, const qore_str *at) {
+    void (*last)(void) = qore_on_fail;
+    qore_on_fail = 0;
+    if (last) last();
     fflush(stdout);
     fputs("qore panic: ", stderr);
     fwrite(message, 1, len, stderr);

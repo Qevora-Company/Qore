@@ -23,6 +23,7 @@ fn keeps(function: RuntimeFn, position: usize) -> bool {
         | RuntimeFn::PanicText
         | RuntimeFn::Note(_) => true,
         RuntimeFn::TextAppendText => position == 1,
+        RuntimeFn::Lib(f) => !f.appends(),
         _ => false,
     }
 }
