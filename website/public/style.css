@@ -104,7 +104,7 @@ header nav a:hover{color:var(--red)}
 
 .pick{display:flex;flex-wrap:wrap;gap:8px}
 .pick button{min-height:44px;padding:8px 18px;font:600 16px/1.2 var(--head);background:var(--fog);clip-path:var(--cut);text-align:left}
-.pick button:hover{background:#dde1e7}.pick [aria-pressed=true]{background:var(--ink);color:#fff}
+.pick button:hover:not([aria-pressed=true]){background:#dde1e7}.pick [aria-pressed=true]{background:var(--ink);color:#fff}
 .pick button:focus-visible{outline-offset:-5px}
 #bars{display:grid;gap:10px}
 .row{display:grid;grid-template-columns:minmax(0,230px) minmax(0,1fr);gap:20px;align-items:center}
@@ -120,8 +120,9 @@ header nav a:hover{color:var(--red)}
 .now h2{font-size:clamp(26px,2.6vw,36px);padding-bottom:18px;border-bottom:4px solid var(--red)}.now div+div h2{border-color:var(--steel)}
 .now ul{list-style:none;margin:0;padding:0}.now li{padding:13px 0;border-bottom:1px solid #dfe3e8}
 
-.cmd{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;background:var(--plate);clip-path:var(--cut2);padding:24px}
-.cmd pre{font-size:15px;line-height:1.8;padding-left:8px}
+.studio{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);gap:clamp(28px,5vw,80px);align-items:center}
+.studio>div{display:grid;gap:22px}.studio>div>p{font-size:19px;color:#d5d9df}.studio>div>.fine{font-size:15px;color:#a3abb7}
+.peek{display:block;clip-path:var(--cut2)}.peek img{display:block;width:100%;height:auto;transition:transform .5s cubic-bezier(.2,.8,.2,1)}.peek:hover img{transform:scale(1.03)}
 .veyra{background:#23262d;color:#fff;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:clamp(28px,6vw,88px);justify-content:center}
 .veyra>*{margin:0;width:auto;max-width:none}.veyra>svg{width:clamp(110px,18vw,220px)}
 .veyra div{display:grid;gap:18px;justify-items:start;font-size:19px}
@@ -146,7 +147,7 @@ footer nav{display:flex;flex-wrap:wrap;gap:4px 28px}footer nav a{min-height:44px
  .sheet{--pad:44px;font-size:16px;--lh:24px}.sheet pre span.l:before{width:30px;font-size:12px}
  #before{min-height:0;font-size:13px}#before .l{padding-left:46px}#before .l:before{width:32px}
  .row,.axis{grid-template-columns:minmax(0,1fr);gap:6px}.axis b{grid-column:1}.row{margin-bottom:8px}
- .cmd{grid-template-columns:minmax(0,1fr);gap:16px}.cmd pre{font-size:13px}
+ .studio{grid-template-columns:minmax(0,1fr)}
  .veyra{grid-template-columns:minmax(0,1fr)}
 }
 @media(prefers-reduced-motion:reduce){*,:before,:after{transition:none!important;animation:none!important}}

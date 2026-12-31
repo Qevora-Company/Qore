@@ -27,9 +27,9 @@
 <header>
   <a class="brand" href="/" aria-label="Qore, home page"><svg><use href="#i-q"/></svg><svg class="word"><use href="#i-word"/></svg></a>
   <nav aria-label="Main">
-    <a href="/start" aria-current="page">Learn</a><a href="/#play">Playground</a><a class="more" href="/#speed">Speed</a>
+    <a href="/start" aria-current="page">Learn</a><a href="/#play">Playground</a><a class="more" href="/#speed">Speed</a><a href="/download">Download</a>
     <a class="ext more" href="https://qevora-veyra.boykamel8989.workers.dev/chat">Veyra<svg><use href="#i-out"/></svg></a>
-    <a class="ext" href="https://github.com/Qevora-Company/Qore">GitHub<svg><use href="#i-out"/></svg></a>
+    <a class="ext more" href="https://github.com/Qevora-Company/Qore">GitHub<svg><use href="#i-out"/></svg></a>
   </nav>
 </header>
 
@@ -48,34 +48,38 @@
   <div class="chapters">
 <section class="chapter" id="compiler"><h2>Get a C compiler</h2>
 <p>Qore turns your program into machine code, then asks a C compiler to put the finished file together. You need one on your computer. Which computer do you have?</p>
-<div class="pick os" role="group" aria-label="Your computer"><button data-pick="linux" aria-pressed="true">Linux</button><button data-pick="windows" aria-pressed="false">Windows</button></div>
+<div class="pick os" role="group" aria-label="Your computer"><button data-pick="windows" aria-pressed="true">Windows</button><button data-pick="mac" aria-pressed="false">Mac</button><button data-pick="linux" aria-pressed="false">Linux</button></div>
 <div class="tape" data-os="linux"><pre tabindex="0"><span class="cmd1">sudo apt install build-essential curl</span></pre><button class="btn dim">Copy</button></div>
 <p class="fine" data-os="linux">That is for Ubuntu and Debian. On Fedora it is <code>sudo dnf install gcc curl</code>.</p>
-<div class="tape win" data-os="windows"><pre tabindex="0"><span class="cmd1">winget install BrechtSanders.WinLibs.POSIX.UCRT</span></pre><button class="btn dim">Copy</button></div>
-<p class="fine" data-os="windows">Type this in PowerShell, then close it and open a new one, so that Windows finds the compiler.</p>
-<p class="fine">Qore is tested on 64-bit Intel and AMD computers with Linux or Windows. Nobody has tested it on a Mac yet.</p>
+<div class="tape" data-os="mac"><pre tabindex="0"><span class="cmd1">xcode-select --install</span></pre><button class="btn dim">Copy</button></div>
+<p class="fine" data-os="mac">Type this in Terminal, and press Install in the window that opens. It also brings Git.</p>
+<p data-os="windows">On Windows there is nothing to do here. The setup in the next step brings its own compiler, and Git too.</p>
 </section>
 <section class="chapter" id="install"><h2>Install Qore</h2>
-<p>Download Qore, unpack it into your home folder, and tell your terminal where it is.</p>
-<div class="pick os" role="group" aria-label="Your computer"><button data-pick="linux" aria-pressed="true">Linux</button><button data-pick="windows" aria-pressed="false">Windows</button></div>
-<div class="tape" data-os="linux"><pre tabindex="0"><span class="cmd1">curl -LO https://github.com/Qevora-Company/Qore/releases/latest/download/qore-linux-x64.tar.gz</span>
+<p>You get the language and Qore Studio, its editor, together. <a href="/download">Look inside Studio</a> if you want to see it first.</p>
+<div class="pick os" role="group" aria-label="Your computer"><button data-pick="windows" aria-pressed="true">Windows</button><button data-pick="mac" aria-pressed="false">Mac</button><button data-pick="linux" aria-pressed="false">Linux</button></div>
+<div data-os="windows"><a class="btn red" href="https://qore-download.boykamel8989.workers.dev/get/qore-setup.exe">Download for Windows</a></div>
+<p data-os="windows">Open the file. Windows warns you, because the setup is new and not signed yet: choose “More info”, then “Run anyway”. Pick a folder, and wait until it is done.</p>
+<div class="tape" data-os="mac"><pre tabindex="0"><span class="cmd1">curl -LO https://qore-download.boykamel8989.workers.dev/get/qore-macos-arm64.tar.gz</span>
+<span class="cmd1">tar -xzf qore-macos-arm64.tar.gz -C ~</span>
+<span class="cmd1">xattr -dr com.apple.quarantine ~/qore</span>
+<span class="cmd1">echo 'export PATH="$HOME/qore:$PATH"' &gt;&gt; ~/.zshrc</span></pre><button class="btn dim">Copy</button></div>
+<p class="fine" data-os="mac">On a Mac with an Intel chip, write <code>x64</code> instead of <code>arm64</code>. The third line tells macOS that you trust these files, because Apple has not checked them.</p>
+<div class="tape" data-os="linux"><pre tabindex="0"><span class="cmd1">curl -LO https://qore-download.boykamel8989.workers.dev/get/qore-linux-x64.tar.gz</span>
 <span class="cmd1">tar -xzf qore-linux-x64.tar.gz -C ~</span>
 <span class="cmd1">echo 'export PATH="$HOME/qore:$PATH"' &gt;&gt; ~/.bashrc</span></pre><button class="btn dim">Copy</button></div>
-<div class="tape win" data-os="windows"><pre tabindex="0"><span class="cmd1">curl.exe -LO https://github.com/Qevora-Company/Qore/releases/latest/download/qore-windows-x64.zip</span>
-<span class="cmd1">Expand-Archive qore-windows-x64.zip $HOME -Force</span>
-<span class="cmd1">[Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path", "User") + ";$HOME\qore", "User")</span></pre><button class="btn dim">Copy</button></div>
-<p>Then open a new terminal, so that it notices the change. To update Qore later, repeat the first two commands.</p>
-<p class="fine" data-os="linux">The download needs Ubuntu 24.04, Debian 13 or something as new (glibc 2.39). On an older Linux, build Qore yourself.</p>
-<details><summary>Build it yourself instead</summary><p>With <a href="https://rustup.rs">Rust</a> installed, one command downloads Qore’s source code and builds it. This took a minute and a half on our four-core test computer.</p>
+<p>Then open a new terminal, so that it notices the change. If you like Studio better than a terminal, start it <span data-os="windows">from the Start menu</span><span data-os="linux mac">with <code>qore-studio</code></span>.</p>
+<p class="fine" data-os="linux">The download needs Ubuntu 24.04, Debian 13 or something as new (glibc 2.39), on an Intel or AMD computer. On an older Linux, build Qore yourself.</p>
+<details><summary>Build it yourself instead</summary><p>With <a href="https://rustup.rs">Rust</a> installed, one command downloads Qore’s source code and builds it. You get the <code>qore</code> command without Studio.</p>
 <div class="tape"><pre tabindex="0"><span class="cmd1">cargo install --locked --git https://github.com/Qevora-Company/Qore qore</span></pre><button class="btn dim">Copy</button></div></details>
-<p class="fine">All files and their checksums are on the <a href="https://github.com/Qevora-Company/Qore/releases/latest">release page</a>.</p>
+<p class="fine">All files and their checksums are on the <a href="/download#files">download page</a>.</p>
 </section>
 <section class="chapter" id="check"><h2>See if it works</h2>
 <p>Ask Qore for its version. If you get a number back, you are ready.</p>
 <div class="tape"><pre tabindex="0"><span class="cmd1">qore --version</span>
-qore 1.0.0</pre><button class="btn dim">Copy</button></div>
-<details><summary>It says the command was not found</summary><p>Open a new terminal first. If that does not help, your terminal is not looking in the <code>qore</code> folder in your home folder. Repeat the last command of the step before. If you use another shell than bash, put that line into its own settings file, such as <code>~/.zshrc</code>.</p></details>
-<details><summary>It says “no C toolchain found”</summary><p>Qore runs, but it cannot find the C compiler from the first step. Install it, open a new terminal and try again.</p></details>
+qore 1.0.1</pre><button class="btn dim">Copy</button></div>
+<details><summary>It says the command was not found</summary><p>Open a new terminal first. If that does not help, your terminal is not looking in the <code>qore</code> folder in your home folder. On a Mac or Linux, repeat the last command of the step before. If you use another shell, put that line into its own settings file. On Windows, run the setup again.</p></details>
+<details><summary>It says “no C toolchain found”</summary><p>Qore runs, but it cannot find the C compiler from the first step. On a Mac or Linux, install it, open a new terminal and try again. On Windows, run the setup again.</p></details>
 </section>
 <section class="chapter" id="hello"><h2>Make your first project</h2>
 <p>A project is a folder. <code>qore new</code> fills it with everything you need, and <code>qore run</code> builds and starts it.</p>
@@ -232,16 +236,16 @@ Website running on http://localhost:8080</pre><button class="btn dim">Copy</butt
 </section>
 <section class="chapter" id="ship"><h2>Build it and share it</h2>
 <p><code>qore build --release</code> makes the fastest version of your program, as one small file. Whoever gets it needs neither Qore nor a C compiler.</p>
-<div class="tape" data-os="linux"><pre tabindex="0"><span class="cmd1">qore build hello --release</span>
+<div class="tape" data-os="linux mac"><pre tabindex="0"><span class="cmd1">qore build hello --release</span>
 hello/build/hello
 <span class="cmd1">./hello/build/hello</span>
 Hello from Qore!</pre><button class="btn dim">Copy</button></div>
 <div class="tape win" data-os="windows"><pre tabindex="0"><span class="cmd1">qore build hello --release</span>
 <span class="cmd1">.\hello\build\hello.exe</span>
 Hello from Qore!</pre><button class="btn dim">Copy</button></div>
-<p>A program made on Linux runs on a Linux of the same age or newer, and one made on Windows runs on Windows. A website also needs its <code>pages</code> and <code>public</code> folders beside it.</p>
+<p>A program made on Linux runs on a Linux of the same age or newer. One made on Windows runs on Windows, and one made on a Mac runs on a Mac. A website also needs its <code>pages</code> and <code>public</code> folders beside it.</p>
 <h3>Before you put a website online</h3>
-<ul class="list"><li>Start it with <code>HOST=0.0.0.0</code> set, or only your own computer can open it.</li><li>Put Caddy or nginx in front of it for HTTPS, which Qore does not do itself.</li><li>Remember that Qore 1.0 is new and has not been used in production yet.</li></ul>
+<ul class="list"><li>Start it with <code>HOST=0.0.0.0</code> set, or only your own computer can open it.</li><li>Put Caddy or nginx in front of it for HTTPS, which Qore’s web server does not do itself.</li><li>Remember that Qore is new and has not been used in production yet.</li></ul>
 </section>
   </div>
 </div>

@@ -55,12 +55,12 @@ $("steps").addEventListener("click", (e) => { if (!wide.matches && e.target.clos
 addEventListener("click", (e) => { if (!wide.matches && !e.target.closest("#steps")) $("steps").open = false; });
 new IntersectionObserver(([e], me) => { if (e.isIntersecting) { e.target.classList.add("in"); me.disconnect(); } }, { threshold: 0.35 }).observe(document.querySelector(".whole"));
 
-// ---- Linux or Windows ----
+// ---- Windows, Mac or Linux ----
 function system(name) {
   for (const b of all("[data-pick]")) b.setAttribute("aria-pressed", b.dataset.pick === name);
-  for (const part of all("[data-os]")) part.hidden = part.dataset.os !== name;
+  for (const part of all("[data-os]")) part.hidden = !part.dataset.os.split(" ").includes(name);
 }
-system(/Windows/.test(navigator.userAgent) ? "windows" : "linux");
+system(/Mac OS X/.test(navigator.userAgent) ? "mac" : /Linux|X11/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent) ? "linux" : "windows");
 for (const b of all("[data-pick]")) {
   b.addEventListener("click", () => {
     // What is above may change its height; the button must stay under the finger.

@@ -32,6 +32,15 @@ fn programs_print_what_native_programs_print() {
         }
         let mut out = Vec::new();
         let result = run_json(&text, &mut out);
+        // Tasks, and what asks the computer itself, cannot run in the page.
+        if path.ends_with("tasks.qore") || path.ends_with("system.qore") {
+            assert!(
+                result["panic"].as_str().is_some_and(|p| p.contains("only in a program on your own computer")),
+                "{}: {result}",
+                path.display()
+            );
+            continue;
+        }
         assert!(result["errors"].as_array().is_some_and(Vec::is_empty) && result["panic"].is_null(), "{}: {result}", path.display());
         assert_eq!(String::from_utf8_lossy(&out), read(&expected).replace("\r\n", "\n"), "{}", path.display());
         ran += 1;

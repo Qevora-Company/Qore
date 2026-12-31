@@ -172,7 +172,6 @@ $("share").addEventListener("click", (e) => {
   const packed = btoa(String.fromCharCode(...new TextEncoder().encode(editor.text))).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
   copied(e.currentTarget, `${location.origin}${location.pathname}#code=${packed}`);
 });
-$("copy").addEventListener("click", (e) => copied(e.currentTarget, $("cmd").textContent));
 
 const tabs = [...document.querySelectorAll("[data-example]")];
 const example = async (name) => {

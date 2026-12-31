@@ -512,6 +512,10 @@ impl<'a, O: Output> Machine<'a, O> {
             RuntimeFn::TextEq => u64::from(self.heap(a[0]).bytes == str(1)),
             RuntimeFn::TextEqText => u64::from(self.heap(a[0]).bytes == self.heap(a[1]).bytes),
             RuntimeFn::TestIndex => -1i64 as u64,
+            // The page has one thread.
+            RuntimeFn::TaskNew => 0,
+            RuntimeFn::TaskStart(_) => return self.fail("tasks work only in a program on your own computer", site(1)),
+            RuntimeFn::TaskWait | RuntimeFn::TaskFree | RuntimeFn::TaskDone => unreachable!("no task starts in the page"),
             RuntimeFn::Lib(_) => 0, // see `library`
         })
     }

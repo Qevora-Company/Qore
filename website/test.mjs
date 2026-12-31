@@ -68,7 +68,7 @@ assert.equal(visit("POST", "/sign", "name=%3Cb%3EAl").answer.status, 303);
 assert.match(visit("GET", "/").answer.body, /<li>&lt;b&gt;Al<\/li>/);
 assert.deepEqual([visit("GET", "/nothing").answer.status, visit("GET", "/sign").answer.status], [404, 405]);
 
-const pages = Object.fromEntries(["index", "start"].map((name) => [name === "index" ? "/" : "/" + name, readFileSync(file(name + ".html"), "utf8")]));
+const pages = Object.fromEntries(["index", "start", "download"].map((name) => [name === "index" ? "/" : "/" + name, readFileSync(file(name + ".html"), "utf8")]));
 const ids = (html) => new Set([...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]));
 for (const [at, html] of Object.entries(pages)) {
   for (const [, link] of html.matchAll(/ (?:href|src)="([#/][^"]*)"/g)) {

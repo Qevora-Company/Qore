@@ -26,9 +26,9 @@
 <header>
   <a class="brand" href="#top" aria-label="Qore, top of the page"><svg><use href="#i-q"/></svg><svg class="word"><use href="#i-word"/></svg></a>
   <nav aria-label="Main">
-    <a href="/start">Learn</a><a href="#play">Playground</a><a class="more" href="#fix">Errors</a><a class="more" href="#speed">Speed</a><a class="more" href="#get">Get Qore</a>
-    <a class="ext" href="https://qevora-veyra.boykamel8989.workers.dev/chat">Veyra<svg><use href="#i-out"/></svg></a>
-    <a class="ext" href="https://github.com/Qevora-Company/Qore">GitHub<svg><use href="#i-out"/></svg></a>
+    <a href="/start">Learn</a><a href="#play">Playground</a><a class="more" href="#fix">Errors</a><a class="more" href="#speed">Speed</a><a href="/download">Download</a>
+    <a class="ext more" href="https://qevora-veyra.boykamel8989.workers.dev/chat">Veyra<svg><use href="#i-out"/></svg></a>
+    <a class="ext more" href="https://github.com/Qevora-Company/Qore">GitHub<svg><use href="#i-out"/></svg></a>
   </nav>
 </header>
 
@@ -117,18 +117,17 @@ ret                      <b>prints 144</b></pre>
 </section>
 
 <section class="band now">
-  <div><h2>What 1.0 can do</h2><ul>
-    <li>Structs, enums, methods and complete <code>match</code></li><li>Text with values inside: <code>"{p.name} won {p.wins}"</code></li><li>Growing lists, and generic functions that need no written types</li><li>Memory freed on its own, with no garbage collector</li><li>Tests written beside the code they test</li><li>A web server with routes, forms, JSON and WebSockets</li><li>A small store for data, and errors as JSON for editors and AI agents</li></ul></div>
+  <div><h2>What 1.0.1 can do</h2><ul>
+    <li>Structs, enums, methods and complete <code>match</code></li><li>Text with values inside: <code>"{p.name} won {p.wins}"</code></li><li>Growing lists, and generic functions that need no written types</li><li>Memory freed on its own, with no garbage collector</li><li>Small functions passed along as values, and tasks that work side by side</li><li>Tests written beside the code they test</li><li>A web server with routes, forms, JSON and WebSockets</li><li>A small store for data, requests to other websites over HTTPS, and errors as JSON for editors and AI agents</li></ul></div>
   <div><h2>What is still missing</h2><ul>
-    <li>Lists and text inside structs or other lists</li><li>Closures and traits</li><li>Threads and async work</li><li>HTTPS and database drivers</li><li>Calling C or Rust, and an online package registry</li><li>Testing on macOS</li></ul></div>
+    <li>Lists and text inside structs or other lists</li><li>Traits, and channels between tasks</li><li>HTTPS in the web server, and database drivers</li><li>Calling C or Rust, and an online package registry</li><li>Signed downloads for Windows and Mac</li></ul></div>
 </section>
 
 <section id="get" class="band black">
-  <div class="head"><h2>Get Qore</h2><p>It runs on Linux and Windows. You also need a C compiler, and the guide shows how to get one.</p></div>
-  <div class="acts"><a class="btn red" href="https://github.com/Qevora-Company/Qore/releases/latest/download/qore-linux-x64.tar.gz">Download for Linux</a><a class="btn red" href="https://github.com/Qevora-Company/Qore/releases/latest/download/qore-windows-x64.zip">Download for Windows</a><a class="btn white" href="/start#install">How to install it</a></div>
-  <div class="cmd"><pre id="cmd" tabindex="0">qore new hello --program
-qore run hello</pre><button class="btn dim" id="copy">Copy</button></div>
-  <p class="fine">For 64-bit Intel and AMD computers. The Linux download needs Ubuntu 24.04, Debian 13 or something as new. <a href="https://github.com/Qevora-Company/Qore/releases/latest">Release notes and checksums</a>, <a href="https://github.com/Qevora-Company/Qore">source code</a> and <a href="https://github.com/Qevora-Company/Qore/blob/main/docs/spec/language.md">language guide</a>.</p>
+  <div class="studio">
+    <div><h2>Get it with Qore Studio</h2><p>Studio is the editor made for Qore. It shows your website while you write it, finds mistakes and repairs the common ones.</p><div class="acts"><a class="btn red" href="/download">Look inside and download</a><a class="btn dim" href="/start">Learn Qore</a></div><p class="fine">Free and open source, for Windows, Mac and Linux. Read the <a href="https://github.com/Qevora-Company/Qore">source code</a> or the <a href="https://github.com/Qevora-Company/Qore/blob/main/docs/spec/language.md">language guide</a>.</p></div>
+    <a class="peek" href="/download" aria-label="Look inside Qore Studio"><img src="/shots/site.webp" width="2000" height="1176" alt="Qore Studio with the code of a website beside the running website" loading="lazy" decoding="async"></a>
+  </div>
 </section>
 
 <section class="band veyra">

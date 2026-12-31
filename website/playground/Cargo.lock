@@ -25,7 +25,7 @@ dependencies = [
 
 [[package]]
 name = "qore_diag"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -33,7 +33,7 @@ dependencies = [
 
 [[package]]
 name = "qore_ir"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "qore_diag",
  "qore_sema",
@@ -53,7 +53,7 @@ dependencies = [
 
 [[package]]
 name = "qore_sema"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "qore_diag",
  "qore_syntax",
@@ -62,7 +62,7 @@ dependencies = [
 
 [[package]]
 name = "qore_syntax"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "qore_diag",
  "serde",
