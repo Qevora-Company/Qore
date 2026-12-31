@@ -56,21 +56,25 @@
 <p class="fine">Qore is tested on 64-bit Intel and AMD computers with Linux or Windows. Nobody has tested it on a Mac yet.</p>
 </section>
 <section class="chapter" id="install"><h2>Install Qore</h2>
-<p>One command downloads Qore’s source code and builds it. For that you need Rust, the language Qore is written in.</p>
+<p>Download Qore, unpack it into your home folder, and tell your terminal where it is.</p>
 <div class="pick os" role="group" aria-label="Your computer"><button data-pick="linux" aria-pressed="true">Linux</button><button data-pick="windows" aria-pressed="false">Windows</button></div>
-<h3>First, Rust</h3>
-<div class="tape" data-os="linux"><pre tabindex="0"><span class="cmd1">curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh</span></pre><button class="btn dim">Copy</button></div>
-<p class="fine" data-os="linux">Press Enter when it asks, then open a new terminal. If you already have Rust, run <code>rustup update</code>.</p>
-<p data-os="windows">Download and open the installer from <a href="https://rustup.rs">rustup.rs</a>. If it offers to install the Visual Studio C++ tools, say yes. Then open a new PowerShell.</p>
-<h3>Then, Qore</h3>
-<div class="tape"><pre tabindex="0"><span class="cmd1">cargo install --locked --git https://github.com/Qevora-Company/Qore qore</span></pre><button class="btn dim">Copy</button></div>
-<p class="fine">This took a minute and a half on our four-core test computer. Run it again whenever you want the newest version.</p>
+<div class="tape" data-os="linux"><pre tabindex="0"><span class="cmd1">curl -LO https://github.com/Qevora-Company/Qore/releases/latest/download/qore-linux-x64.tar.gz</span>
+<span class="cmd1">tar -xzf qore-linux-x64.tar.gz -C ~</span>
+<span class="cmd1">echo 'export PATH="$HOME/qore:$PATH"' &gt;&gt; ~/.bashrc</span></pre><button class="btn dim">Copy</button></div>
+<div class="tape win" data-os="windows"><pre tabindex="0"><span class="cmd1">curl.exe -LO https://github.com/Qevora-Company/Qore/releases/latest/download/qore-windows-x64.zip</span>
+<span class="cmd1">Expand-Archive qore-windows-x64.zip $HOME -Force</span>
+<span class="cmd1">[Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path", "User") + ";$HOME\qore", "User")</span></pre><button class="btn dim">Copy</button></div>
+<p>Then open a new terminal, so that it notices the change. To update Qore later, repeat the first two commands.</p>
+<p class="fine" data-os="linux">The download needs Ubuntu 24.04, Debian 13 or something as new (glibc 2.39). On an older Linux, build Qore yourself.</p>
+<details><summary>Build it yourself instead</summary><p>With <a href="https://rustup.rs">Rust</a> installed, one command downloads Qore’s source code and builds it. This took a minute and a half on our four-core test computer.</p>
+<div class="tape"><pre tabindex="0"><span class="cmd1">cargo install --locked --git https://github.com/Qevora-Company/Qore qore</span></pre><button class="btn dim">Copy</button></div></details>
+<p class="fine">All files and their checksums are on the <a href="https://github.com/Qevora-Company/Qore/releases/latest">release page</a>.</p>
 </section>
 <section class="chapter" id="check"><h2>See if it works</h2>
 <p>Ask Qore for its version. If you get a number back, you are ready.</p>
 <div class="tape"><pre tabindex="0"><span class="cmd1">qore --version</span>
 qore 1.0.0</pre><button class="btn dim">Copy</button></div>
-<details><summary>It says the command was not found</summary><p>Open a new terminal first. If that does not help, Rust’s folder for programs is missing from your path. It is <code>~/.cargo/bin</code> on Linux and <code>%USERPROFILE%\.cargo\bin</code> on Windows.</p></details>
+<details><summary>It says the command was not found</summary><p>Open a new terminal first. If that does not help, your terminal is not looking in the <code>qore</code> folder in your home folder. Repeat the last command of the step before. If you use another shell than bash, put that line into its own settings file, such as <code>~/.zshrc</code>.</p></details>
 <details><summary>It says “no C toolchain found”</summary><p>Qore runs, but it cannot find the C compiler from the first step. Install it, open a new terminal and try again.</p></details>
 </section>
 <section class="chapter" id="hello"><h2>Make your first project</h2>
