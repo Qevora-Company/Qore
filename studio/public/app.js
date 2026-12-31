@@ -197,6 +197,7 @@ const watch = later(() => {
   if (!settings.ask || settings.off.includes("veyra")) return;
   const now = signature();
   if (!now) {
+    asked?.remove();
     if (card) { finish(card, "Solved", "There are no errors left."); card = null; }
     seen = "";
     return;
@@ -213,12 +214,15 @@ const watch = later(() => {
     el("footer", {}, able.length && el("button.go", { onclick: runFixer }, "Run the fixer"),
       el("button.plain", { onclick: () => askRepair() }, "Ask Veyra to repair it"),
       el("button.plain", { onclick: () => { finish(card, "Left as it is", "I will not ask again about these errors."); card = null; } }, "No, leave it"))));
-  if ($("main").classList.contains("no-right") || $("veyra").hidden) toastAsk(`Veyra sees ${plural(n, "error")}`);
+  if ($("main").classList.contains("no-right") || $("veyra").hidden) toastAsk(`Veyra sees ${plural(n, "error")}.` + (able.length ? " Run the fixer?" : ""), able.length && el("button.go", { onclick: runFixer }, "Run it"));
 }, 900);
-function toastAsk(text) {
-  const t = el("div.toast", {}, text + "  ", el("button.plain", { onclick: () => { showRight("veyra"); t.remove(); } }, "Look"));
+let asked = null;
+function toastAsk(text, act) {
+  asked?.remove();
+  const t = (asked = el("div.toast.asks", {}, el("p", {}, text), act, el("button.plain", { onclick: () => showRight("veyra") }, "Look"), el("button.icon", { title: "Close" }, glyph("x"))));
+  t.onclick = (e) => e.target.closest("button") && t.remove();
   $("toasts").append(t);
-  setTimeout(() => t.remove(), 7000);
+  setTimeout(() => t.remove(), 20000);
 }
 function finish(node, title, words) {
   node.classList.add("done");
@@ -485,7 +489,7 @@ function sideSearch(body) {
 }
 function sideBlocks(body) {
   body.replaceChildren(el("p.empty", {}, "Click a part to put it into the page that is open."), ...(S.project ? [el("div.pad", {}, el("button.plain", { onclick: newPage }, glyph("file-plus"), "Add a page to the website"))] : []),
-    ...blocks.map((b) => { const n = el("button.block", { onclick: () => { if (!S.active?.endsWith(".html")) return toast("Open an .html file first."); editor.insert(b.html + "\n"); } }); n.innerHTML = `<svg class="art" viewBox="0 0 220 66" preserveAspectRatio="xMidYMid meet">${b.art}</svg><span>${b.name}</span>`; return n; }));
+    ...blocks.map((b) => { const n = el("button.block", { onclick: () => { if (!S.active?.endsWith(".html") || S.active.startsWith("changes:")) return toast("Open an .html file first."); editor.insert(b.html + "\n"); } }); n.innerHTML = `<svg class="art" viewBox="0 0 220 66" preserveAspectRatio="xMidYMid meet">${b.art}</svg><span>${b.name}</span>`; return n; }));
 }
 /** A page file and the lines in main.qore that show it. */
 async function newPage() {

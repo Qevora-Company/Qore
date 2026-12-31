@@ -144,6 +144,9 @@ pub fn overview(root: &text) -> text {
     if process::result() != 0 { return json { git: process::result() != -1, repository: false } }
     // Not a project inside of somebody else's repository.
     if !file::exists("{root}/.git") { return json { git: true, repository: false } }
+    var log = git(&setup, root, "log\n-n\n30\n--pretty=format:%h%x09%an%x09%ar%x09%s", "")
+    // Before the first commit there is only a complaint.
+    if process::result() != 0 { log = text_new("") }
     json {
         git: true,
         repository: true,
@@ -151,7 +154,7 @@ pub fn overview(root: &text) -> text {
         remote: git(&setup, root, "config\nremote.origin.url", "").trim(),
         branch: branch(&setup, root),
         branches: git(&setup, root, "branch\n--format=%(refname:short)", "").trim(),
-        log: git(&setup, root, "log\n-n\n30\n--pretty=format:%h%x09%an%x09%ar%x09%s", ""),
+        log: log,
     }
 }
 

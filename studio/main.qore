@@ -89,6 +89,8 @@ fn tick(state: &mut State, jobs: &mut vec[Job]) {
 fn tell(message: text) { web::broadcast("/events", message) }
 
 fn handle(state: &mut State, jobs: &mut vec[Job], token: &text) {
+    // A window that left, or said something. `tick` counts who is still here.
+    if web::closed("/events") || web::message("/events") { return }
     // Another name for this computer could belong to somebody else's page.
     let host = web::header("host")
     if host != "127.0.0.1:{web::port()}" && host != "localhost:{web::port()}" {

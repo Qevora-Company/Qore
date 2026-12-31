@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -76,6 +76,9 @@ jobs:
           if [[ "$RUNNER_OS" == "Windows" ]]; then ext=".exe"; fi
           cp "target/release/qore$ext" "target/release/qorec$ext" "target/release/qore-ai$ext" dist/
           cp -r examples docs README.md LICENSE CONTRIBUTING.md SECURITY.md dist/
+          mkdir -p dist/studio
+          cp -r studio/public dist/studio/
+          target/release/qore$ext build studio/main.qore --release --window -o "dist/qore-studio$ext"
           mkdir -p dist/benchmarks
           cp benchmarks/model_bench.py benchmarks/coding_trial.py benchmarks/tasks.jsonl benchmarks/titan_cuda.py benchmarks/qwen_full.py benchmarks/qwen_cpu_compare.py benchmarks/qwen_session.py benchmarks/qwen_attention.py benchmarks/language_compare.py benchmarks/latency_compare.py benchmarks/qore_gpu.py dist/benchmarks/
           cp -r benchmarks/results dist/benchmarks/
@@ -130,6 +133,56 @@ jobs:
           path: dist/
           if-no-files-found: error
           retention-days: 14
+
+  # Everything that Windows needs in one file, tried out the way a person
+  # without developer tools would use it.
+  setup:
+    needs: test
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: qore-Windows-X64
+          path: dist
+      - name: Compiler and Git
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir downloads && cd downloads
+          gh release view -R mstorsjo/llvm-mingw --json tagName,assets -q '.tagName, (.assets[] | select(.name | test("ucrt-x86_64.zip")) | "\(.name) \(.size) \(.digest)")'
+          gh release view -R git-for-windows/git --json tagName,assets -q '.tagName, (.assets[] | select(.name | test("^MinGit.*64-bit.zip")) | "\(.name) \(.size) \(.digest)")'
+          gh release download -R mstorsjo/llvm-mingw -p '*-ucrt-x86_64.zip' -O llvm.zip
+          gh release download -R git-for-windows/git -p 'MinGit-*-64-bit.zip' -O mingit.zip || gh release download -R git-for-windows/git -p 'MinGit-*[0-9]-64-bit.zip' -O mingit.zip
+          sha256sum *
+      - run: tools/windows/gather.sh dist downloads/llvm.zip downloads/mingit.zip gathered
+      - name: Setup
+        run: |
+          makensis="/c/Program Files (x86)/NSIS/makensis.exe"
+          [ -x "$makensis" ] || choco install nsis -y --no-progress
+          version=$(gathered/qore.exe --version | tr -d '\r' | cut -d' ' -f2)
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          cd tools/windows
+          MSYS2_ARG_CONV_EXCL='*' "$makensis" /V2 "/DVERSION=$version" "/DFROM=$(cygpath -w ../../gathered)" "/DOUT=$(cygpath -w ../../qore-setup.exe)" setup.nsi
+          ls -la ../../qore-setup.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qore-setup
+          path: qore-setup.exe
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+      - run: tools/windows/test_setup.sh qore-setup.exe "$VERSION"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qore-setup-screen
+          path: studio.png
+          if-no-files-found: ignore
+          retention-days: 5
 
   audit:
     runs-on: ubuntu-latest

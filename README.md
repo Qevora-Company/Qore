@@ -3,7 +3,7 @@
   <h1>Qore</h1>
   <p><strong>The Next Core of Computing.</strong></p>
   <p>Human-friendly. Agent-native. Hardware-aware.</p>
-  <p><strong>By Qevora · Version 1.0.0</strong></p>
+  <p><strong>By Qevora · Version 1.0.1</strong></p>
 </div>
 
 A compiled programming language by Qevora.
