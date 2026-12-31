@@ -5,12 +5,14 @@ set -euo pipefail
 setup=$(realpath "$1") version=$2
 folder="$(cygpath -u "$TEMP")/Place for Qore"
 shown=$(cygpath -w "$folder")
-MSYS2_ARG_CONV_EXCL='*' "$setup" /S "/D=$shown"
-ls "$folder"
+# The folder has to come last and without quotes, which Bash would add.
+start() { powershell -NoProfile -Command "exit (Start-Process -Wait -PassThru -FilePath '$(cygpath -w "$1")' -ArgumentList '$2').ExitCode"; }
+start "$setup" "/S /D=$shown"
+ls "$folder" || { ls "$LOCALAPPDATA/Programs/Qore"; exit 1; }
 test -f "$folder/cc/bin/clang.exe" -a -f "$folder/git/cmd/git.exe" -a -f "$folder/studio/public/app.js"
 powershell -NoProfile -Command '[Environment]::GetEnvironmentVariable("Path", "User")' | grep -F "$shown"
 # Nothing of the developer tools of this machine.
-export PATH="$folder:/c/Windows/System32:/c/Windows:/usr/bin"
+export PATH="$folder:/c/Windows/System32:/c/Windows/System32/WindowsPowerShell/v1.0:/c/Windows:/usr/bin"
 work=$(mktemp -d); cd "$work"
 test "$(qore --version | tr -d '\r')" = "qore $version"
 qore new site --website
@@ -57,7 +59,7 @@ kill $studio || true
 sleep 3
 
 cd "$TEMP"
-MSYS2_ARG_CONV_EXCL='*' "$folder/uninstall-qore.exe" /S "_?=$shown"
+start "$folder/uninstall-qore.exe" "/S _?=$shown"
 test ! -e "$folder/qore.exe" -a ! -e "$folder/cc"
 if powershell -NoProfile -Command '[Environment]::GetEnvironmentVariable("Path", "User")' | grep -F "$shown"; then exit 1; fi
 echo "The setup works."
