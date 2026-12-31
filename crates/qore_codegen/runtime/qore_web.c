@@ -1148,6 +1148,14 @@ int64_t qore_web_next(AT) {
     }
 }
 
+/* Linux spreads connections over the sockets that listen on one port. Others,
+   such as macOS, give all of them to one, so there the workers share a socket
+   that is made before they start. It is bound by the first that listens. */
+#if !defined __linux__ && !defined _WIN32
+#define QORE_ONE_SOCKET 1
+static int web_shared[2] = {NO_SOCKET, NO_SOCKET};
+#endif
+
 void qore_web_listen(int64_t port, AT) {
     FIRST_THREAD(at);
     if (web.listening) fail_with("web::listen was already called", at);
@@ -1168,17 +1176,26 @@ void qore_web_listen(int64_t port, AT) {
         /* Some systems set HOST to the computer's name. */
         if (getaddrinfo("127.0.0.1", number, &wanted, &found) || !found) fail_with("cannot find an address to listen on", at);
     }
+#ifdef QORE_ONE_SOCKET
+    web.fd = db.shared ? web_shared[found->ai_family == AF_INET6] : socket(found->ai_family, SOCK_STREAM, 0);
+#else
     web.fd = socket(found->ai_family, SOCK_STREAM, 0);
+#endif
     int yes = 1;
 #ifdef _WIN32
     setsockopt(web.fd, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (const char *)&yes, sizeof yes);
 #else
     setsockopt(web.fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof yes);
-#ifdef SO_REUSEPORT
+#if defined SO_REUSEPORT && !defined QORE_ONE_SOCKET
     if (db.shared) setsockopt(web.fd, SOL_SOCKET, SO_REUSEPORT, &yes, sizeof yes);
 #endif
 #endif
-    if (web.fd == NO_SOCKET || bind(web.fd, found->ai_addr, (socklen_t)found->ai_addrlen) || listen(web.fd, 4096)) {
+    bool bound = web.fd != NO_SOCKET && !bind(web.fd, found->ai_addr, (socklen_t)found->ai_addrlen);
+#ifdef QORE_ONE_SOCKET
+    /* Another worker came first. */
+    if (!bound && db.shared && web.fd != NO_SOCKET && errno == EINVAL) bound = true;
+#endif
+    if (!bound || listen(web.fd, 4096)) {
         char message[120];
 #ifdef _WIN32
         int code = WSAGetLastError();
@@ -1230,6 +1247,9 @@ void qore_web_workers(int64_t count, AT) {
     if (count > 1 && (db.file || db.count)) db.shared = true, db_check(at);
     db.shared = count > 1;
     fflush(stdout);
+#ifdef QORE_ONE_SOCKET
+    if (db.shared) web_shared[0] = socket(AF_INET, SOCK_STREAM, 0), web_shared[1] = socket(AF_INET6, SOCK_STREAM, 0);
+#endif
     pid_t *workers = must(calloc((size_t)count, sizeof *workers));
     int64_t *started = must(calloc((size_t)count, sizeof *started));
     /* Signals that arrive while a worker starts are kept for later. */
