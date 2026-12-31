@@ -155,16 +155,17 @@ jobs:
           mkdir dist
           cp target/release/qore.exe target/release/qorec.exe LICENSE README.md dist/
           cp -r docs examples dist/
+      # To update one, change its address and the checksum that its release shows.
       - name: Compiler and Git
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir downloads && cd downloads
-          gh release view -R mstorsjo/llvm-mingw --json tagName,assets -q '.tagName, (.assets[] | select(.name | test("ucrt-x86_64.zip")) | "\(.name) \(.size) \(.digest)")'
-          gh release view -R git-for-windows/git --json tagName,assets -q '.tagName, (.assets[] | select(.name | test("^MinGit.*64-bit.zip")) | "\(.name) \(.size) \(.digest)")'
-          gh release download -R mstorsjo/llvm-mingw -p '*-ucrt-x86_64.zip' -O llvm.zip
-          gh release download -R git-for-windows/git -p 'MinGit-*-64-bit.zip' -O mingit.zip || gh release download -R git-for-windows/git -p 'MinGit-*[0-9]-64-bit.zip' -O mingit.zip
-          sha256sum *
+          github=https://github.com
+          curl -fsSL --retry 3 -o llvm.zip "$github/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-x86_64.zip"
+          curl -fsSL --retry 3 -o mingit.zip "$github/git-for-windows/git/releases/download/v2.56.1.windows.2/MinGit-2.56.1.2-64-bit.zip"
+          sha256sum -c <<'SUMS'
+          3a8a99a53ba23f48e8f9c41214e3170a97aeb1b0b7d9dd2eb4e2c514669a2797  llvm.zip
+          e9a9cad9be796c049d2bf709aadb728d85615011675b8e0c67548bda66f30d28  mingit.zip
+          SUMS
       - run: tools/windows/gather.sh dist downloads/llvm.zip downloads/mingit.zip gathered
       - name: Setup
         run: |
