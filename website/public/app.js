@@ -1,131 +1,19 @@
 import "/core.js";
 
-const $ = (id) => document.getElementById(id);
-const el = (tag, name, text) => {
-  const node = document.createElement(tag);
-  if (name) node.className = name;
-  if (text !== undefined) node.textContent = text;
-  return node;
-};
-const calm = matchMedia("(prefers-reduced-motion:reduce)");
+import { $, Compiler, Editor, calm, copied, el, paint, plural, seconds } from "/qore.js";
 
-// ---- Color for Qore source ----
-const WORDS = /^(?:fn|let|var|const|struct|enum|impl|match|if|else|for|in|while|loop|return|break|continue|mod|pub|use|test|true|false|self|Self|mut)$/;
-const TYPES = /^(?:int|float|bool|str|text|vec|[A-Z]\w*)$/;
-const TOKEN = /\/\/.*|"(?:\\.|[^"\\])*"?|\b(?:0[xob][\w]+|\d[\d_]*(?:\.\d+)?(?:e[+-]?\d+)?)\b|[A-Za-z_]\w*|\s+|./g;
-
-function paint(line, target) {
-  for (const { 0: token, index } of line.matchAll(TOKEN)) {
-    const kind = token.startsWith("//") ? "c" : token[0] === '"' ? "s" : /^\d/.test(token) ? "n" : WORDS.test(token) ? "k" : TYPES.test(token) ? "t"
-      : /^\w/.test(token) && line[index + token.length] === "(" ? "f" : "";
-    target.append(kind ? el("span", kind, token) : token);
-  }
-}
-for (const pre of document.querySelectorAll("[data-qore]")) {
-  const lines = pre.textContent.split("\n");
-  pre.textContent = "";
-  lines.forEach((line, i) => { if (i) pre.append("\n"); paint(line, pre); });
-}
-
-// ---- The compiler, in a worker ----
-let worker, next = 0;
-const jobs = new Map();
-function begin() {
-  worker = new Worker("/worker.js");
-  worker.onmessage = ({ data }) => {
-    const job = jobs.get(data.job);
-    if (!job) return;
-    if (data.chunk) return job.chunk?.(data.chunk);
-    jobs.delete(data.job);
-    job.done(data);
-  };
-  worker.onerror = () => {
-    for (const [id, job] of jobs) { jobs.delete(id); job.done({ result: { errors: [], broken: "The compiler stopped. Reload the page to try again." }, took: 0 }); }
-  };
-}
-function ask(what, source, chunk) {
-  if (!worker) begin();
-  return new Promise((done) => {
-    jobs.set(++next, { chunk, done });
-    worker.postMessage({ job: next, what, source });
-  });
-}
-function halt() {
-  worker?.terminate();
-  worker = undefined;
-  const waiting = [...jobs.values()];
-  jobs.clear();
-  for (const job of waiting) job.done({ halted: true });
-}
-
+const compiler = new Compiler();
 // ---- The editor ----
-const code = $("code"), health = $("health"), scroller = document.querySelector(".scroller");
-let checking = 0, version = 0;
+const health = $("health");
+const editor = new Editor(document.querySelector(".sheet"), compiler, "Qore program.", { report, run: () => running || run() });
 function show(source) {
-  code.value = source;
-  scroller.scrollTo(0, 0);
-  edited(true);
-}
-function edited(now) {
-  version++;
-  const pre = $("paint");
-  pre.textContent = "";
-  code.value.split("\n").forEach((line, i) => {
-    if (i) pre.append("\n");
-    const row = el("span", "l");
-    paint(line, row);
-    pre.append(row);
-  });
-  pre.append("\n");
-  $("marks").textContent = "";
-  clearTimeout(checking);
-  checking = setTimeout(check, now ? 0 : 350);
-}
-async function check() {
-  const mine = version;
-  const { result } = await ask("check", code.value);
-  if (result && mine === version) report(result);
+  editor.text = source;
+  document.querySelector(".scroller").scrollTo(0, 0);
 }
 function report({ errors, broken }) {
-  const lines = code.value.split("\n");
-  $("marks").textContent = "";
-  for (const e of errors.slice(0, 100)) {
-    const line = [...(lines[e.line - 1] ?? "")];
-    // Columns count characters, and a tab is as wide as the next stop.
-    const width = (count) => line.slice(0, count).reduce((w, c) => (c === "\t" ? w + 4 - (w % 4) : w + 1), 0);
-    const from = width(e.column - 1), to = e.endLine === e.line ? width(e.endColumn - 1) : width(line.length);
-    const mark = el("span");
-    mark.style.cssText = `left:calc(var(--pad) + ${from}ch);width:${Math.max(to - from, 1)}ch;top:calc(18px + ${e.line - 1}*var(--lh))`;
-    $("marks").append(mark);
-  }
   health.className = errors.length || broken ? "bad" : "";
-  health.textContent = broken ?? (errors.length ? `${errors.length} ${errors.length === 1 ? "error" : "errors"}. Line ${errors[0].line}: ${errors[0].message}` : "No errors");
+  health.textContent = broken ?? (errors.length ? `${plural(errors.length, "error")}. Line ${errors[0].line}: ${errors[0].message}` : "No errors");
   $("repair").disabled = !errors.some((e) => e.fixable);
-}
-code.addEventListener("input", () => edited(false));
-let leave = false;
-code.addEventListener("keydown", (e) => {
-  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); if (!running) run(); return; }
-  if (e.key === "Escape") { leave = true; return; }
-  const plain = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
-  if (e.key === "Tab" && plain && !leave) { e.preventDefault(); insert("    "); }
-  if (e.key === "Enter" && plain && !e.isComposing) {
-    const before = code.value.slice(0, code.selectionStart), line = before.slice(before.lastIndexOf("\n") + 1);
-    e.preventDefault();
-    insert("\n" + line.match(/^\s*/)[0] + (/[{[(]\s*$/.test(line) ? "    " : ""));
-  }
-  if (e.key === "}" && code.selectionStart === code.selectionEnd) {
-    const at = code.selectionStart, line = code.value.slice(code.value.lastIndexOf("\n", at - 1) + 1, at);
-    if (/^\s*    $/.test(line)) code.setSelectionRange(at - 4, at);
-  }
-  if (e.key !== "Shift") leave = false;
-});
-// Keeps the browser's own undo working, which setting `value` would not.
-function insert(text) {
-  if (!document.execCommand("insertText", false, text)) {
-    code.setRangeText(text, code.selectionStart, code.selectionEnd, "end");
-    edited(false);
-  }
 }
 
 // ---- Output ----
@@ -224,13 +112,12 @@ function busy(on) {
   $("run").firstElementChild.textContent = on ? "Stop" : "Run";
   $("test").disabled = on;
 }
-const seconds = (ms) => (ms < 1000 ? `${Math.max(1, Math.round(ms))} ms` : `${(ms / 1000).toFixed(1)} s`);
 function failed({ errors, broken }) {
   if (broken) out.append(el("span", "e", broken));
   if (errors.length) {
     out.style.fontSize = "";
     out.append(el("span", "e", errors.map((e) => e.text).join("\n")));
-    time.textContent = `${errors.length} ${errors.length === 1 ? "error" : "errors"}, so nothing ran`;
+    time.textContent = `${plural(errors.length, "error")}, so nothing ran`;
   }
   return broken || errors.length;
 }
@@ -238,23 +125,24 @@ async function run() {
   clear();
   busy(true);
   time.textContent = "Running";
-  const { result, took, halted } = await ask("run", code.value, printed);
+  const { result, took, halted } = await compiler.ask("run", editor.text, printed);
   busy(false);
   if (reel) { if (reel.rest) addFrame(reel.rest); reel.rest = ""; reel.finished = true; }
   if (halted) { time.textContent = "Stopped"; return; }
   if (failed(result)) return;
+  if (result.port) out.append(el("span", "c", `\nA server started on port ${result.port}. Nobody can visit it on this page, but you can in the guide.`));
   if (result.panic) {
     if (reel) { clearInterval(player); reel = undefined; out.className = ""; out.append("\n"); }
     out.append(el("span", "e", result.panic));
   } else if (!screen.size) out.append(el("span", "c", "The program finished without printing anything."));
   time.textContent = reel ? `${reel.frames.length} pictures drawn in ${seconds(took)}` : `${result.panic ? "Stopped by an error" : "Finished"} after ${seconds(took)}`;
 }
-$("run").addEventListener("click", () => (running ? halt() : run()));
+$("run").addEventListener("click", () => (running ? compiler.halt() : run()));
 $("test").addEventListener("click", async () => {
   clear();
   busy(true);
   time.textContent = "Testing";
-  const { result, took, halted } = await ask("test", code.value);
+  const { result, took, halted } = await compiler.ask("test", editor.text);
   busy(false);
   if (halted) { time.textContent = "Stopped"; return; }
   time.textContent = "";
@@ -272,22 +160,16 @@ $("test").addEventListener("click", async () => {
   time.textContent = `${passed} of ${result.tests.length} passed in ${seconds(took)}`;
 });
 $("repair").addEventListener("click", async () => {
-  const { result, halted } = await ask("fix", code.value);
+  const { result, halted } = await compiler.ask("fix", editor.text);
   if (halted) return;
   clear();
   if (result.broken) return void failed(result);
-  code.value = result.text;
-  edited(true);
+  editor.text = result.text;
   for (const a of result.applied) out.append(el("span", "g", "fixed "), `line ${a.line}: ${a.message}\n`);
   out.append(result.errors.length ? `\n${result.errors.length} left to fix by hand.` : "\nNo errors left. Press Run.");
 });
-async function copied(button, text) {
-  const was = button.textContent;
-  try { await navigator.clipboard.writeText(text); button.textContent = "Copied"; } catch { button.textContent = "Could not copy"; }
-  setTimeout(() => { button.textContent = was; }, 1600);
-}
 $("share").addEventListener("click", (e) => {
-  const packed = btoa(String.fromCharCode(...new TextEncoder().encode(code.value))).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+  const packed = btoa(String.fromCharCode(...new TextEncoder().encode(editor.text))).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
   copied(e.currentTarget, `${location.origin}${location.pathname}#code=${packed}`);
 });
 $("copy").addEventListener("click", (e) => copied(e.currentTarget, $("cmd").textContent));
@@ -302,7 +184,7 @@ let chosen = 0;
 async function choose(name) {
   const mine = ++chosen;
   tabs.forEach((t) => t.setAttribute("aria-pressed", t.dataset.example === name));
-  if (running) halt();
+  if (running) compiler.halt();
   let source;
   try { source = await example(name); } catch { /* Reported below. */ }
   if (mine !== chosen) return;
@@ -321,7 +203,7 @@ function shared() {
 function open(source) {
   chosen++;
   tabs.forEach((t) => t.setAttribute("aria-pressed", false));
-  if (running) halt();
+  if (running) compiler.halt();
   clear();
   show(source);
   time.textContent = "Press Run to start this program";
@@ -364,7 +246,7 @@ mend.addEventListener("click", async () => {
     return;
   }
   mend.disabled = true;
-  const { result, halted } = await ask("fix", wrong);
+  const { result, halted } = await compiler.ask("fix", wrong);
   mend.disabled = false;
   if (halted) return;
   if (result.broken) { faults.replaceChildren(el("li", "", result.broken)); return; }
@@ -381,10 +263,18 @@ mend.addEventListener("click", async () => {
 
 // ---- Speed ----
 const RUNS = [
-  ["Joining text 20 million times", 24.4, 61.9, 62.2], ["Writing 6 million numbers as text", 57.9, 153.7, 154.2],
-  ["Recursive calls", 185.1, 188.1, 299.8], ["Greatest common divisors", 341.0, 343.3, 342.4],
-  ["Planets in motion", 209.7, 208.3, 208.9], ["Sorting 2 million numbers", 472.7, 468.1, 486.8],
-  ["Finding primes", 232.1, 218.3, 236.1], ["Multiplying matrices", 136.5, 120.2, 350.8],
+  ["Comparing two long lists", 213, 864, 668],
+  ["Joining text 20 million times", 33, 118, 118],
+  ["Writing 6 million numbers as text", 94, 289, 287],
+  ["Recursive calls", 181, 284, 373],
+  ["Heat spreading on a plate", 143, 191, 192],
+  ["Finding primes", 235, 306, 315],
+  ["Sorting 2 million numbers", 510, 540, 652],
+  ["Multiplying matrices", 165, 173, 707],
+  ["Greatest common divisors", 767, 769, 770],
+  ["Longest number sequence", 352, 347, 975],
+  ["Mandelbrot step counts", 275, 264, 274],
+  ["Planets in motion", 290, 268, 269],
 ];
 const bars = $("bars");
 const axis = el("div", "axis");

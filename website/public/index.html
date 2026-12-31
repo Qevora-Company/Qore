@@ -26,7 +26,7 @@
 <header>
   <a class="brand" href="#top" aria-label="Qore, top of the page"><svg><use href="#i-q"/></svg><svg class="word"><use href="#i-word"/></svg></a>
   <nav aria-label="Main">
-    <a href="#play">Playground</a><a class="more" href="#fix">Errors</a><a class="more" href="#speed">Speed</a><a href="#get">Get Qore</a>
+    <a href="/start">Learn</a><a href="#play">Playground</a><a class="more" href="#fix">Errors</a><a class="more" href="#speed">Speed</a><a class="more" href="#get">Get Qore</a>
     <a class="ext" href="https://qevora-veyra.boykamel8989.workers.dev/chat">Veyra<svg><use href="#i-out"/></svg></a>
     <a class="ext" href="https://github.com/Qevora-Company/Qore">GitHub<svg><use href="#i-out"/></svg></a>
   </nav>
@@ -38,9 +38,9 @@
   <div class="words">
     <section class="hero">
       <h1>The next core of computing</h1>
-      <p>Qore is a compiled programming language by Qevora. It reads like a script, checks your program like a strict teacher, and builds native programs.</p>
-      <div class="acts"><a class="btn red" href="#play">Run Qore now</a><a class="btn line" href="https://github.com/Qevora-Company/Qore">See the code</a></div>
-      <p class="note">Early preview 0.1.0, not for production yet</p>
+      <p>Qore is a compiled programming language by Qevora. It reads like a script, checks your program like a strict teacher, and builds fast programs, websites and APIs.</p>
+      <div class="acts"><a class="btn red" href="#play">Run Qore now</a><a class="btn line" href="/start">Learn Qore</a></div>
+      <p class="note">Version 1.0 is new and not used in production yet</p>
     </section>
     <section class="step"><div>
       <h2>It reads your program</h2>
@@ -82,7 +82,7 @@ ret                      <b>prints 144</b></pre>
       <button data-example="donut" aria-pressed="true">Spinning donut</button><button data-example="tour" aria-pressed="false">Players</button><button data-example="fractal" aria-pressed="false">Fractal</button><button data-example="mistakes" aria-pressed="false">Full of mistakes</button>
     </div>
     <div class="edit">
-      <div class="scroller"><div class="sheet"><pre id="paint" aria-hidden="true"></pre><div id="marks" aria-hidden="true"></div><textarea id="code" aria-label="Qore program. Press Escape, then Tab, to leave the editor." spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off"></textarea></div></div>
+      <div class="scroller"><div class="sheet"></div></div>
       <p id="health" role="status">Loading the compiler</p>
     </div>
     <div class="term">
@@ -110,29 +110,25 @@ ret                      <b>prints 144</b></pre>
 </section>
 
 <section id="speed" class="band">
-  <div class="head"><h2>Within 14% of Rust, and 2.5 times faster on text</h2><p>Time to finish eight small programs, with Rust at 1.00. Shorter is faster. Qore keeps every safety check on.</p></div>
+  <div class="head"><h2>Faster than Rust on seven of twelve small programs</h2><p>Time to finish each program, with Rust at 1.00. Shorter is faster. Four more are within 5%, and one is 8% slower.</p></div>
   <div class="pick" role="group" aria-label="Compare with"><button data-against="plain" aria-pressed="true">Rust’s normal release build</button><button data-against="checked" aria-pressed="false">Rust with the same overflow checks</button></div>
   <div id="bars"></div>
-  <p class="fine">Median of eleven runs on one shared cloud computer, 30 December 2026, using <code>qore --release</code> and rustc 1.100.1. Differences under about 5% are noise, and eight small programs do not rank whole languages. <a href="https://github.com/Qevora-Company/Qore/blob/fbcdabe/docs/benchmarks.md#release-builds-2026-12-30">See the full report</a>.</p>
+  <p class="fine">Median of eleven runs on a Kaggle cloud computer, 31 December 2026, using <code>qore --release</code> and rustc 1.101.0. Both builds run on any 64-bit Intel or AMD computer. Qore was improved with these programs in view, differences under 5% are noise, and twelve small programs do not rank whole languages. <a href="https://github.com/Qevora-Company/Qore/blob/main/docs/benchmarks.md#qore-rust-blood-and-c-2026-12-31">See the full report</a>.</p>
 </section>
 
 <section class="band now">
-  <div><h2>What works today</h2><ul>
-    <li>Structs, enums, methods and complete <code>match</code></li><li>Text with values inside: <code>"{p.name} won {p.wins}"</code></li><li>Growing lists, and generic functions that need no written types</li><li>Memory freed on its own, with no garbage collector</li><li>Tests written beside the code they test</li><li>Errors as JSON, with exact edits, for editors and AI agents</li></ul></div>
+  <div><h2>What 1.0 can do</h2><ul>
+    <li>Structs, enums, methods and complete <code>match</code></li><li>Text with values inside: <code>"{p.name} won {p.wins}"</code></li><li>Growing lists, and generic functions that need no written types</li><li>Memory freed on its own, with no garbage collector</li><li>Tests written beside the code they test</li><li>A web server with routes, forms, JSON and WebSockets</li><li>A small store for data, and errors as JSON for editors and AI agents</li></ul></div>
   <div><h2>What is still missing</h2><ul>
-    <li>Lists and text inside structs or other lists</li><li>Traits</li><li>Running work in parallel</li><li>An online package registry</li><li>A finished editor plugin</li><li>A promise that the language will not change</li></ul></div>
+    <li>Lists and text inside structs or other lists</li><li>Closures and traits</li><li>Threads and async work</li><li>HTTPS and database drivers</li><li>Calling C or Rust, and an online package registry</li><li>Testing on macOS</li></ul></div>
 </section>
 
 <section id="get" class="band black">
-  <div class="head"><h2>Get Qore</h2><p>It builds on Linux and Windows. You need Git, a current stable Rust toolchain and a C compiler.</p></div>
-  <div class="cmd"><pre id="cmd" tabindex="0">git clone https://github.com/Qevora-Company/Qore
-cd Qore
-git fetch origin pull/1/head
-git checkout FETCH_HEAD
-cargo build --locked --release
-./target/release/qore run examples/hello.qore</pre><button class="btn dim" id="copy">Copy</button></div>
-  <p class="fine">The compiler is still in <a href="https://github.com/Qevora-Company/Qore/pull/1">pull request 1</a>, which is why two lines fetch it.</p>
-  <div class="acts"><a class="btn red" href="https://github.com/Qevora-Company/Qore">Qore on GitHub</a><a class="btn dim" href="https://github.com/Qevora-Company/Qore/blob/fbcdabe/docs/spec/language.md">Language guide</a></div>
+  <div class="head"><h2>Get Qore</h2><p>It runs on Linux and Windows. You need Rust and a C compiler, and the guide shows how to get both.</p></div>
+  <div class="cmd"><pre id="cmd" tabindex="0">cargo install --locked --git https://github.com/Qevora-Company/Qore qore
+qore new hello --program
+qore run hello</pre><button class="btn dim" id="copy">Copy</button></div>
+  <div class="acts"><a class="btn red" href="/start">Follow the guide</a><a class="btn dim" href="https://github.com/Qevora-Company/Qore">Qore on GitHub</a><a class="btn dim" href="https://github.com/Qevora-Company/Qore/blob/main/docs/spec/language.md">Language guide</a></div>
 </section>
 
 <section class="band veyra">
@@ -143,7 +139,7 @@ cargo build --locked --release
 
 <footer>
   <svg class="big" role="img" aria-label="Qore"><use href="#i-word"/></svg>
-  <nav aria-label="Footer"><a href="https://github.com/Qevora-Company/Qore">GitHub</a><a href="https://qevora-veyra.boykamel8989.workers.dev/chat">Veyra</a><a href="https://github.com/Qevora-Company/Qore/blob/fbcdabe/docs/roadmap.md">Roadmap</a><a href="https://github.com/Qevora-Company/Qore/blob/main/LICENSE">MIT license</a><a href="/licenses.txt">Fonts and libraries</a></nav>
+  <nav aria-label="Footer"><a href="/start">Learn Qore</a><a href="https://github.com/Qevora-Company/Qore">GitHub</a><a href="https://qevora-veyra.boykamel8989.workers.dev/chat">Veyra</a><a href="https://github.com/Qevora-Company/Qore/blob/main/docs/roadmap.md">Roadmap</a><a href="https://github.com/Qevora-Company/Qore/blob/main/LICENSE">MIT license</a><a href="/licenses.txt">Fonts and libraries</a></nav>
   <p>Made by Qevora</p>
 </footer>
 <script type="module" src="/app.js"></script>

@@ -1,7 +1,8 @@
 # Qore website
 
 The site at https://qore.boykamel8989.workers.dev: plain files in `public/`,
-served by Cloudflare. `playground/` compiles Qore's own parser, checker and
+served by Cloudflare. `index.html` is the home page and `start.html` the guide,
+at `/start`; both use `qore.js`. `playground/` compiles Qore's own parser, checker and
 lowering to WebAssembly and adds an interpreter, so programs run in the page.
 
 | Task | Command (in this directory) |
@@ -13,8 +14,11 @@ lowering to WebAssembly and adds an interpreter, so programs run in the page.
 
 After a change to the language, rebuild and publish, or the page keeps running
 the old compiler. The interpreter must follow changes to `qore_ir` and to
-`crates/qore_codegen/runtime/qore_rt.c`; its tests run the compiler's own test
+the C files in `crates/qore_codegen/runtime/`; its tests run the compiler's own test
 programs. Its memory limit is 256 MiB instead of 1 GiB.
+
+In the page, a Qore web server gets its requests from the page itself, files and
+`db::` live in memory, and WebSockets do not open.
 
 The benchmark numbers are in `public/app.js` and come from
 [docs/benchmarks.md](../docs/benchmarks.md).

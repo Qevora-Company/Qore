@@ -4,7 +4,8 @@
 //! `crates/qore_codegen/runtime/qore_rt.c`. The one difference is the memory
 //! limit, which is smaller so that a program cannot exhaust a browser tab.
 
-use qore_ir::{BinaryOp, Element, Inst, Module, RuntimeFn, Scalar, Terminator, UnaryOp};
+use crate::library::{Answer, Arg, Library, Request, Stop, Value};
+use qore_ir::{BinaryOp, Element, Inst, Kind, Lib, Module, RuntimeFn, Scalar, Terminator, UnaryOp};
 use std::fmt::Write;
 
 const STACK_WORDS: usize = 4 << 20;
@@ -18,6 +19,12 @@ const OBJECT_LIMIT: usize = 256 << 20;
 /// Where a program's output goes.
 pub trait Output {
     fn out(&mut self, bytes: &[u8]);
+}
+
+impl<O: Output> Output for &mut O {
+    fn out(&mut self, bytes: &[u8]) {
+        (**self).out(bytes);
+    }
 }
 
 impl Output for Vec<u8> {
@@ -55,9 +62,15 @@ enum Note {
     Text(Vec<u8>),
 }
 
-struct Machine<'a, O> {
+/// A program that is running, or waiting for a request.
+pub struct Machine<'a, O> {
     ir: &'a Module,
-    out: &'a mut O,
+    pub out: O,
+    /// Where each slot starts in its function's part of the stack.
+    starts: Vec<Vec<usize>>,
+    regs: Vec<u64>,
+    calls: Vec<Frame>,
+    library: Library,
     /// Addresses are an object in the upper half (0 is the stack) and a word
     /// inside it in the lower half.
     stack: Vec<u64>,
@@ -65,6 +78,13 @@ struct Machine<'a, O> {
     free: Vec<usize>,
     heap_bytes: usize,
     notes: [Option<Note>; 2],
+}
+
+/// How a program got to where it is.
+pub enum State {
+    Finished,
+    /// A server that waits for a request on this port.
+    Waiting(i64),
 }
 
 pub fn format_float(v: f64) -> String {
@@ -120,14 +140,87 @@ fn width(e: Element) -> usize {
     }
 }
 
-/// Run function `entry`, which takes no arguments.
-pub fn run<O: Output>(ir: &Module, entry: usize, out: &mut O) -> Result<(), Panic> {
-    let mut m =
-        Machine { ir, out, stack: Vec::with_capacity(1 << 16), heaps: vec![None], free: Vec::new(), heap_bytes: 0, notes: [None, None] };
-    m.run(entry)
-}
+impl<'a, O: Output> Machine<'a, O> {
+    /// Ready to run function `entry`, which takes no arguments.
+    pub fn new(ir: &'a Module, entry: usize, out: O) -> Result<Self, Panic> {
+        let places = |f: &qore_ir::Function| {
+            let mut at = 0;
+            let place = |&words: &u32| {
+                at += words.max(1) as usize;
+                at - words.max(1) as usize
+            };
+            f.slots.iter().map(place).collect()
+        };
+        let mut m = Machine {
+            ir,
+            out,
+            starts: ir.functions.iter().map(places).collect(),
+            regs: Vec::with_capacity(1 << 12),
+            calls: Vec::new(),
+            library: Library::default(),
+            stack: Vec::with_capacity(1 << 16),
+            heaps: vec![None],
+            free: Vec::new(),
+            heap_bytes: 0,
+            notes: [None, None],
+        };
+        let mut regs = std::mem::take(&mut m.regs);
+        let first = m.enter(&mut regs, entry)?;
+        m.regs = regs;
+        m.calls.push(first);
+        Ok(m)
+    }
 
-impl<O: Output> Machine<'_, O> {
+    /// Hand a waiting server a request, and run it until it waits again.
+    pub fn visit(&mut self, request: Request) -> Result<(State, Option<Answer>), Panic> {
+        self.library.waiting = Some(request);
+        let state = self.run()?;
+        Ok((state, self.library.answer.take()))
+    }
+
+    fn library(&mut self, function: Lib, a: &[u64]) -> Result<u64, Stop> {
+        let declared = function.get();
+        let mut words = a.iter().copied();
+        let mut next = || words.next().unwrap_or(0);
+        let mut args = Vec::with_capacity(declared.params.len());
+        let mut out = 0;
+        for kind in &declared.params {
+            match kind {
+                Kind::Str => {
+                    let (value, is_text) = (next(), next() != 0);
+                    args.push(Arg::Str(if is_text {
+                        self.heap(value).bytes.clone()
+                    } else {
+                        self.ir.strings[value as u32 as usize].clone().into_bytes()
+                    }));
+                }
+                Kind::Float => args.push(Arg::Float(f64::from_bits(next()))),
+                Kind::Out => out = next(),
+                Kind::Int | Kind::Bool => args.push(Arg::Int(next() as i64)),
+            }
+        }
+        let site = next() as u32 as usize;
+        let memory = |Panic(message)| Stop::Panic(message);
+        Ok(
+            match self.library.call(declared.name, &args).map_err(|stop| match stop {
+                Stop::Panic(message) => match self.fail::<()>(&message, site) {
+                    Err(Panic(text)) => Stop::Panic(text),
+                    Ok(()) => Stop::Wait,
+                },
+                wait => wait,
+            })? {
+                Value::Unit => 0,
+                Value::Int(v) => v as u64,
+                Value::Float(v) => v.to_bits(),
+                Value::Text(v) => {
+                    let to = if out == 0 { self.create(1, site).map_err(memory)? } else { out };
+                    self.append(to, &v, site).map_err(memory)?;
+                    to
+                }
+            },
+        )
+    }
+
     fn fail<T>(&self, message: &str, site: usize) -> Result<T, Panic> {
         let mut text = format!("qore panic: {message} at {}\n", self.ir.strings[site]);
         for (side, note) in ["  left:  ", "  right: "].iter().zip(&self.notes) {
@@ -250,7 +343,7 @@ impl<O: Output> Machine<'_, O> {
         match e {
             Element::Byte => u64::from(self.heap(handle).bytes[index]),
             Element::Word => self.heap(handle).words[index],
-            Element::Words(n) => handle << 32 | (index * words(e)) as u64,
+            Element::Words(_) => handle << 32 | (index * words(e)) as u64,
         }
     }
 
@@ -419,6 +512,7 @@ impl<O: Output> Machine<'_, O> {
             RuntimeFn::TextEq => u64::from(self.heap(a[0]).bytes == str(1)),
             RuntimeFn::TextEqText => u64::from(self.heap(a[0]).bytes == self.heap(a[1]).bytes),
             RuntimeFn::TestIndex => -1i64 as u64,
+            RuntimeFn::Lib(_) => 0, // see `library`
         })
     }
 
@@ -473,24 +567,12 @@ impl<O: Output> Machine<'_, O> {
         Ok(frame)
     }
 
-    fn run(&mut self, entry: usize) -> Result<(), Panic> {
+    /// Run until the program ends or a server waits for a request.
+    pub fn run(&mut self) -> Result<State, Panic> {
         let ir = self.ir;
-        // Where each slot starts in its function's part of the stack.
-        let starts: Vec<Vec<usize>> = ir
-            .functions
-            .iter()
-            .map(|f| {
-                let mut at = 0;
-                let place = |&words: &u32| {
-                    at += words.max(1) as usize;
-                    at - words.max(1) as usize
-                };
-                f.slots.iter().map(place).collect()
-            })
-            .collect();
-        let mut regs: Vec<u64> = Vec::with_capacity(1 << 12);
-        let mut calls: Vec<Frame> = Vec::new();
-        let mut frame = self.enter(&mut regs, entry)?;
+        let mut regs = std::mem::take(&mut self.regs);
+        let mut calls = std::mem::take(&mut self.calls);
+        let Some(mut frame) = calls.pop() else { return Ok(State::Finished) };
         loop {
             let f = &ir.functions[frame.function];
             let block = &f.blocks[frame.block];
@@ -506,7 +588,7 @@ impl<O: Output> Machine<'_, O> {
                     Inst::ConstInt { dst, value } => r!(dst) = value as u64,
                     Inst::ConstFloat { dst, value } => r!(dst) = value.to_bits(),
                     Inst::ConstStr { dst, index } => r!(dst) = LITERALS << 32 | index as u64,
-                    Inst::SlotAddr { dst, slot } => r!(dst) = (frame.slots + starts[frame.function][slot as usize]) as u64,
+                    Inst::SlotAddr { dst, slot } => r!(dst) = (frame.slots + self.starts[frame.function][slot as usize]) as u64,
                     Inst::Offset { dst, base: from, words } => r!(dst) = r!(from) + u64::from(words),
                     Inst::ElemAddr { dst, base: from, index, len, elem_words, site } => {
                         let index = r!(index);
@@ -550,11 +632,26 @@ impl<O: Output> Machine<'_, O> {
                         break;
                     }
                     Inst::Runtime { dst, function, ref args } => {
-                        let mut values = [0; 4];
+                        let mut values = [0; 8];
                         for (value, &a) in values.iter_mut().zip(args) {
                             *value = r!(a);
                         }
-                        let result = self.runtime(function, &values[..args.len()])?;
+                        let values = &values[..args.len()];
+                        let result = if let RuntimeFn::Lib(f) = function {
+                            match self.library(f, values) {
+                                Ok(result) => result,
+                                Err(Stop::Panic(message)) => return Err(Panic(message)),
+                                Err(Stop::Wait) => {
+                                    // The same call goes on when there is a request.
+                                    frame.at = n;
+                                    calls.push(frame);
+                                    (self.regs, self.calls) = (regs, calls);
+                                    return Ok(State::Waiting(self.library.port.unwrap_or(0)));
+                                }
+                            }
+                        } else {
+                            self.runtime(function, values)?
+                        };
                         if let Some(dst) = dst {
                             r!(dst) = result;
                         }
@@ -581,7 +678,7 @@ impl<O: Output> Machine<'_, O> {
                     let value = value.map(|v| r!(v));
                     self.stack.truncate(frame.slots);
                     regs.truncate(base);
-                    let Some(caller) = calls.pop() else { return Ok(()) };
+                    let Some(caller) = calls.pop() else { return Ok(State::Finished) };
                     frame = caller;
                     if let Inst::Call { dst: Some(dst), .. } = ir.functions[frame.function].blocks[frame.block].insts[frame.at] {
                         regs[frame.regs + dst as usize] = value.unwrap_or(0);

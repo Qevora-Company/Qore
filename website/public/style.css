@@ -77,9 +77,9 @@ header nav a:hover{color:var(--red)}
 .sheet pre,.sheet textarea{grid-area:1/1;font:inherit;line-height:inherit;margin:0;padding:18px 24px 18px var(--pad);white-space:pre;overflow:hidden;tab-size:4;letter-spacing:0}
 .sheet textarea{width:100%;height:100%;border:0;border-radius:0;resize:none;background:none;color:transparent;caret-color:#fff;outline:0;z-index:1}
 .sheet:focus-within{box-shadow:inset 3px 0 var(--red)}
-#paint{pointer-events:none;color:#e6e9ee}
-#paint span.l{counter-increment:l}#paint span.l:before{content:counter(l);position:absolute;left:0;width:40px;text-align:right;color:#747c89}
-#marks span{position:absolute;height:var(--lh);background:#ff2b4540;border-bottom:2px solid #ff4a60}
+.sheet pre{pointer-events:none;color:#e6e9ee}
+.sheet pre span.l{counter-increment:l}.sheet pre span.l:before{content:counter(l);position:absolute;left:0;width:40px;text-align:right;color:#747c89}
+.marks span{position:absolute;height:var(--lh);background:#ff2b4540;border-bottom:2px solid #ff4a60}
 .k{color:#ff7888}.s{color:#8fdcb4}.n{color:#f0c06a}.c{color:#8b94a1}.t{color:#8cc4ff}.f{color:#fff;font-weight:600}
 #health,#time{padding:10px 24px;font-size:14px;min-height:42px;color:#b4bbc6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #health{padding-left:var(--pad,24px)}#health.bad{color:#ff8a98}
@@ -143,7 +143,7 @@ footer nav{display:flex;flex-wrap:wrap;gap:4px 28px}footer nav a{min-height:44px
  .head p{font-size:17px}
  .ide{grid-template:"tabs" auto "term" min(400px,58svh) "bar" auto "edit" min(460px,64svh)/minmax(0,1fr);margin-inline:calc(-1*max(5vw,16px) + 8px);width:auto}
  .tabs{padding-left:20px}.bar{padding:14px 16px;gap:8px}.bar .btn{flex:1 1 auto;padding:0 14px}
- .sheet{--pad:44px;font-size:16px;--lh:24px}#paint span.l:before{width:30px;font-size:12px}
+ .sheet{--pad:44px;font-size:16px;--lh:24px}.sheet pre span.l:before{width:30px;font-size:12px}
  #before{min-height:0;font-size:13px}#before .l{padding-left:46px}#before .l:before{width:32px}
  .row,.axis{grid-template-columns:minmax(0,1fr);gap:6px}.axis b{grid-column:1}.row{margin-bottom:8px}
  .cmd{grid-template-columns:minmax(0,1fr);gap:16px}.cmd pre{font-size:13px}

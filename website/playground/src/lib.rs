@@ -2,8 +2,10 @@
 //! native backends, for running Qore on a web page.
 
 pub mod interp;
+pub mod library;
 
-use interp::{Output, Panic};
+use interp::{Machine, Output, Panic, State};
+use library::Request;
 use qore_diag::{Diagnostic, SourceMap, Span};
 use qore_sema::hir::Program;
 use qore_syntax::ast::{Block, Function, Ident, Item, ItemKind, TEST_PREFIX};
@@ -70,9 +72,87 @@ pub fn run_json(text: &str, out: &mut impl Output) -> Value {
         Err((d, map)) => return errors(&d, &map),
     };
     let module = qore_ir::lower(&program, &map);
-    match interp::run(&module, module.main, out) {
-        Ok(()) => json!({ "errors": [] }),
+    outcome(Machine::new(&module, module.main, out).and_then(|mut m| m.run()))
+}
+
+fn outcome(state: Result<State, Panic>) -> Value {
+    match state {
+        Ok(State::Finished) => json!({ "errors": [] }),
+        Ok(State::Waiting(port)) => json!({ "errors": [], "port": port }),
         Err(Panic(message)) => json!({ "errors": [], "panic": message }),
+    }
+}
+
+/// Run a program that may be a server, and keep it for `visit_json`.
+pub fn start_json<O: Output>(text: &str, out: O) -> (Value, Option<Machine<'static, O>>) {
+    let (program, map) = match check(text, false) {
+        Ok(checked) => checked,
+        Err((d, map)) => return (errors(&d, &map), None),
+    };
+    // The page throws all of this away together with the instance.
+    let module: &'static qore_ir::Module = Box::leak(Box::new(qore_ir::lower(&program, &map)));
+    match Machine::new(module, module.main, out) {
+        Ok(mut m) => {
+            let state = m.run();
+            let keep = matches!(state, Ok(State::Waiting(_)));
+            (outcome(state), keep.then_some(m))
+        }
+        Err(panic) => (outcome(Err(panic)), None),
+    }
+}
+
+/// Send a request, as `{"method", "url", "body"}`, to a running server.
+pub fn visit_json<O: Output>(server: &mut Machine<'static, O>, request: &str) -> Value {
+    let request: Value = serde_json::from_str(request).unwrap_or_default();
+    let get = |name: &str| request[name].as_str().unwrap_or_default().to_string();
+    match server.visit(Request { method: get("method"), url: get("url"), body: get("body") }) {
+        Ok((state, answer)) => {
+            let mut result = outcome(Ok(state));
+            if let Some(a) = answer {
+                result["answer"] = json!({ "status": a.status, "type": a.kind, "headers": a.headers, "body": a.body });
+            }
+            result
+        }
+        Err(panic) => outcome(Err(panic)),
+    }
+}
+
+/// The clock and random numbers.
+mod host {
+    #[cfg(target_arch = "wasm32")]
+    #[link(wasm_import_module = "page")]
+    extern "C" {
+        #[link_name = "now"]
+        fn page_now() -> f64;
+        #[link_name = "random"]
+        fn page_random(at: *mut u8, len: usize);
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn now() -> i64 {
+        // SAFETY: the page only returns a number.
+        unsafe { page_now() as i64 }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn random(out: &mut [u8]) {
+        // SAFETY: the page writes exactly these bytes.
+        unsafe { page_random(out.as_mut_ptr(), out.len()) }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn now() -> i64 {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
+    }
+
+    /// Good enough for the tests, which are all that runs outside a page.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn random(out: &mut [u8]) {
+        use std::hash::{BuildHasher, Hasher};
+        for chunk in out.chunks_mut(8) {
+            let n = std::collections::hash_map::RandomState::new().build_hasher().finish();
+            chunk.copy_from_slice(&n.to_le_bytes()[..chunk.len()]);
+        }
     }
 }
 
@@ -86,7 +166,7 @@ pub fn test_json(text: &str) -> Value {
     for (id, f) in program.functions.iter().enumerate() {
         let Some(name) = f.name.strip_prefix(TEST_PREFIX) else { continue };
         let mut log = Vec::new();
-        let failure = interp::run(&module, id, &mut log).err();
+        let failure = Machine::new(&module, id, &mut log).and_then(|mut m| m.run()).err();
         let output = failure.as_ref().map(|Panic(why)| format!("{}{why}", String::from_utf8_lossy(&log)));
         results.push(json!({ "name": name, "passed": failure.is_none(), "output": output }));
     }
@@ -159,6 +239,16 @@ mod web {
         }
     }
 
+    /// The server that the page can visit.
+    static mut SERVER: Option<Machine<'static, Page>> = None;
+
+    /// What is printed last must not get lost.
+    impl Drop for Page {
+        fn drop(&mut self) {
+            self.flush();
+        }
+    }
+
     impl Page {
         fn flush(&mut self) {
             // SAFETY: the page only reads these bytes during the call.
@@ -184,11 +274,26 @@ mod web {
         let result = match what {
             0 => check_json(&text),
             1 => {
-                let mut page = Page(Vec::new());
-                let result = run_json(&text, &mut page);
-                page.flush();
+                let (result, server) = start_json(&text, Page(Vec::new()));
+                let server = server.map(|mut s| {
+                    s.out.flush();
+                    s
+                });
+                // SAFETY: a page has one thread, and nothing else holds a reference.
+                SERVER = server;
                 result
             }
+            4 => match &mut *std::ptr::addr_of_mut!(SERVER) {
+                Some(server) => {
+                    let result = visit_json(server, &text);
+                    server.out.flush();
+                    if result["port"].is_null() {
+                        SERVER = None;
+                    }
+                    result
+                }
+                None => json!({ "errors": [] }),
+            },
             2 => test_json(&text),
             _ => fix_json(&text),
         };
