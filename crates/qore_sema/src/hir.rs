@@ -20,6 +20,8 @@ pub enum Type {
     /// Scoped heap owner; cannot be stored inside aggregates.
     Vec(Box<Type>),
     Text,
+    /// A call that runs in another thread. Copies stand for the same one.
+    Task(Box<Type>),
     Unit,
     /// The type of expressions that never produce a value.
     Never,
@@ -77,7 +79,7 @@ impl Program {
     pub fn words(&self, ty: &Type) -> u32 {
         match ty {
             Type::Unit | Type::Never | Type::Error => 0,
-            Type::Int | Type::Float | Type::Bool | Type::Str | Type::Vec(_) | Type::Text => 1,
+            Type::Int | Type::Float | Type::Bool | Type::Str | Type::Vec(_) | Type::Text | Type::Task(_) => 1,
             Type::Struct(id) => self.structs[*id].words,
             Type::Enum(id) => self.enums[*id].words,
             Type::Array(elem, n) => self.words(elem).saturating_mul(*n),
@@ -110,6 +112,7 @@ impl Program {
             Type::Str => "str".into(),
             Type::Vec(e) => format!("vec[{}]", self.type_name(e)),
             Type::Text => "text".into(),
+            Type::Task(e) => format!("task[{}]", self.type_name(e)),
             Type::Unit => "()".into(),
             Type::Never => "never".into(),
             Type::Struct(id) => self.structs[*id].name.clone(),
@@ -221,6 +224,10 @@ pub enum Builtin {
     Append,
     /// `(str or text, text)`.
     TextEq,
+    /// `(task)`: its result.
+    TaskWait,
+    /// `(task)`: whether it has finished.
+    TaskDone,
     /// A library function. Its arguments match the declared parameters.
     Lib(Lib),
 }
@@ -250,6 +257,8 @@ pub enum ExprKind {
     Unary(UnOp, Box<Expr>),
     Binary(BinOp, Box<Expr>, Box<Expr>),
     Call(usize, Vec<Arg>),
+    /// A call in another thread. Every argument is a value.
+    Spawn(usize, Vec<Arg>),
     Builtin(Builtin, Vec<Expr>),
     If {
         cond: Box<Expr>,

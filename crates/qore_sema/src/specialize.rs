@@ -189,7 +189,7 @@ impl<'a> Expander<'a> {
     fn normalize_type(&mut self, module: &str, ty: &mut TypeExpr) -> R<()> {
         match ty {
             TypeExpr::Apply { .. } => *ty = self.concrete(module, ty, 0)?.0,
-            TypeExpr::Array { elem, .. } | TypeExpr::Vec { elem, .. } | TypeExpr::Ref { inner: elem, .. } => {
+            TypeExpr::Array { elem, .. } | TypeExpr::Vec { elem, .. } | TypeExpr::Task { elem, .. } | TypeExpr::Ref { inner: elem, .. } => {
                 self.normalize_type(module, elem)?
             }
             TypeExpr::Path(_) => {}
@@ -245,6 +245,10 @@ impl<'a> Expander<'a> {
             TypeExpr::Vec { elem, span } => {
                 let (elem, key) = self.concrete(module, elem, depth + 1)?;
                 Ok((TypeExpr::Vec { elem: Box::new(elem), span: *span }, format!("vec[{key}]")))
+            }
+            TypeExpr::Task { elem, span } => {
+                let (elem, key) = self.concrete(module, elem, depth + 1)?;
+                Ok((TypeExpr::Task { elem: Box::new(elem), span: *span }, format!("task[{key}]")))
             }
             TypeExpr::Ref { .. } => Err(error(t.span(), "reference type arguments are not supported; use a reference to a type parameter")),
         }
@@ -428,7 +432,7 @@ impl<'a> Expander<'a> {
                     self.expr(module, arg, subst)?;
                 }
             }
-            ExprKind::Unary(_, a) | ExprKind::Field(a, _) | ExprKind::Borrow { expr: a, .. } | ExprKind::Try(a) => {
+            ExprKind::Unary(_, a) | ExprKind::Field(a, _) | ExprKind::Borrow { expr: a, .. } | ExprKind::Try(a) | ExprKind::Spawn(a) => {
                 self.expr(module, a, subst)?;
             }
             ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) | ExprKind::Repeat { value: a, len: b } => {
@@ -507,7 +511,9 @@ fn substitute(ty: &mut TypeExpr, subst: &Subst) {
                 }
             }
         }
-        TypeExpr::Array { elem, .. } | TypeExpr::Vec { elem, .. } | TypeExpr::Ref { inner: elem, .. } => substitute(elem, subst),
+        TypeExpr::Array { elem, .. } | TypeExpr::Vec { elem, .. } | TypeExpr::Task { elem, .. } | TypeExpr::Ref { inner: elem, .. } => {
+            substitute(elem, subst)
+        }
         TypeExpr::Apply { args, .. } => {
             for t in args {
                 substitute(t, subst);

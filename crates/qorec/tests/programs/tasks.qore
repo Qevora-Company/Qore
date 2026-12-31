@@ -1,0 +1,45 @@
+struct Point { x: int, y: float }
+struct Job { from: int, to: int }
+
+fn work(from: int, to: int) -> int {
+    var sum = 0
+    for i in from..to { sum = (sum * 31 + i) % 1000003 }
+    sum
+}
+fn words(name: text, n: int) -> text {
+    var out = "hi {name}"
+    for i in 0..n { out.append("!") }
+    out
+}
+fn list(v: vec[int]) -> vec[int] {
+    var out: vec[int] = []
+    for x in v { out.push(x * 2) }
+    out
+}
+fn point(j: Job) -> Point { Point { x: j.from + j.to, y: 1.5 } }
+fn say(n: int) { print("task {n} says {float(n) / 2.0} and {n * n}") }
+fn same[T](v: T) -> T { v }
+
+fn main() {
+    var tasks: vec[task[int]] = []
+    for i in 0..8 { tasks.push(spawn work(i * 1000000, (i + 1) * 1000000)) }
+    var total = 0
+    for t in tasks { total += t.wait() }
+    print(total)
+    let a = spawn words("Qore".to_text(), 3)
+    let b = spawn list([1, 2, 3])
+    let c = spawn point(Job { from: 1, to: 2 })
+    print(a.wait())
+    print(b.wait())
+    print(c.wait())
+    let d: task[int] = spawn same(5)
+    print(d.wait())
+    let quiet = spawn say(4)
+    quiet.wait()
+    print(quiet.done())
+    for round in 0..200 {
+        let t = spawn words("x".to_text(), round)
+        assert(t.wait().len() == round + 4)
+    }
+    print(heap_bytes() < 1000000)
+}

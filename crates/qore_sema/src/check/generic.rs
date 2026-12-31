@@ -94,9 +94,9 @@ impl<'a> Checker<'a> {
                 }
             }
             (TypeExpr::Ref { inner, .. }, _) => self.unify(module, names, inner, actual, bound),
-            (TypeExpr::Vec { elem, .. }, Type::Vec(t)) | (TypeExpr::Array { elem, .. }, Type::Array(t, _)) => {
-                self.unify(module, names, elem, t, bound)
-            }
+            (TypeExpr::Vec { elem, .. }, Type::Vec(t))
+            | (TypeExpr::Task { elem, .. }, Type::Task(t))
+            | (TypeExpr::Array { elem, .. }, Type::Array(t, _)) => self.unify(module, names, elem, t, bound),
             (TypeExpr::Apply { path, args, .. }, _) => {
                 let Some((template, types)) = self.instance(actual) else { return Ok(()) };
                 if self.template_name(module, path).as_ref() == Some(template) {
@@ -126,6 +126,7 @@ impl<'a> Checker<'a> {
             TypeExpr::Path(p) if p.segments.len() == 1 && names.contains(&p.segments[0].name) => bound.get(&p.segments[0].name).cloned(),
             TypeExpr::Ref { inner, .. } => self.bind(module, names, inner, bound),
             TypeExpr::Vec { elem, .. } => Some(Type::Vec(Box::new(self.bind(module, names, elem, bound)?))),
+            TypeExpr::Task { elem, .. } => Some(Type::Task(Box::new(self.bind(module, names, elem, bound)?))),
             TypeExpr::Array { elem, len, .. } => {
                 let elem = self.bind(module, names, elem, bound)?;
                 match self.consts.eval(&self.items, module, len) {
@@ -163,6 +164,7 @@ impl<'a> Checker<'a> {
             Type::Struct(id) => named(&self.items.structs[*id]),
             Type::Enum(id) => named(&self.items.enums[*id]),
             Type::Vec(t) => TypeExpr::Vec { elem: Box::new(self.written(t, span)), span },
+            Type::Task(t) => TypeExpr::Task { elem: Box::new(self.written(t, span)), span },
             Type::Array(t, n) => {
                 let len = Box::new(ast::Expr { kind: ast::ExprKind::Int(u64::from(*n)), span });
                 TypeExpr::Array { elem: Box::new(self.written(t, span)), len, span }

@@ -16,6 +16,13 @@
 #define QORE_INLINE static inline __attribute__((always_inline))
 #define QORE_COLD __attribute__((cold, noinline))
 
+/* Variables that each thread of a program with tasks has for itself. */
+#ifdef QORE_THREADS
+#define QORE_LOCAL static _Thread_local
+#else
+#define QORE_LOCAL static
+#endif
+
 /* Decimal digits of v, written to end at `end`. Returns the first one. */
 static char *format_int(char *end, int64_t v) {
     static const char pairs[] =
@@ -43,13 +50,53 @@ typedef struct {
     char data[];
 } qore_str;
 
+#ifdef QORE_THREADS
+/* Each thread collects its line, so that the lines of two threads never mix. */
+QORE_LOCAL struct {
+    char *p;
+    size_t n, cap;
+} line;
+
+static void line_flush(void) {
+    if (line.n) fwrite(line.p, 1, line.n, stdout);
+    line.n = 0;
+}
+
+static void out_bytes(const void *p, size_t n) {
+    if (line.cap - line.n < n) {
+        size_t cap = line.cap ? line.cap : 256;
+        while (cap - line.n < n) cap *= 2;
+        char *more = (char *)realloc(line.p, cap);
+        if (!more) {
+            line_flush();
+            fwrite(p, 1, n, stdout);
+            return;
+        }
+        line.p = more;
+        line.cap = cap;
+    }
+    if (n) memcpy(line.p + line.n, p, n);
+    line.n += n;
+}
+
+static void newline_if(int64_t newline) {
+    if (!newline) return;
+    out_bytes("\n", 1);
+    line_flush();
+}
+#else
+static void line_flush(void) {}
+
+static void out_bytes(const void *p, size_t n) { fwrite(p, 1, n, stdout); }
+
 static void newline_if(int64_t newline) {
     if (newline) putchar('\n');
 }
+#endif
 
 void qore_print_int(int64_t v, int64_t newline) {
     char buf[24], *end = buf + sizeof buf, *first = format_int(end, v);
-    fwrite(first, 1, (size_t)(end - first), stdout);
+    out_bytes(first, (size_t)(end - first));
     newline_if(newline);
 }
 
@@ -116,23 +163,23 @@ static void format_fixed(char *buf, double v, int64_t decimals) {
 void qore_print_float(double v, int64_t newline) {
     char buf[FLOAT_BYTES];
     format_float(buf, v);
-    fputs(buf, stdout);
+    out_bytes(buf, strlen(buf));
     newline_if(newline);
 }
 
 void qore_print_fixed(double v, int64_t decimals) {
     char buf[FLOAT_BYTES];
     format_fixed(buf, v, decimals);
-    fputs(buf, stdout);
+    out_bytes(buf, strlen(buf));
 }
 
 void qore_print_bool(int64_t v, int64_t newline) {
-    fputs(v ? "true" : "false", stdout);
+    out_bytes(v ? "true" : "false", v ? 4 : 5);
     newline_if(newline);
 }
 
 void qore_print_str(const qore_str *s, int64_t newline) {
-    fwrite(s->data, 1, (size_t)s->len, stdout);
+    out_bytes(s->data, (size_t)s->len);
     newline_if(newline);
 }
 
@@ -149,7 +196,7 @@ void qore_fill(int64_t *dst, int64_t value, int64_t count) {
 }
 
 /* Both sides of a failed comparison, shown below the panic message. */
-static struct {
+QORE_LOCAL struct {
     enum { NOTE_NONE, NOTE_INT, NOTE_FLOAT, NOTE_BOOL, NOTE_STR } kind;
     int64_t integer;
     double real;
@@ -199,7 +246,16 @@ static void print_notes(void) {
 /* Last words of a part of the runtime that others are waiting for. */
 static void (*qore_on_fail)(void);
 
+#ifdef QORE_THREADS
+/* Returns only in the first thread that panics. */
+static void fail_alone(void);
+#endif
+
 static void fail(const char *message, size_t len, const qore_str *at) {
+#ifdef QORE_THREADS
+    fail_alone();
+#endif
+    line_flush();
     void (*last)(void) = qore_on_fail;
     qore_on_fail = 0;
     if (last) last();
@@ -240,8 +296,32 @@ int64_t qore_test_index(void) {
 
 extern int64_t qore_main(void);
 
-int main(void) {
+#ifdef _WIN32
+__declspec(dllimport) unsigned int __stdcall GetConsoleOutputCP(void);
+__declspec(dllimport) int __stdcall SetConsoleOutputCP(unsigned int);
+static unsigned int old_page;
+static void restore_page(void) { SetConsoleOutputCP(old_page); }
+
+/* Text is UTF-8. Leave the console as it was afterwards. */
+static void console(void) {
+    old_page = GetConsoleOutputCP();
+    if (old_page && old_page != 65001 && SetConsoleOutputCP(65001)) atexit(restore_page);
+}
+#else
+static void console(void) {}
+#endif
+
+/* What the program was started with. */
+static int arg_count;
+static char **arg_values;
+
+int main(int argc, char **argv) {
+    arg_count = argc;
+    arg_values = argv;
+    (void)arg_count, (void)arg_values;
+    console();
     int64_t status = qore_main();
+    line_flush();
     fflush(stdout);
     return (int)status;
 }
@@ -263,16 +343,18 @@ _Static_assert(offsetof(qore_heap, len) == 0 && offsetof(qore_heap, cap) == 8 &&
 
 #define QORE_HEAP_LIMIT ((size_t)1024 * 1024 * 1024)
 #define QORE_OBJECT_LIMIT ((size_t)256 * 1024 * 1024)
-static size_t heap_bytes;
+/* Negative in a thread that drops more than it made: values move between
+ * threads with their memory. */
+QORE_LOCAL int64_t heap_bytes;
 
 static void heap_fail(const char *message, const qore_str *at) {
     fail(message, strlen(message), at);
 }
 
 static void count_header(const qore_str *at) {
-    if (heap_bytes > QORE_HEAP_LIMIT - sizeof(qore_heap))
+    if (heap_bytes > (int64_t)(QORE_HEAP_LIMIT - sizeof(qore_heap)))
         heap_fail("heap allocation limit exceeded", at);
-    heap_bytes += sizeof(qore_heap);
+    heap_bytes += (int64_t)sizeof(qore_heap);
 }
 
 /* Small pieces of memory that were freed, by size. Programs that build many short
@@ -289,7 +371,7 @@ static void count_header(const qore_str *at) {
 #define QORE_KEEP 64
 #endif
 #define QORE_SMALL ((size_t)256)
-static struct {
+QORE_LOCAL struct {
     void *first;
     size_t count;
 } pieces[QORE_SMALL / 8 + 1];
@@ -338,8 +420,8 @@ static unsigned char *piece_resize(unsigned char *old, size_t old_size, size_t s
 
 /* The last large mapping that was freed, so a loop that makes and drops a big
  * list does not return its memory to the system every time. */
-static unsigned char *spare;
-static size_t spare_size;
+QORE_LOCAL unsigned char *spare;
+QORE_LOCAL size_t spare_size;
 
 static size_t large_offset(const unsigned char *p) { return (uintptr_t)p & (QORE_LARGE - 1); }
 
@@ -368,7 +450,7 @@ static void storage_free(unsigned char *p, size_t size) {
 }
 
 static QORE_COLD unsigned char *large_storage(unsigned char *old, size_t old_size, size_t size) {
-    static size_t count;
+    QORE_LOCAL size_t count;
     int moves = old_size >= QORE_LARGE;
     size_t offset = moves ? large_offset(old) : count++ % QORE_SHIFTS * QORE_SHIFT;
     unsigned char *p;
@@ -436,17 +518,17 @@ static QORE_COLD void grow_elements(qore_heap *h, size_t need, const qore_str *a
         cap *= 2;
     }
     size_t delta = (cap - h->cap) * h->width;
-    if (delta > QORE_HEAP_LIMIT - heap_bytes) {
+    if ((int64_t)delta > (int64_t)QORE_HEAP_LIMIT - heap_bytes) {
         cap = need;
         delta = (cap - h->cap) * h->width;
-        if (delta > QORE_HEAP_LIMIT - heap_bytes)
+        if ((int64_t)delta > (int64_t)QORE_HEAP_LIMIT - heap_bytes)
             heap_fail("heap allocation limit exceeded", at);
     }
     unsigned char *p = storage_resize(h->data, h->cap * h->width, cap * h->width);
     if (!p) heap_fail("heap allocation failed", at);
     h->data = p;
     h->cap = cap;
-    heap_bytes += delta;
+    heap_bytes += (int64_t)delta;
 }
 
 /* Capacity never exceeds the object limit, so the common case is one compare. */
@@ -460,7 +542,7 @@ qore_heap *qore_vec_new(int64_t width, const qore_str *at) {
 
 void qore_heap_drop(qore_heap *h) {
     if (!h) return;
-    heap_bytes -= sizeof *h + h->cap * h->width;
+    heap_bytes -= (int64_t)(sizeof *h + h->cap * h->width);
     storage_free(h->data, h->cap * h->width);
     piece_free(h, sizeof *h);
 }
@@ -473,7 +555,7 @@ qore_heap *qore_heap_clone(const qore_heap *h, const qore_str *at) {
     return copy;
 }
 
-int64_t qore_heap_bytes(void) { return (int64_t)heap_bytes; }
+int64_t qore_heap_bytes(void) { return heap_bytes; }
 
 void qore_heap_reserve(qore_heap *h, int64_t count, const qore_str *at) {
     if (count < 0 || (uint64_t)count > QORE_OBJECT_LIMIT / h->width)
@@ -580,6 +662,6 @@ int64_t qore_text_eq(const qore_heap *h, const qore_str *s) {
 }
 
 void qore_print_text(const qore_heap *h, int64_t newline) {
-    if (h->len) fwrite(h->data, 1, h->len, stdout);
+    if (h->len) out_bytes(h->data, h->len);
     newline_if(newline);
 }

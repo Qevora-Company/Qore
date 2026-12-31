@@ -10,10 +10,17 @@
 #include <sys/stat.h>
 #include <time.h>
 #ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
 #include <io.h>
 #ifndef S_IFMT
 #define S_IFMT _S_IFMT
 #define S_IFREG _S_IFREG
+#define S_IFDIR _S_IFDIR
 #endif
 #else
 #include <fcntl.h>
@@ -28,6 +35,19 @@ typedef struct {
 #define STR(name) const void *name, int64_t name##_is_text
 #define VIEW(name) view_of(name, name##_is_text)
 #define AT const qore_str *at
+/* The server and the store belong to the first thread. */
+#ifdef QORE_THREADS
+#define QORE_LIBRARY 1
+QORE_LOCAL bool in_task;
+#define FIRST_THREAD(at) \
+    if (in_task) fail_in_task(at)
+static void fail_in_task(const qore_str *at) {
+    static const char message[] = "`web::` and `db::` work only outside of tasks; return a value from the task instead";
+    fail(message, sizeof message - 1, at);
+}
+#else
+#define FIRST_THREAD(at) (void)at
+#endif
 #define LIT(s) ((view){"" s, sizeof(s) - 1})
 
 static view view_of(const void *p, int64_t is_text) {
@@ -115,6 +135,73 @@ static char *c_string(view v) {
     s[v.n] = 0;
     return s;
 }
+
+/* ----- names of files -----
+ *
+ * They are UTF-8 everywhere. Windows wants them wide. */
+
+#ifdef _WIN32
+typedef struct _stat64 file_info;
+
+/* `s` as Windows writes it, to be freed. */
+static wchar_t *wide(const char *s) {
+    int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, NULL, 0);
+    wchar_t *w = must(malloc((size_t)(n < 1 ? 1 : n) * sizeof *w));
+    w[0] = 0;
+    MultiByteToWideChar(CP_UTF8, 0, s, -1, w, n);
+    return w;
+}
+
+static void put_wide(buf *b, const wchar_t *w) {
+    int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
+    if (n < 2) return;
+    WideCharToMultiByte(CP_UTF8, 0, w, -1, room(b, (size_t)n), n, NULL, NULL);
+    b->n += (size_t)n - 1;
+}
+
+static FILE *open_file(const char *path, const char *mode) {
+    wchar_t *p = wide(path), *m = wide(mode);
+    FILE *f = _wfopen(p, m);
+    free(p);
+    free(m);
+    return f;
+}
+
+static bool find_file(const char *path, file_info *info) {
+    wchar_t *p = wide(path);
+    int result = _wstat64(p, info);
+    free(p);
+    return result == 0;
+}
+
+static bool move_file(const char *from, const char *to) {
+    wchar_t *a = wide(from), *b = wide(to);
+    bool fine = MoveFileExW(a, b, MOVEFILE_REPLACE_EXISTING) != 0;
+    if (!fine) errno = EACCES;
+    free(a);
+    free(b);
+    return fine;
+}
+#else
+typedef struct stat file_info;
+
+static FILE *open_file(const char *path, const char *mode) {
+#ifdef __GLIBC__
+    char with[8]; /* so that started programs do not inherit it */
+    snprintf(with, sizeof with, "%se", mode);
+    mode = with;
+#endif
+    return fopen(path, mode);
+}
+
+static bool find_file(const char *path, file_info *info) {
+    return stat(path, info) == 0;
+}
+
+static bool move_file(const char *from, const char *to) {
+    return rename(from, to) == 0;
+}
+#endif
 
 /* ----- text ----- */
 
@@ -608,7 +695,7 @@ static bool json_value(cursor *c, int depth, view name, const view *path, view *
  * the same document does not read it again. */
 #define JSON_KEEP (1 << 20)
 
-static struct {
+QORE_LOCAL struct {
     buf document, nodes;
     bool filled, sound;
     /* The element of a list that was last asked for: the next one is near. */
@@ -724,9 +811,9 @@ int64_t qore_text_json_bool(STR(self), STR(path), int64_t otherwise, AT) {
 
 /* Read a whole file. False if there is none. */
 static bool read_file(const char *path, buf *out) {
-    struct stat info;
-    if (stat(path, &info) != 0 || (info.st_mode & S_IFMT) != S_IFREG) return false;
-    FILE *f = fopen(path, "rb");
+    file_info info;
+    if (!find_file(path, &info) || (info.st_mode & S_IFMT) != S_IFREG) return false;
+    FILE *f = open_file(path, "rb");
     if (!f) return false;
     size_t got;
     do {
@@ -758,15 +845,15 @@ qore_heap *qore_file_read(STR(path), AT) {
 
 int64_t qore_file_exists(STR(path), AT) {
     char *p = path_string(VIEW(path), at);
-    struct stat info;
-    bool found = stat(p, &info) == 0;
+    file_info info;
+    bool found = find_file(p, &info);
     free(p);
     return found;
 }
 
 static int64_t write_file(view path, view content, const char *mode, AT) {
     char *p = path_string(path, at);
-    FILE *f = fopen(p, mode);
+    FILE *f = open_file(p, mode);
     free(p);
     if (!f) return 0;
     bool fine = fwrite(content.p, 1, content.n, f) == content.n;
@@ -783,17 +870,35 @@ int64_t qore_file_append(STR(path), STR(content), AT) {
 
 qore_heap *qore_env_get(STR(name), STR(otherwise), AT) {
     char *n = c_string(VIEW(name));
+#ifdef _WIN32
+    wchar_t *w = wide(n);
+    const wchar_t *value = _wgetenv(w);
+    free(w);
+    free(n);
+    buf plain = {0};
+    if (value) put_wide(&plain, value);
+    qore_heap *h = new_text(value ? (view){plain.p, plain.n} : VIEW(otherwise), at);
+    free(plain.p);
+    return h;
+#else
     const char *value = getenv(n);
     free(n);
     return new_text(value ? (view){value, strlen(value)} : VIEW(otherwise), at);
+#endif
 }
 
 /* ----- time and random numbers ----- */
 
 static int64_t clock_ms(void) {
+#ifdef _WIN32
+    FILETIME t; /* in steps of 100 ns since 1601 */
+    GetSystemTimeAsFileTime(&t);
+    return (int64_t)(((uint64_t)t.dwHighDateTime << 32 | t.dwLowDateTime) / 10000) - 11644473600000;
+#else
     struct timespec t;
     timespec_get(&t, TIME_UTC);
     return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+#endif
 }
 
 int64_t qore_time_now(AT) {
@@ -1007,13 +1112,14 @@ static bool db_number(view *s, char stop, size_t *out) {
 }
 
 void qore_db_open(STR(path), AT) {
+    FIRST_THREAD(at);
     db_check(at);
     view name = VIEW(path);
     if (db.file || db.count) fail_with("db::open must come first, and only once", at);
     char *p = path_string(name, at);
     buf old = {0};
-    struct stat info;
-    if (stat(p, &info) == 0 && !read_file(p, &old)) fail_about("cannot read", name, NULL, at);
+    file_info info;
+    if (find_file(p, &info) && !read_file(p, &old)) fail_about("cannot read", name, NULL, at);
     view header = LIT("qore-db 1\n"), s = {old.p ? old.p : "", old.n};
     if (s.n >= header.n && memcmp(s.p, header.p, header.n) == 0) {
         s.p += header.n, s.n -= header.n;
@@ -1042,7 +1148,7 @@ void qore_db_open(STR(path), AT) {
     if (!old.n || s.n || changes > db.count * 2 + 100) {
         char *next = must(malloc(strlen(p) + 5));
         strcat(strcpy(next, p), ".new");
-        FILE *f = fopen(next, "wb");
+        FILE *f = open_file(next, "wb");
         if (!f) fail_about("cannot write", name, strerror(errno), at);
         fwrite(header.p, 1, header.n, f);
         for (size_t i = 0; i < db.used; i++) {
@@ -1054,33 +1160,37 @@ void qore_db_open(STR(path), AT) {
 #ifdef _WIN32
         if (fine) remove(p);
 #endif
-        if (!fine || rename(next, p) != 0) fail_about("cannot write", name, strerror(errno), at);
+        if (!fine || !move_file(next, p)) fail_about("cannot write", name, strerror(errno), at);
         free(next);
     }
-    db.file = fopen(p, "ab");
+    db.file = open_file(p, "ab");
     if (!db.file) fail_about("cannot write", name, strerror(errno), at);
     free(old.p);
     free(p);
 }
 
 void qore_db_set(STR(key), STR(value), AT) {
+    FIRST_THREAD(at);
     db_check(at);
     db_put(VIEW(key), VIEW(value));
     db_log('=', VIEW(key), VIEW(value));
 }
 
 qore_heap *qore_db_get(STR(key), AT) {
+    FIRST_THREAD(at);
     db_check(at);
     const db_entry *e = db_find(VIEW(key));
     return new_text(e ? (view){e->value, e->value_len} : LIT(""), at);
 }
 
 int64_t qore_db_has(STR(key), AT) {
+    FIRST_THREAD(at);
     db_check(at);
     return db_find(VIEW(key)) != NULL;
 }
 
 int64_t qore_db_remove(STR(key), AT) {
+    FIRST_THREAD(at);
     db_check(at);
     if (!db_drop(VIEW(key))) return 0;
     db_log('-', VIEW(key), LIT(""));
@@ -1088,11 +1198,13 @@ int64_t qore_db_remove(STR(key), AT) {
 }
 
 int64_t qore_db_len(AT) {
+    FIRST_THREAD(at);
     db_check(at);
     return (int64_t)db.count;
 }
 
 qore_heap *qore_db_key(int64_t index, AT) {
+    FIRST_THREAD(at);
     db_check(at);
     if ((uint64_t)index >= db.count) fail_with("db::key index out of bounds", at);
     if (db.used != db.count) db_rebuild();

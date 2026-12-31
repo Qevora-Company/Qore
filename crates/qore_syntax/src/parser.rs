@@ -2,7 +2,7 @@
 
 use crate::ast::*;
 use crate::lexer::{lex, Part, Token, TokenKind};
-use qore_diag::{Diagnostic, Span};
+use qore_diag::{closest, Diagnostic, Span};
 
 /// Bounds recursion so hostile input cannot overflow the compiler's stack,
 /// here or in later passes that walk the tree. Embedders should run the
@@ -13,6 +13,8 @@ type PResult<T> = Result<T, Diagnostic>;
 
 /// Reported per file, so that one mistake cannot bury the reader.
 const MAX_ERRORS: usize = 20;
+
+const STATEMENTS: &[&str] = &["let", "var", "if", "while", "for", "loop", "return", "match", "break", "continue"];
 
 /// Digits after the point that `{x:.N}` accepts.
 const MAX_DECIMALS: u64 = 17;
@@ -100,7 +102,19 @@ impl Parser {
         if self.is(p) {
             Ok(self.bump().span)
         } else {
-            Err(self.error(format!("expected `{p}`")))
+            let found = match self.peek() {
+                TokenKind::Ident(name) if p.starts_with(char::is_alphabetic) => closest(name, [p]),
+                _ => None,
+            };
+            Err(self.error(format!("expected `{p}`")).did_you_mean(self.span(), found))
+        }
+    }
+
+    /// Explain `error` by a misspelled keyword just before it, as in `vur x = 1`.
+    fn misspelled(&self, error: Diagnostic) -> Diagnostic {
+        match &self.tokens[self.pos.saturating_sub(1)].kind {
+            TokenKind::Ident(name) => error.did_you_mean(self.prev_span(), closest(name, STATEMENTS.iter().copied())),
+            _ => error,
         }
     }
 
@@ -339,7 +353,12 @@ impl Parser {
             };
             Item { public, name, kind: ItemKind::Module { items } }
         } else {
-            return Err(self.error("expected `fn`, `struct`, `enum`, `impl`, `const`, `mod` or `test`"));
+            let error = self.error("expected `fn`, `struct`, `enum`, `impl`, `const`, `mod` or `test`");
+            let found = match self.peek() {
+                TokenKind::Ident(name) => closest(name, ["fn", "struct", "enum", "impl", "const", "mod", "pub", "test"]),
+                _ => None,
+            };
+            return Err(error.did_you_mean(self.span(), found));
         };
         out.push(item);
         self.depth -= 1;
@@ -401,7 +420,11 @@ impl Parser {
         } else {
             let mut path = self.path()?;
             let implied = self.expand_self(&mut path);
-            if path.text() == "vec" && self.eat("[") {
+            if path.text() == "task" && self.eat("[") {
+                let elem = Box::new(self.type_expr()?);
+                self.expect("]")?;
+                TypeExpr::Task { elem, span: start.to(self.prev_span()) }
+            } else if path.text() == "vec" && self.eat("[") {
                 let elem = Box::new(self.type_expr()?);
                 self.expect("]")?;
                 TypeExpr::Vec { elem, span: start.to(self.prev_span()) }
@@ -530,7 +553,7 @@ impl Parser {
         if self.eat(";") || self.is("}") || self.tok().newline_before {
             Ok(())
         } else {
-            Err(self.error("expected `;` or a new line"))
+            Err(self.misspelled(self.error("expected `;` or a new line")))
         }
     }
 
@@ -685,6 +708,12 @@ impl Parser {
         Ok(parts)
     }
 
+    /// Whether a name follows on the same line.
+    fn spawns(&self) -> bool {
+        let next = &self.tokens[(self.pos + 1).min(self.tokens.len() - 1)];
+        matches!(next.kind, TokenKind::Ident(_)) && !next.newline_before
+    }
+
     fn primary(&mut self) -> PResult<Expr> {
         let start = self.span();
         let kind = match self.peek().clone() {
@@ -753,6 +782,15 @@ impl Parser {
                         ExprKind::Array(elems)
                     }
                 }
+            }
+            // `spawn` is contextual: it is only special before a name.
+            TokenKind::Ident(word) if word == "spawn" && self.spawns() => {
+                self.bump();
+                let call = self.primary()?;
+                if !matches!(call.kind, ExprKind::Call { .. }) {
+                    return Err(Diagnostic::new("E0100", call.span, "`spawn` needs a call of a function, as in `spawn work(5)`"));
+                }
+                ExprKind::Spawn(Box::new(call))
             }
             TokenKind::Ident(_) => {
                 let mut path = self.path()?;

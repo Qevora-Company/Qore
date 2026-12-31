@@ -23,6 +23,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 // Empty on unsupported targets or if a host C compiler was unavailable.
 const RUNTIME_OBJECT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/qore-runtime.o"));
 /// The same with the library.
+const TASKS_OBJECT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/qore-tasks.o"));
 const LIBRARY_OBJECT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/qore-library.o"));
 
 /// Stack needed to compile the most deeply nested program the parser accepts.
@@ -412,6 +413,8 @@ pub fn library(wanted: Option<&str>) -> String {
 fn libraries(module: &qore_ir::Module) -> &'static [&'static str] {
     if cfg!(windows) && qore_codegen::uses_library(module) {
         &["-lws2_32"]
+    } else if !cfg!(windows) && qore_codegen::uses_tasks(module) {
+        &["-pthread"]
     } else {
         &[]
     }
@@ -481,7 +484,11 @@ fn link(object: &[u8], module: &qore_ir::Module, temp: &TempDir) -> Result<PathB
             .output()
             .map_err(|e| Error::Other(format!("cannot run `{}`: {e}", cc.to_string_lossy())))
     };
-    let embedded = if qore_codegen::uses_library(module) { LIBRARY_OBJECT } else { RUNTIME_OBJECT };
+    let embedded = match (qore_codegen::uses_tasks(module), qore_codegen::uses_library(module)) {
+        (true, _) => TASKS_OBJECT,
+        (false, true) => LIBRARY_OBJECT,
+        (false, false) => RUNTIME_OBJECT,
+    };
     // Custom wrappers (for example sanitizers), cross targets and explicit
     // source mode must compile the C runtime with the requested toolchain.
     if !embedded.is_empty() && std::env::var_os("QORE_CC").is_none() && std::env::var_os("QORE_RUNTIME_SOURCE").is_none() {

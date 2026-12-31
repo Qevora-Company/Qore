@@ -32,7 +32,9 @@ const FOREIGN_TYPES: &[(&str, &str)] = &[
     ("Vec", "vec"),
     ("list", "vec"),
 ];
-const FUNCTIONS: &[&str] = &["print", "write", "len", "clone", "panic", "assert", "float", "int"];
+const FUNCTIONS: &[&str] = &["print", "write", "len", "clone", "panic", "assert", "float", "int", "text_new"];
+/// Words that a lone name can be a misspelling of.
+const WORDS: &[&str] = &["break", "continue", "return", "true", "false"];
 
 pub(super) fn block(stmts: Vec<Stmt>, tail: Expr) -> Expr {
     let (ty, span) = (tail.ty.clone(), tail.span);
@@ -242,6 +244,7 @@ impl Checker<'_> {
             Type::Int => &["abs", "min", "max", "to_float", "to_text"],
             Type::Float => &["sqrt", "abs", "min", "max", "to_int", "to_text"],
             Type::Unit => &[][..],
+            Type::Task(_) => &["wait", "done"],
             _ => &["clone", "to_text", "to_json"],
         };
         if builtins.contains(&name.name.as_str()) {
@@ -268,6 +271,10 @@ impl Checker<'_> {
     }
 
     fn builtin_method(&mut self, receiver: Expr, name: &str, args: &[ast::Expr], span: Span) -> Expr {
+        if let Type::Task(result) = &receiver.ty {
+            let (b, ty) = if name == "wait" { (Builtin::TaskWait, (**result).clone()) } else { (Builtin::TaskDone, Type::Bool) };
+            return Expr { ty, span, kind: ExprKind::Builtin(b, vec![receiver]) };
+        }
         let b = match name {
             "len" => Builtin::Len,
             "clone" => Builtin::Clone,
@@ -422,7 +429,8 @@ impl Checker<'_> {
                 return Some(name.to_string());
             }
         }
-        self.similar(&self.module, p, |k| matches!(k, SymbolKind::Function(_) | SymbolKind::Const(_)), FUNCTIONS)
+        let known: Vec<&str> = FUNCTIONS.iter().chain(WORDS).copied().collect();
+        self.similar(&self.module, p, |k| matches!(k, SymbolKind::Function(_) | SymbolKind::Const(_)), &known)
     }
 }
 

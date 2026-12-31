@@ -1,0 +1,39 @@
+// Files, folders and other programs. The program starts itself.
+fn main() {
+    let me = env::program()
+    if env::arg(0) == "child" {
+        print("{env::args()} [{env::arg(1)}] [{env::arg(2)}] [{env::arg(9)}]")
+        while !input::ended() { print("got {input::line()}") }
+        panic("child ends")
+    }
+    let dir = "{me} files/ünïcode/عربي"
+    assert(file::make_folder(dir))
+    assert(file::is_folder(dir))
+    assert(file::write("{dir}/a b.txt", "hello"))
+    assert(file::make_folder("{dir}/sub"))
+    print(file::list(dir))
+    print(file::size("{dir}/a b.txt"))
+    assert(file::changed("{dir}/a b.txt") > 1700000000000)
+    assert(file::move("{dir}/a b.txt", "{dir}/c.txt"))
+    assert(!file::remove(dir))
+    assert(file::remove("{dir}/c.txt"))
+    assert(file::remove("{dir}/sub"))
+    assert(file::remove(dir) && file::remove("{me} files/ünïcode") && file::remove("{me} files"))
+    let out = process::run("", me, "child\nq\"uo te\\\nend\\", "one\ntwo\n")
+    print(out.replace("\r", "").part("qore panic: child ends", 0))
+    print(process::result())
+    let id = process::start(".", me, "child\n\nx")
+    assert(id > 0)
+    assert(process::write(id, "typed\n"))
+    var seen = text_new("")
+    while !seen.contains("typed") { seen.append(process::output(id)); time::sleep(5) }
+    assert(process::running(id))
+    process::stop(id)
+    print(process::status(id))
+    assert(!process::write(id, "x"))
+    let long = "0123456789".replace("0", "0000000000").replace("0", "00000000000000000000")
+    print(process::run("", me, "child\nx\ny", "{long}{long}{long}{long}").len() > 4 * long.len())
+    print(process::start("", "no-such-program", ""))
+    print(process::run("", "no-such-program", "", ""))
+    print(process::result())
+}

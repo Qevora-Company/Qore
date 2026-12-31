@@ -1,0 +1,8 @@
+// expect: this task was already waited for
+fn five() -> int { 5 }
+fn main() {
+    let t = spawn five()
+    print(t.wait())
+    let again = t
+    print(again.wait())
+}

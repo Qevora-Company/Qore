@@ -35,6 +35,7 @@ fn fix_repairs_common_mistakes() {
         ("let p = P { x: 1 }\n eat(p)\n eat(p)", "let p = P { x: 1 }\n eat(clone(p))\n eat(p)"),
         ("let a = [P { x: 1 }]\n eat(a[0])", "let a = [P { x: 1 }]\n eat(clone(a[0]))"),
         ("half(3)", "half(float(3))"),
+        ("let a = 7\n half(a / 2)", "let a = 7\n half(float(a) / float(2))"),
         ("for i in 3 { print(i) }", "for i in 0..3 { print(i) }"),
         ("print(\"{\")", "print(\"{{\")"),
         ("var t = text_new(\"n\")\n t.append(5)", "var t = text_new(\"n\")\n t.append(\"{5}\")"),
@@ -53,6 +54,18 @@ fn fix_only_guesses_when_asked() {
     let (text, left) = fixed(text, true);
     assert_eq!(text, "struct Point { width: int }\nfn main() {\n let p: Point = Point { width: 1 }\n print(p.width)\n}\n");
     assert!(left.is_empty());
+}
+
+#[test]
+fn fix_knows_keywords_and_swapped_letters() {
+    let wrong = "fn mian() {\n vur n = 0\n wihle n < 9 {\n  n += 1\n  if n == 5 {\n   brek\n  }\n }\n prnit(n)\n}\n";
+    let right = "fn main() {\n var n = 0\n while n < 9 {\n  n += 1\n  if n == 5 {\n   break\n  }\n }\n print(n)\n}\n";
+    assert_eq!(fixed(wrong, true), (right.to_string(), vec![]));
+    // A wrong guess here would stop the program.
+    let (same, left) = fixed("fn main() { panc(\"x\") }\n", true);
+    assert_eq!((same.as_str(), left), ("fn main() { panc(\"x\") }\n", vec!["E0228"]));
+    let deep = "fn half(x: float) { }\nfn main() { half(7 / 2 + 1) }\n";
+    assert_eq!(fixed(deep, true), (deep.to_string(), vec!["E0210"]));
 }
 
 #[test]

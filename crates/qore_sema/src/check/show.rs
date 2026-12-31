@@ -156,6 +156,9 @@ impl Checker<'_> {
                 w.put_str("\"", span);
             }
             Type::Int | Type::Float | Type::Bool | Type::Str | Type::Text => w.put(value, decimals),
+            Type::Task(_) => {
+                self.error("E0230", span, "a task cannot be written; write what `.wait()` returns");
+            }
             Type::Struct(id) => {
                 let def = self.program.structs[*id].clone();
                 let json = w.json;

@@ -1,0 +1,4 @@
+// expect: E0230
+fn five() -> int { 5 }
+fn main() { let t = spawn five()
+ print(t) }
