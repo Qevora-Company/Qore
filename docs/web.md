@@ -79,6 +79,36 @@ the answer that follows it is sent. All values are also in memory, so this is
 for data that fits there. A power cut can lose the last moments, because Qore
 does not force the disk to write.
 
+## Asking other servers, and slow work
+
+`http::get("https://..")` and `http::post(url, body)` return what a server
+answers; `http::status()` is its status, or 0 if there was no answer, and then
+`http::error()` says why. `http::send(method, url, headers, body)` does the rest.
+They use the `curl` that comes with Windows, macOS and most Linux systems.
+
+The server waits while a request like that runs. Give slow work to a task, and
+send the result over a WebSocket when it is ready:
+
+```qore
+fn weather(city: text) -> text { http::get("https://wttr.in/{city.url_encode()}?format=3") }
+
+fn main() {
+    web::listen(8080)
+    web::every(50)
+    var jobs: vec[task[text]] = []
+    while web::next() {
+        if web::post("/weather/:city") {
+            jobs.push(spawn weather(web::param("city")))
+            web::text("on its way")
+        } else if web::opened("/news") {
+        } else if web::tick() && !jobs.is_empty() && jobs[0].done() {
+            let job = jobs.pop()
+            web::broadcast("/news", job.wait())
+        }
+    }
+}
+```
+
 ## Speed and more processor cores
 
 `qore run shop --release` is the fast build. One process answers one request at
@@ -94,7 +124,10 @@ disconnected. With `web::workers`, even `web::workers(1)`, a new copy starts.
 
 * The server listens to this computer only. Start it with `HOST=0.0.0.0` to let
   others connect, and set `PORT` if the project reads it, as the templates do.
-* There is no HTTPS or HTTP/2. Put a proxy such as Caddy or nginx in front.
+* The server itself has no HTTPS or HTTP/2. Put a proxy such as Caddy or nginx in
+  front; Caddy needs one line, `example.com { reverse_proxy localhost:8080 }`, and
+  gets the certificate by itself. Requests that your program makes with `http::`
+  can use HTTPS.
 * Text from visitors belongs into a page only as `.html()`, which makes `<`
   harmless. `json { .. }` and `to_json` escape by themselves.
 * Browsers may open WebSockets, and read answers, only from pages of the same

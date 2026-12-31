@@ -22,7 +22,8 @@ variant     = IDENT [ "(" type { "," type } [ "," ] ")" ] ;
 const       = "const" IDENT ":" type "=" expr end ;
 module      = "mod" IDENT ( "{" { item } "}" | end ) ;
 field       = IDENT ":" type ;
-type        = "&" [ "mut" ] type | "[" type ";" expr "]" | "vec" "[" type "]" | path [ type_args ] ;
+type        = "&" [ "mut" ] type | "[" type ";" expr "]" | "vec" "[" type "]" | "task" "[" type "]"
+            | "fn" "(" [ type { "," type } [ "," ] ] ")" [ "->" type ] | path [ type_args ] ;
 path        = IDENT { "::" IDENT } ;
 
 block       = "{" { statement } [ expr ] "}" ;
@@ -59,7 +60,10 @@ primary     = INT | FLOAT | STRING | TEMPLATE | "true" | "false"
             | "[" [ expr { "," expr } [ "," ] ] "]"
             | "[" expr ";" expr "]"
             | "(" expr ")"
+            | "spawn" expr_path "(" [ expr { "," expr } [ "," ] ] ")"
+            | closure
             | if | match | block ;
+closure     = ( "||" | "|" [ IDENT [ ":" type ] { "," IDENT [ ":" type ] } [ "," ] ] "|" ) ( expr | "->" type block ) ;
 (* A struct literal is not allowed in the head of if/while/for/match unless
    parenthesized. *)
 if          = "if" expr block [ "else" ( if | block ) ] ;

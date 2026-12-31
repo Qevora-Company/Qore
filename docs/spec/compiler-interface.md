@@ -27,8 +27,8 @@ The compiler recurses over the syntax tree. Run it through
 
 ## JSON
 
-`qorec <file> --emit ast|hir|ir` prints one object: `{"schema": 5, "items": [...]}`,
-`{"schema": 3, "program": {...}}` or `{"schema": 5, "module": {...}}`. Field
+`qorec <file> --emit ast|hir|ir` prints one object: `{"schema": 7, "items": [...]}`,
+`{"schema": 3, "program": {...}}` or `{"schema": 6, "module": {...}}`. Field
 names follow the Rust definitions in `qore_syntax::ast`, `qore_sema::hir` and
 `qore_ir`. Enums are externally tagged (serde's default).
 
@@ -69,7 +69,7 @@ entry. See `crates/qore_ir/src/lib.rs`.
 
 `qorec <file> --emit c` prints the C source that release builds compile. It is an implementation detail and has no schema.
 
-IR schema 5 adds the `Heap` register type. Memory that holds an owner is only read and written through registers of that type. AST schema 5 adds `Template` and `Method` expressions, `ForEach` statements, methods as functions named `Type::method` and tests as functions named `test <name>`. HIR schema 3 adds `For.each`, vector elements as `Index` places, `Sqrt` and `Append`, and lets `Assert` carry the values it compared. IR schema 4 adds `Element::Words` for structs in vectors, `VecAddr`, `SqrtF`, formatting calls, and `Note`, which records a value to show if the next instruction panics. IR schema 3 passes vector elements to `VecPush`/`VecSet` and returns them from `VecGet`/`VecPop` as registers instead of through a stack slot, and gives vector operations an element size (`Byte` for `bool`, otherwise `Word`). AST schema 4 adds generic aggregate type parameters, applied type expressions and explicit type arguments on struct literals and enum patterns. AST schema 3 added vector type expressions; HIR and IR schema 2 add owned heap types and runtime operations. AST schema 2 introduced `Function.type_params` and `Call.type_args` arrays.
+AST schema 7 adds `Closure` expressions and `Fn` types. In HIR a function value is a struct literal of type `Fn`, whose first word is the number of the function, and calls go through a function named `call fn(..)`. AST and IR schema 6 add tasks: `Spawn` and `Task` in the AST, `TaskNew`, `TaskStart`, `TaskWait`, `TaskDone` and `TaskFree` in the IR. IR schema 5 adds the `Heap` register type. Memory that holds an owner is only read and written through registers of that type. AST schema 5 adds `Template` and `Method` expressions, `ForEach` statements, methods as functions named `Type::method` and tests as functions named `test <name>`. HIR schema 3 adds `For.each`, vector elements as `Index` places, `Sqrt` and `Append`, and lets `Assert` carry the values it compared. IR schema 4 adds `Element::Words` for structs in vectors, `VecAddr`, `SqrtF`, formatting calls, and `Note`, which records a value to show if the next instruction panics. IR schema 3 passes vector elements to `VecPush`/`VecSet` and returns them from `VecGet`/`VecPop` as registers instead of through a stack slot, and gives vector operations an element size (`Byte` for `bool`, otherwise `Word`). AST schema 4 adds generic aggregate type parameters, applied type expressions and explicit type arguments on struct literals and enum patterns. AST schema 3 added vector type expressions; HIR and IR schema 2 add owned heap types and runtime operations. AST schema 2 introduced `Function.type_params` and `Call.type_args` arrays.
 AST output shows the source templates; HIR/IR and function graph show concrete
 instances, with names such as `math::identity[int]`. Multiple instances share
 the original template source span; context source excerpts point to the template.

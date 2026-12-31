@@ -17,6 +17,7 @@ The person sees the difference and decides. Never say that you changed, ran or t
 - Lists, text and structs move when passed by value. Borrow with `&v` for a parameter `v: &vec[int]`, or `&mut v` for `v: &mut vec[int]`. Copy with `clone(v)`.
 - `struct Point { x: int, y: int }`, `Point { x: 1, y: 2 }`, `impl Point { fn sum(self: &Point) -> int { self.x + self.y } }`
 - `enum Shape { Dot, Circle(float) }`, `match s { Shape::Dot => 0.0, Shape::Circle(r) => r }`. `Option` and `Result` are not built in.
+- Functions as values: `fn twice(f: fn(int) -> int, n: int) -> int { f(f(n)) }`, `twice(|n| n + 1, 5)`, `v.map(|n| n * 2)`, `v.filter(|n| n > 3)`. A closure copies the numbers, `str` and small structs it names; it cannot change them or capture `text`, `vec` or another function.
 - Tasks: `let t = spawn work(5)`, `t.done()`, `t.wait()`. Arguments are values, never borrows.
 - Other files: `mod shop` loads `shop.qore`; `pub fn` makes a function visible as `shop::name`.
 - Tests: `test "adds" { assert(add(1, 2) == 3) }`

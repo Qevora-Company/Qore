@@ -464,7 +464,9 @@ pub fn library(wanted: Option<&str>) -> String {
 /// System libraries that the program needs besides the C library.
 fn libraries(module: &qore_ir::Module) -> &'static [&'static str] {
     if cfg!(windows) && qore_codegen::uses_library(module) {
-        &["-lws2_32", "-lshell32"]
+        &["-lkernel32", "-lws2_32", "-lshell32"]
+    } else if cfg!(windows) {
+        &["-lkernel32"]
     } else if !cfg!(windows) && qore_codegen::uses_tasks(module) {
         &["-pthread"]
     } else {
@@ -514,7 +516,11 @@ fn compile_c(source: &str, temp: &TempDir, mode: Mode, look: &Look, libraries: &
         .output()
         .map_err(|e| Error::Other(format!("cannot run `{}`: {e}", cc.to_string_lossy())))?;
     if !result.status.success() {
-        return Err(Error::Other(format!("the C compiler failed:\n{}", String::from_utf8_lossy(&result.stderr))));
+        return Err(Error::Other(format!(
+            "the C compiler failed:\n{}{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        )));
     }
     Ok(executable)
 }
@@ -559,7 +565,12 @@ fn link(object: &[u8], module: &qore_ir::Module, temp: &TempDir, look: &Look) ->
     std::fs::write(&runtime_path, qore_codegen::runtime_c(module)).map_err(io)?;
     let result = link(&runtime_path)?;
     if !result.status.success() {
-        return Err(Error::Other(format!("linking failed:\n{}", String::from_utf8_lossy(&result.stderr))));
+        return Err(Error::Other(format!(
+            "linking failed:\n{}{}",
+            // Microsoft's linker explains itself here.
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        )));
     }
     Ok(executable)
 }

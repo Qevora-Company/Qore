@@ -30,6 +30,18 @@ test "half the games won" {
 }
 ```
 
+## Qore Studio
+
+![Qore Studio with a website, its code and its live preview](docs/studio.png)
+
+An editor for Qore, written in Qore. It makes programs, websites and APIs, shows a
+website while you edit it, and works with your repositories on GitHub. Veyra watches
+for errors, and asks before it runs the fixer or changes a file.
+
+On Windows, `qore-setup.exe` from the [releases](https://github.com/Qevora-Company/Qore/releases)
+installs it with the language, a C compiler and Git, in a folder of your choice.
+[Guide to Qore Studio](docs/studio.md)
+
 ## Websites and APIs
 
 ```qore
@@ -117,7 +129,7 @@ the thing you changed. Try both on the [demo programs](examples/video/README.md)
 
 ## What works
 
-Methods, text with values inside, lists of structs, generic functions that need
+Closures and functions as values, tasks that run at the same time, methods, text with values inside, lists of structs, generic functions that need
 no written types, built-in tests, functions, recursion, constants, `let`/`var`, checked arithmetic, `if`, `while`,
 `loop`, `for`, exhaustive `match`, structs, enums with payloads, fixed arrays,
 string literals, modules, `?` error propagation, move checking, `&`/`&mut`
@@ -259,6 +271,8 @@ compile-only/exact-task accuracy. See [benchmark documentation](docs/benchmarks.
 
 ## Documentation
 
+* [Qore Studio](docs/studio.md)
+* [Websites and APIs](docs/web.md) and the [library](docs/library.md)
 * [Language specification](docs/spec/language.md), including current limits
 * [Grammar](docs/spec/grammar.ebnf)
 * [Compiler interfaces](docs/spec/compiler-interface.md)
@@ -279,6 +293,7 @@ compile-only/exact-task accuracy. See [benchmark documentation](docs/benchmarks.
 | `qore_ir` | intermediate representation and lowering |
 | `qore_codegen` | backend trait, Cranelift, C output for release builds, C runtime |
 | `qorec`, `qore` | compiler driver and CLI |
+| `studio/` | Qore Studio: `*.qore` is the program, `public/` its window, `editor/` the text editor in it |
 | `qore_client` | local persistent compiler protocol client |
 | `qore_neural` | experimental neural engine, optional CUDA attention and Genesis inference, `qore-ai` CLI |
 

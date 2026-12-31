@@ -1,0 +1,93 @@
+# Qore Studio
+
+An editor for Qore, and itself a Qore program. The source is in [studio](../studio).
+
+![A website in Qore Studio](studio.png)
+
+## Get it
+
+**Windows**: start `qore-setup.exe` from the
+[releases](https://github.com/Qevora-Company/Qore/releases) and choose a folder. It
+installs `qore`, Qore Studio, a C compiler (Clang from llvm-mingw) and Git, and needs
+no administrator. The setup is not signed yet, so Windows may say that it protected
+your PC: "More info" shows the button that starts it anyway. Compare its SHA-256 with
+the one on the release page if you want to be sure that it is the right file.
+"Open in Qore Studio" is then also in the menu of every folder.
+
+**Linux and macOS**: unpack the release and start `qore-studio`. You need `cc` and
+`git`, and Chrome, Chromium or Edge for a window of its own. Without one of these,
+Studio opens in your usual browser.
+
+**From source**: `cargo build --release`, then `cd studio` and
+`../target/release/qore run main.qore` with `QORE=../target/release/qore`.
+
+## Use it
+
+* **Start page**: make a website, an API or a program, open a folder, or clone a
+  repository.
+* **Run** with F5. A website opens in the preview next to your code. It loads again
+  when you change a page or a style, and starts again when you change the program and
+  it has no errors. The arrow next to Run has full speed, tests, and a build to share.
+* **Search files and commands** with Ctrl P. Ctrl J and Ctrl B hide the lower and the
+  right part.
+* **Website parts** has blocks for pages, and adds a page with its route.
+* The line under the output is for commands, or for what your program asks.
+* Files are saved while you write.
+
+## Veyra
+
+Veyra sees the errors that Qore finds, and what a program says when it stops. Once you
+pause, it shows them and asks: **Run the fixer**, **Ask Veyra to repair it**, or
+**No, leave it**. Nothing changes before you answer.
+
+The fixer is part of Qore. It works without an account and without the internet. For
+the rest, connect your Veyra account. Studio then sends your question, the open file, up
+to two files with errors, the names of the files in the project, the errors, and the
+end of the output to the Veyra site. Veyra answers with whole files; you see the
+difference, and choose whether to write it.
+
+## GitHub
+
+Connect GitHub to see your repositories, clone one, or put a project in a new one. The
+panel commits, pulls, pushes, makes branches and shows what changed. **Change** sends
+the project to another repository. Studio uses Git, so everything also works from a
+terminal.
+
+You sign in on the Veyra site, which asks GitHub for access to your repositories. The
+key stays on this computer: in the settings folder (`%APPDATA%\Qore Studio`,
+`~/.config/qore-studio` or `~/Library/Application Support/Qore Studio`), readable for
+your user account. It is not encrypted there. **Settings** removes it.
+
+## Plugins
+
+GitHub and Veyra are plugins that you can switch off. More come from repositories on
+GitHub, with two files:
+
+```json
+{ "name": "Hello", "about": "Says hello.", "by": "You", "script": "main.js" }
+```
+
+```js
+export default (studio) => {
+  studio.command("Say hello", () => studio.toast("Hello from " + studio.file()));
+};
+```
+
+| `studio.` | |
+|---|---|
+| `command(name, act)` | adds a command to Ctrl P |
+| `block({ name, art, html })` | adds a website part; `art` is SVG for its picture |
+| `theme({ "--red": "#0af" })` | changes colors |
+| `file()`, `text()`, `selection()` | what is open |
+| `insert(text)`, `open(path, line)` | write at the cursor, open a file |
+| `run(mode)`, `ask(words)`, `toast(words)` | run, ask Veyra, show a message |
+
+A plugin can do whatever Studio can, such as change your files. Add only those that you
+trust; Studio asks first.
+
+## How it is made
+
+`main.qore` is a web server on this computer that only the window can use: each start has
+a new random key, and pages from other sites are refused. The window is Edge or Chrome
+without its bars. Slow work, such as a clone or a question to Veyra, runs in tasks. When
+the window closes, the program ends.

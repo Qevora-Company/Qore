@@ -161,7 +161,7 @@ function showProblems() {
   $("s-problems").classList.toggle("bad", n > 0);
   $("s-problems").hidden = !S.project;
   $("problems").replaceChildren(...(n ? S.errors.map((e) => el("button.problem", { onclick: () => e.file && open(e.file, e.line, e.column) }, glyph("circle-x"),
-    el("div", {}, e.message, el("small", {}, e.file ? `${e.file}, line ${e.line}  ${e.code ?? ""}` : "", e.note ? "  " + e.note : "")),
+    el("div", {}, e.message.replaceAll("`", ""), el("small", {}, e.file ? `${e.file}, line ${e.line}  ${e.code ?? ""}` : "", e.note ? "  " + e.note : "")),
     e.fix && el("span.plain", { role: "button", title: e.fix.message, onclick: (x) => { x.stopPropagation(); quickFix(e); } }, glyph("wrench"), "Repair")))
     : [el("div.fine", {}, glyph("check"), S.project ? "No errors in this project." : "Open a project to see its errors here.")]));
   drawTabs();
@@ -209,7 +209,7 @@ const watch = later(() => {
   const words = !able.length ? "The fixer has no repair for " + (n === 1 ? "this one." : "these.") + " I can look at the code myself."
     : `The fixer has a repair for ${able.length === n ? (n === 1 ? "it" : "all of them") : `${able.length} of them`}. ${sure === able.length ? "The change is certain." : "Some of it is a guess from the names you use."} Should I run it?`;
   card = say(el("div.card", {}, el("h3", {}, glyph("triangle-alert"), `I see ${plural(n, "error")}`),
-    el("ul", {}, ...S.errors.slice(0, 4).map((e) => el("li", {}, e.file && el("button", { onclick: () => open(e.file, e.line, e.column) }, `${e.file}:${e.line}`), e.message)), n > 4 && el("li", {}, `and ${n - 4} more`)),
+    el("ul", {}, ...S.errors.slice(0, 4).map((e) => el("li", {}, e.file && el("button", { onclick: () => open(e.file, e.line, e.column) }, `${e.file}:${e.line}`), e.message.replaceAll("`", ""))), n > 4 && el("li", {}, `and ${n - 4} more`)),
     el("p", {}, words),
     el("footer", {}, able.length && el("button.go", { onclick: runFixer }, "Run the fixer"),
       el("button.plain", { onclick: () => askRepair() }, "Ask Veyra to repair it"),
@@ -509,7 +509,7 @@ async function newPage() {
       toast(`The page is at /${slug}`, true);
     } else toast("The page is made. Add a route for it to main.qore.");
   }
-  open(`pages/${slug}.html`);
+  open(`pages/${slug}.html`, 3);
 }
 function sideSettings(body) {
   const themes = { ink: ["Ink", "#11141b", "#e9edf5"], paper: ["Paper", "#f7f8fb", "#11141b"], night: ["Night", "#050507", "#e9edf5"], reef: ["Reef", "#071d25", "#e9edf5"] };
