@@ -476,7 +476,7 @@ a release build may turn the calls into a loop.
 GCC (`QORE_CC=gcc`) notices that `fib` repeats its own work and finishes it in
 about 2 ms, but it is slower than clang on `matrix` and `nbody`.
 
-### Qore, Rust, Blood and C# (2026-12-30)
+### Qore, Rust, Blood and C# (2026-12-31)
 
 Twelve programs, written the same way in Qore, Rust, Blood 0.0.28 and C#, on a Kaggle
 CPU notebook: Xeon at 2.20 GHz, 4 CPUs, clang 18.1.3, rustc 1.101.0, .NET SDK 11.0.101. Medians of eleven
@@ -489,24 +489,29 @@ program. All results matched.
 
 | Workload | `--release` | `--native` | Blood | Blood, generic | Rust | Rust, checked | C# | C#, AOT |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| collatz: longest sequence below 2M | 464 ms | 481 ms | 822 ms | 851 ms | 346 ms | 973 ms | 878 ms | 928 ms |
-| escape: Mandelbrot step counts | 273 ms | 267 ms | 261 ms | 262 ms | 265 ms | 272 ms | 317 ms | 266 ms |
-| fib: recursive calls | 173 ms | 173 ms | 365 ms | 367 ms | 278 ms | 368 ms | 426 ms | 389 ms |
-| gcd: 5M greatest common divisors | 769 ms | 770 ms | 765 ms | 758 ms | 764 ms | 769 ms | 1171 ms | 1124 ms |
-| heat: 400 steps on a 600 by 600 grid | 139 ms | 122 ms | 130 ms | 146 ms | 180 ms | 180 ms | 553 ms | 459 ms |
-| lcs: longest common subsequence of 12,000 items | 719 ms | 718 ms | 691 ms | 671 ms | 845 ms | 657 ms | 1081 ms | 728 ms |
-| matrix: 700 by 700 `float` matrix product | 157 ms | 136 ms | 143 ms | 194 ms | 165 ms | 684 ms | 617 ms | 434 ms |
-| nbody: 5M steps of five bodies | 283 ms | 263 ms | 268 ms | 279 ms | 265 ms | 262 ms | 816 ms | 639 ms |
-| report: text with 6M numbers written in it | 89 ms | 89 ms | 194 ms | 184 ms | 282 ms | 282 ms | 300 ms | 308 ms |
-| sieve: 20M-element `vec[bool]` | 143 ms | 129 ms | 167 ms | 177 ms | 204 ms | 213 ms | 250 ms | 200 ms |
-| sort: heapsort of 2M integers | 409 ms | 417 ms | 494 ms | 497 ms | 462 ms | 567 ms | 720 ms | 498 ms |
-| text: 20M two-byte appends | 31 ms | 31 ms | 81 ms | 102 ms | 117 ms | 117 ms | 209 ms | 163 ms |
+| collatz: longest sequence below 2M | 352 ms | 373 ms | 819 ms | 860 ms | 347 ms | 975 ms | 885 ms | 922 ms |
+| escape: Mandelbrot step counts | 275 ms | 269 ms | 261 ms | 265 ms | 264 ms | 274 ms | 321 ms | 267 ms |
+| fib: recursive calls | 181 ms | 183 ms | 368 ms | 370 ms | 284 ms | 373 ms | 428 ms | 394 ms |
+| gcd: 5M greatest common divisors | 767 ms | 770 ms | 769 ms | 762 ms | 769 ms | 770 ms | 1183 ms | 1130 ms |
+| heat: 400 steps on a 600 by 600 grid | 143 ms | 115 ms | 129 ms | 156 ms | 191 ms | 192 ms | 574 ms | 475 ms |
+| lcs: longest common subsequence of 12,000 items | 213 ms | 213 ms | 707 ms | 679 ms | 864 ms | 668 ms | 1099 ms | 743 ms |
+| matrix: 700 by 700 `float` matrix product | 165 ms | 133 ms | 140 ms | 196 ms | 173 ms | 707 ms | 627 ms | 453 ms |
+| nbody: 5M steps of five bodies | 290 ms | 268 ms | 272 ms | 282 ms | 268 ms | 269 ms | 835 ms | 641 ms |
+| report: text with 6M numbers written in it | 94 ms | 94 ms | 198 ms | 185 ms | 289 ms | 287 ms | 295 ms | 313 ms |
+| sieve: 20M-element `vec[bool]` | 235 ms | 225 ms | 278 ms | 270 ms | 306 ms | 315 ms | 349 ms | 312 ms |
+| sort: heapsort of 2M integers | 510 ms | 517 ms | 589 ms | 585 ms | 540 ms | 652 ms | 814 ms | 588 ms |
+| text: 20M two-byte appends | 33 ms | 33 ms | 81 ms | 102 ms | 118 ms | 118 ms | 212 ms | 165 ms |
 
-Counting anything within 5% as a tie, `--native` was faster than Blood on seven and
-tied on five. It was faster than Rust on eight, tied on three, and 39% slower on
-`collatz`, where Rust saves the most by not checking for overflow. It was faster than
-the better of the two C# builds on ten and tied on two. Blood's generic build beat it by
-7% on `lcs`.
+Counting anything within 5% as a tie, `--native` was faster than Blood on nine and tied
+on three. It was faster than the better of the two C# builds on eleven and tied on one.
+It was faster than Rust's default on seven, tied on four, and 8% slower on `collatz`,
+where Rust saves the most by not checking for overflow. With `--release`, Qore was 2%
+slower there. Both Qore builds run the same instructions in that loop, so the rest comes
+from where the code lies in memory or from noise.
+
+`gcd`, `escape` and `nbody` mostly wait for divisions and float arithmetic in the
+processor. All of these compilers get about the same out of it, except that C# is
+slower on `gcd` and `nbody`.
 
 Keep in mind:
 
@@ -524,15 +529,26 @@ which Qore lost to Blood on `sieve`:
 - Loops over lists test their bounds and counters once, before they start, and keep
   every check if that test fails.
 - Lists of 2 MiB and more use huge memory pages and grow without copying.
-- A choice between two small results no longer needs a branch.
+- A choice between two small results no longer needs a branch. Neither do nested choices
+  that set the same list element, which made `lcs` more than three times as fast.
+- `n / 2` where `n % 2 == 0` was just tested is a single shift, and one comparison
+  covers the overflow checks of such a choice. This took `collatz` from 39% behind Rust
+  to the 2% and 8% above. Its round counter also runs without a check: it starts at zero, grows by
+  one, and would need decades to overflow.
 
-[Raw report](../benchmarks/results/qore-csharp-rust-blood-kaggle-12-20261230.json) and
-[the run before it](../benchmarks/results/qore-rust-blood-kaggle-12-20261230.json).
+While testing this, random programs showed that clang 18 can compile loops wrongly when it
+may use masked loads, as with `--native`. For example, `if i & 1 == 1 { v[i] = 5 } else
+{ v[i] = v[i + 1] }` gave wrong elements. `qore` now turns that optimization off for clang
+before version 20. No program of this race was affected.
+
+[Raw report](../benchmarks/results/qore-csharp-rust-blood-kaggle-12-20261231.json), and
+the runs before it, [with C#](../benchmarks/results/qore-csharp-rust-blood-kaggle-12-20261230.json)
+and [without](../benchmarks/results/qore-rust-blood-kaggle-12-20261230.json).
 Reproduce with Blood and the .NET SDK on the path:
 
     python benchmarks/native_compare.py --qore target/release/qore --blood blood --csharp
 
-### Web servers (2026-12-30)
+### Web servers (2026-12-31)
 
 The same small server in Qore 1.0.0-rc.1, Blood 0.0.28 with its `http` package, Rust
 1.101.0 with axum, and C# with ASP.NET Core on .NET 11. Same Kaggle machine as above,
@@ -543,20 +559,20 @@ which 99% were answered:
 
 | Request | Server | Qore | Blood | Rust | C# | Qore, 99% | Blood, 99% | Rust, 99% | C#, 99% |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| plain text | 1 core | 90,083 | 71,663 | 60,146 | 16,299 | 2.5 ms | 2.8 ms | 2.8 ms | 15.7 ms |
-| JSON answer | 1 core | 82,267 | 57,424 | 56,972 | 14,535 | 2.6 ms | 3.1 ms | 2.9 ms | 17.4 ms |
-| JSON in and out | 1 core | 70,589 | 61,339 | 35,702 | 9,363 | 3.1 ms | 3.5 ms | 4.3 ms | 26.6 ms |
-| WebSocket echo | 1 core | 85,864 | not raced | 32,131 | 17,575 | 2.6 ms | – | 4.6 ms | 13.5 ms |
-| plain text | 2 cores | 158,321 | 136,089 | 90,461 | 68,775 | 1.5 ms | 1.8 ms | 2.4 ms | 3.9 ms |
-| JSON answer | 2 cores | 147,000 | 124,060 | 85,604 | 61,316 | 1.8 ms | 2.0 ms | 2.4 ms | 4.6 ms |
-| JSON in and out | 2 cores | 115,029 | 121,559 | 73,207 | 49,964 | 2.3 ms | 2.0 ms | 2.8 ms | 5.1 ms |
-| WebSocket echo | 2 cores | 160,523 | not raced | 69,480 | 68,397 | 1.4 ms | – | 3.0 ms | 4.0 ms |
+| plain text | 1 core | 75,523 | 58,009 | 51,022 | 16,073 | 2.9 ms | 3.1 ms | 3.2 ms | 15.5 ms |
+| JSON answer | 1 core | 75,142 | 52,866 | 45,388 | 15,918 | 2.9 ms | 3.5 ms | 3.7 ms | 16.6 ms |
+| JSON in and out | 1 core | 68,245 | 51,430 | 32,479 | 11,243 | 3.2 ms | 3.0 ms | 5.2 ms | 23.0 ms |
+| WebSocket echo | 1 core | 76,026 | not raced | 21,999 | 18,924 | 2.7 ms | – | 6.6 ms | 13.1 ms |
+| plain text | 2 cores | 136,684 | 114,331 | 77,869 | 58,437 | 1.8 ms | 2.1 ms | 2.4 ms | 4.5 ms |
+| JSON answer | 2 cores | 136,131 | 105,279 | 72,934 | 54,014 | 1.6 ms | 2.4 ms | 2.8 ms | 5.2 ms |
+| JSON in and out | 2 cores | 108,527 | 100,628 | 61,788 | 45,653 | 2.3 ms | 2.3 ms | 3.1 ms | 5.5 ms |
+| WebSocket echo | 2 cores | 142,816 | not raced | 47,682 | 60,924 | 1.7 ms | – | 4.2 ms | 4.6 ms |
 
-Memory: Qore 3 to 6 MB, Blood 7 to 9 MB, Rust 6 to 7 MB, C# 96 to 121 MB.
+Memory: Qore 3 to 6 MB, Blood 7 to 9 MB, Rust 6 to 9 MB, C# 96 to 120 MB.
 
-Qore answered the most requests in seven of the eight cases: 1.5 to 2.7 times as many as
-axum, 2.3 to 7.5 times as many as ASP.NET Core, and 15% to 43% more than Blood. In the
-eighth, JSON in and out on two cores, Blood was 6% ahead. No request failed.
+Qore answered the most requests in all eight cases: 1.5 to 3.5 times as many as axum, 2.3
+to 6.1 times as many as ASP.NET Core, and 8% to 42% more than Blood in the six cases that
+Blood ran. No request failed.
 
 Keep in mind:
 
@@ -567,11 +583,15 @@ Keep in mind:
 - Blood has WebSockets, but its server here was not written to use them.
 - Between runs on shared machines, rates moved by a third and more.
   Compare the servers within one run only.
-- In a [first race](../benchmarks/results/qore-csharp-rust-blood-web-first-kaggle-20261230.json), Blood was 14% faster at JSON in and out on two cores. Qore read the
-  document again for every value then. The bodies also change from request to request
-  since then, so that no server can remember an answer.
+- In a [first race](../benchmarks/results/qore-csharp-rust-blood-web-first-kaggle-20261230.json),
+  Blood was 14% faster at JSON in and out on two cores. Qore read the document again for
+  every value then. In a
+  [second race](../benchmarks/results/qore-csharp-rust-blood-web-kaggle-20261230.json) Blood
+  was still 6% faster there, and since then Qore reuses the memory of short texts. Since
+  the second race, the bodies also change from request to request, so that no server can
+  remember an answer.
 
-[Raw report](../benchmarks/results/qore-csharp-rust-blood-web-kaggle-20261230.json).
+[Raw report](../benchmarks/results/qore-csharp-rust-blood-web-kaggle-20261231.json).
 Reproduce on Linux with four cores or more, with the .NET SDK and Blood on the path:
 
     python benchmarks/web_compare.py --qore target/release/qore --blood blood
