@@ -61,7 +61,7 @@ your user account. It is not encrypted there. **Settings** removes it.
 ## Plugins
 
 GitHub and Veyra are plugins that you can switch off. More come from repositories on
-GitHub, with two files:
+GitHub, with a `plugin.json` and a script, here `main.js`:
 
 ```json
 { "name": "Hello", "about": "Says hello.", "by": "You", "script": "main.js" }
