@@ -1,0 +1,308 @@
+// Qore Studio: a place to write, run and repair Qore programs and websites.
+//
+//   qore run studio           start it from this repository
+//
+// This program is the whole back end. It serves the window (public/), works
+// on files, runs `qore` and `git`, and talks to Veyra and GitHub. Slow work
+// runs in tasks, and the window hears about results over a WebSocket.
+
+mod files
+mod github
+mod tools
+mod veyra
+
+struct Job { id: int, work: task[text] }
+
+struct State {
+    // Numbers of started programs, or 0.
+    running: int,
+    window: int,
+    next_job: int,
+    // When the last window went away, or 0 while one is open.
+    alone_since: int,
+    seen_window: bool,
+}
+
+fn main() {
+    let home = tools::home()
+    file::make_folder(home)
+    db::open("{home}/settings.db")
+    // Git must never wait for a password that nobody can type.
+    env::set("GIT_TERMINAL_PROMPT", "0")
+    env::set("GCM_INTERACTIVE", "never")
+    // Only the window that this program opens knows the token, so no other
+    // page in the browser can use this server.
+    let token = env::get("QORE_STUDIO_TOKEN", random::token())
+    env::set("QORE_STUDIO_TOKEN", "")
+    let port = env::get("QORE_STUDIO_PORT", "0").to_int(0)
+    env::set("QORE_STUDIO_PORT", "")
+    if env::args() > 0 && file::is_folder(env::arg(0)) { db::set("project", tools::plain(env::arg(0))) }
+    web::listen(port)
+    web::every(50)
+    let address = "http://127.0.0.1:{web::port()}/?t={token}"
+    print("Qore Studio is at {address}")
+    var state = State { running: 0, window: 0, next_job: 1, alone_since: 0, seen_window: false }
+    var jobs: vec[Job] = []
+    if env::get("QORE_STUDIO_NO_WINDOW", "").is_empty() { state.window = tools::open_window(address, home) }
+    while web::next() {
+        if web::tick() {
+            tick(&mut state, &mut jobs)
+        } else {
+            handle(&mut state, &mut jobs, &token)
+        }
+    }
+    if state.running > 0 { process::stop(state.running) }
+}
+
+fn tick(state: &mut State, jobs: &mut vec[Job]) {
+    if state.running > 0 {
+        // Ask first: what it wrote before it ended is then in the output.
+        let ended = !process::running(state.running)
+        let output = process::output(state.running)
+        if !output.is_empty() { tell(json { event: "output", text: output }) }
+        if ended {
+            tell(json { event: "ended", status: process::status(state.running) })
+            state.running = 0
+        }
+    }
+    var i = 0
+    while i < jobs.len() {
+        if jobs[i].work.done() {
+            let job = clone(jobs[i])
+            let last = jobs.pop()
+            if i < jobs.len() { jobs[i] = last }
+            tell(json { event: "job", id: job.id, result: json::raw(job.work.wait()) })
+        } else {
+            i += 1
+        }
+    }
+    // The program ends with its window. A reload takes a moment.
+    if web::clients("/events") > 0 {
+        state.seen_window = true
+        state.alone_since = 0
+    } else if state.seen_window {
+        if state.alone_since == 0 { state.alone_since = time::now() }
+        if time::now() - state.alone_since > 6000 { web::stop() }
+    }
+}
+
+fn tell(message: text) { web::broadcast("/events", message) }
+
+fn handle(state: &mut State, jobs: &mut vec[Job], token: &text) {
+    // A window that left, or said something. `tick` counts who is still here.
+    if web::closed("/events") || web::message("/events") { return }
+    // Another name for this computer could belong to somebody else's page.
+    let host = web::header("host")
+    if host != "127.0.0.1:{web::port()}" && host != "localhost:{web::port()}" {
+        refuse(403, "wrong address")
+        return
+    }
+    if web::get("/") {
+        if web::query("t") != token {
+            refuse(403, "Start Qore Studio again to open its window.")
+            return
+        }
+        web::set_header("Cache-Control", "no-store")
+        web::html(file::read("{tools::assets()}/index.html").replace("[token]", token))
+    } else if web::get("/connected") {
+        connected()
+    } else if web::opened("/events") {
+        if web::query("t") != token { refuse(403, "wrong token") }
+    } else if web::post("/api/:name") {
+        if web::header("x-studio") != token {
+            refuse(403, "wrong token")
+        } else {
+            api(state, jobs, web::param("name"), web::body())
+        }
+    } else if web::files(tools::assets()) {
+        // The window itself.
+    }
+}
+
+fn refuse(status: int, why: str) {
+    web::status(status)
+    web::text(why)
+}
+
+fn answer(value: text) { web::json(value) }
+
+fn later(state: &mut State, jobs: &mut vec[Job], work: task[text]) {
+    let id = state.next_job
+    state.next_job += 1
+    jobs.push(Job { id: id, work: work })
+    answer(json { job: id })
+}
+
+// What the window asks for. `/api/save` and so on, with JSON both ways.
+fn api(state: &mut State, jobs: &mut vec[Job], name: text, body: text) {
+    let root = db::get("project")
+    if name == "state" {
+        answer(json {
+            version: tools::version(),
+            os: env::os(),
+            project: root,
+            is_project: file::exists("{root}/qore.json"),
+            places: tools::projects(),
+            recent: json::raw(recent()),
+            settings: json::raw(settings()),
+            running: state.running > 0,
+            veyra: !db::get("veyra.key").is_empty(),
+            github: db::get("github.login"),
+        })
+    } else if name == "settings" {
+        if body.is_json() { db::set("settings", body) }
+        answer(json { ok: body.is_json() })
+    } else if name == "folders" {
+        answer(files::folders(body.json_get("path")))
+    } else if name == "open" {
+        let path = tools::plain(body.json_get("path"))
+        let fine = file::is_folder(path)
+        if fine { open_project(path) }
+        answer(json { ok: fine, project: db::get("project") })
+    } else if name == "close" {
+        db::set("project", "")
+        answer(json { ok: true })
+    } else if name == "forget" {
+        db::set("recent", "\n{db::get("recent")}\n".replace("\n{body.json_get("path")}\n", "\n").trim())
+        answer(recent())
+    } else if name == "new" {
+        let kind = body.json_get("kind")
+        let folder = tools::plain(body.json_get("folder"))
+        let path = "{folder}/{body.json_get("name")}"
+        file::make_folder(folder)
+        let output = process::run(folder, tools::qore(), "new\n{path}\n--{kind}", "")
+        let fine = process::result() == 0
+        if fine { open_project(path.to_text()) }
+        answer(json { ok: fine, output: output })
+    } else if name == "tree" {
+        answer(files::tree(&root))
+    } else if name == "read" {
+        answer(files::read(&root, body.json_get("path")))
+    } else if name == "save" {
+        let path = files::inside(&root, body.json_get("path"))
+        answer(json { ok: !path.is_empty() && file::write(path, body.json_get("content")) })
+    } else if name == "create" || name == "rename" || name == "remove" {
+        answer(files::change(&root, name, &body))
+    } else if name == "search" {
+        answer(files::search(&root, body.json_get("words")))
+    } else if name == "check" {
+        answer(tools::check(&root, body.json_get("file")))
+    } else if name == "fix" {
+        answer(tools::fix(&root, body.json_get("file"), body.json_bool("guess", false)))
+    } else if name == "library" {
+        answer(json { text: process::run("", tools::qore(), "library", "") })
+    } else if name == "run" {
+        if state.running > 0 { process::stop(state.running) }
+        state.running = tools::start(&root, &body)
+        answer(json { ok: state.running > 0 })
+    } else if name == "stop" {
+        if state.running > 0 { process::stop(state.running) }
+        answer(json { ok: true })
+    } else if name == "type" {
+        answer(json { ok: state.running > 0 && process::write(state.running, body.json_get("text")) })
+    } else if name == "show" {
+        // Only web pages: a file could be a program.
+        let url = body.json_get("url")
+        answer(json { ok: (url.starts_with("https://") || url.starts_with("http://")) && process::open(url) })
+    } else if name == "reveal" {
+        answer(json { ok: file::is_folder(root) && process::open(root) })
+    } else if name == "signin" {
+        for part in ["verifier", "state", "want"] { db::set("signin.{part}", body.json_get(part)) }
+        let query = "port={web::port()}&challenge={body.json_get("challenge")}&state={body.json_get("state")}&want={body.json_get("want")}"
+        answer(json { ok: process::open("{veyra::site()}/studio/signin?{query}"), url: "{veyra::site()}/studio/signin?{query}" })
+    } else if name == "signout" {
+        if body.json_get("want") == "github" { github::sign_out() } else { db::remove("veyra.key") }
+        answer(json { ok: true })
+    } else if name == "veyra-key" {
+        db::set("veyra.key", body.json_get("key").trim())
+        answer(json { ok: true })
+    } else if name == "veyra" {
+        later(state, jobs, spawn veyra::ask(veyra::site(), db::get("veyra.key"), veyra::question(&body, &root)))
+    } else if name.starts_with("git-") {
+        if name == "git-state" {
+            answer(github::overview(&root))
+        } else if name == "git-repos" {
+            later(state, jobs, spawn github::repos(github::token()))
+        } else if name == "git-create" {
+            later(state, jobs, spawn github::create(github::token(), body.json_get("name"), body.json_bool("private", true)))
+        } else if name == "git-plugin" {
+            let place = "{tools::home()}/plugins"
+            file::make_folder(place)
+            later(state, jobs, spawn github::clone_to(github::setup(), body.json_get("url"), place.to_text(), body.json_get("name")))
+        } else if name == "git-clone" {
+            let place = tools::projects()
+            file::make_folder(place)
+            later(state, jobs, spawn github::clone_to(github::setup(), body.json_get("url"), place, body.json_get("name")))
+        } else if name == "git-old" {
+            answer(github::old_version(&root, body.json_get("path")))
+        } else {
+            later(state, jobs, spawn github::work(github::setup(), root.to_text(), name, body))
+        }
+    } else if name == "plugins" {
+        answer(files::plugins(tools::home()))
+    } else if name == "plugin-remove" {
+        answer(json { ok: files::remove_all("{tools::home()}/plugins/{body.json_get("name")}", body.json_get("name")) })
+    } else {
+        web::status(404)
+        answer(json { error: "there is no `{name}`" })
+    }
+}
+
+fn settings() -> text {
+    let saved = db::get("settings")
+    if saved.is_empty() { "{{}}".to_text() } else { saved }
+}
+
+fn open_project(path: text) {
+    let old = "\n{db::get("recent")}\n".replace("\n{path}\n", "\n").trim()
+    db::set("recent", "{path}\n{old}".trim())
+    db::set("project", path)
+}
+
+// The last few folders that are still there, as a JSON list.
+fn recent() -> text {
+    let all = db::get("recent")
+    var list = text_new("[")
+    var found = 0
+    for i in 0..all.parts("\n") {
+        let path = all.part("\n", i)
+        if found < 12 && !path.is_empty() && file::is_folder(path) {
+            if found > 0 { list.append(",") }
+            list.append(json { path: path, kind: tools::kind(&path) })
+            found += 1
+        }
+    }
+    list.append("]")
+    list
+}
+
+// The browser comes back here after the person agreed on the Veyra site.
+fn connected() {
+    let state = db::get("signin.state")
+    let want = db::get("signin.want")
+    let fine = !state.is_empty() && web::query("state") == state && web::query("want") == want
+    db::remove("signin.state")
+    if !fine {
+        web::status(400)
+        web::html(tools::note("That did not work", "Start signing in again from Qore Studio."))
+        return
+    }
+    let body = json { code: web::query("code"), verifier: db::get("signin.verifier") }
+    let got = http::post("{veyra::site()}/api/studio/session", body)
+    db::remove("signin.verifier")
+    var works = http::status() == 200
+    if works && want == "github" {
+        github::sign_in(got.json_get("login"), got.json_get("token"))
+    } else if works && got.json_get("key").starts_with("qv_") {
+        db::set("veyra.key", got.json_get("key"))
+    } else {
+        works = false
+    }
+    tell(json { event: "signin", ok: works, want: want, login: got.json_get("login"), error: got.json_get("error") })
+    if works {
+        web::html(tools::note("You are connected", "Close this page and go back to Qore Studio."))
+    } else {
+        web::status(502)
+        web::html(tools::note("That did not work", "Veyra did not accept the sign-in. Try again from Qore Studio."))
+    }
+}

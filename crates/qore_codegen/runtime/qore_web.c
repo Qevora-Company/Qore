@@ -6,9 +6,6 @@
  * reach the program, and answers are written without ever waiting for a slow
  * client. */
 #ifdef _WIN32
-#define WIN32_LEAN_AND_MEAN
-#include <winsock2.h>
-#include <ws2tcpip.h>
 typedef SOCKET socket_t;
 #define NO_SOCKET INVALID_SOCKET
 #define poll WSAPoll
@@ -1116,6 +1113,7 @@ static void answer_panic(void) {
 }
 
 int64_t qore_web_next(AT) {
+    FIRST_THREAD(at);
     if (!web.listening) fail_with("call web::listen before web::next", at);
     finish();
     for (;;) {
@@ -1150,7 +1148,16 @@ int64_t qore_web_next(AT) {
     }
 }
 
+/* Linux spreads connections over the sockets that listen on one port. Others,
+   such as macOS, give all of them to one, so there the workers share a socket
+   that is made before they start. It is bound by the first that listens. */
+#if !defined __linux__ && !defined _WIN32
+#define QORE_ONE_SOCKET 1
+static int web_shared[2] = {NO_SOCKET, NO_SOCKET};
+#endif
+
 void qore_web_listen(int64_t port, AT) {
+    FIRST_THREAD(at);
     if (web.listening) fail_with("web::listen was already called", at);
     if (port < 0 || port > 65535) fail_with("a port is a number from 0 to 65535", at);
 #ifdef _WIN32
@@ -1169,17 +1176,26 @@ void qore_web_listen(int64_t port, AT) {
         /* Some systems set HOST to the computer's name. */
         if (getaddrinfo("127.0.0.1", number, &wanted, &found) || !found) fail_with("cannot find an address to listen on", at);
     }
+#ifdef QORE_ONE_SOCKET
+    web.fd = db.shared ? web_shared[found->ai_family == AF_INET6] : socket(found->ai_family, SOCK_STREAM, 0);
+#else
     web.fd = socket(found->ai_family, SOCK_STREAM, 0);
+#endif
     int yes = 1;
 #ifdef _WIN32
     setsockopt(web.fd, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (const char *)&yes, sizeof yes);
 #else
     setsockopt(web.fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof yes);
-#ifdef SO_REUSEPORT
+#if defined SO_REUSEPORT && !defined QORE_ONE_SOCKET
     if (db.shared) setsockopt(web.fd, SOL_SOCKET, SO_REUSEPORT, &yes, sizeof yes);
 #endif
 #endif
-    if (web.fd == NO_SOCKET || bind(web.fd, found->ai_addr, (socklen_t)found->ai_addrlen) || listen(web.fd, 4096)) {
+    bool bound = web.fd != NO_SOCKET && !bind(web.fd, found->ai_addr, (socklen_t)found->ai_addrlen);
+#ifdef QORE_ONE_SOCKET
+    /* Another worker came first. */
+    if (!bound && db.shared && web.fd != NO_SOCKET && errno == EINVAL) bound = true;
+#endif
+    if (!bound || listen(web.fd, 4096)) {
         char message[120];
 #ifdef _WIN32
         int code = WSAGetLastError();
@@ -1220,7 +1236,12 @@ void qore_web_listen(int64_t port, AT) {
 
 /* ----- workers ----- */
 
+#ifndef _WIN32
+static void worker_ended(int number) { (void)number; }
+#endif
+
 void qore_web_workers(int64_t count, AT) {
+    FIRST_THREAD(at);
     if (web.listening) fail_with("call web::workers before web::listen", at);
     if (count < 0 || count > 1024) fail_with("web::workers takes a number from 0 to 1024", at);
 #ifdef _WIN32
@@ -1230,6 +1251,9 @@ void qore_web_workers(int64_t count, AT) {
     if (count > 1 && (db.file || db.count)) db.shared = true, db_check(at);
     db.shared = count > 1;
     fflush(stdout);
+#ifdef QORE_ONE_SOCKET
+    if (db.shared) web_shared[0] = socket(AF_INET, SOCK_STREAM, 0), web_shared[1] = socket(AF_INET6, SOCK_STREAM, 0);
+#endif
     pid_t *workers = must(calloc((size_t)count, sizeof *workers));
     int64_t *started = must(calloc((size_t)count, sizeof *started));
     /* Signals that arrive while a worker starts are kept for later. */
@@ -1239,7 +1263,8 @@ void qore_web_workers(int64_t count, AT) {
     sigaddset(&stops, SIGTERM);
     sigaddset(&stops, SIGCHLD);
     sigprocmask(SIG_BLOCK, &stops, &before);
-    signal(SIGCHLD, SIG_DFL);
+    /* macOS only keeps this signal for later if something handles it. */
+    signal(SIGCHLD, worker_ended);
     int status = 0;
     int64_t alive = 0;
     bool stopping = false;
@@ -1259,6 +1284,7 @@ void qore_web_workers(int64_t count, AT) {
 #else
                 (void)parent;
 #endif
+                signal(SIGCHLD, SIG_DFL);
                 sigprocmask(SIG_SETMASK, &before, NULL);
                 free(workers);
                 free(started);
@@ -1300,32 +1326,38 @@ void qore_web_workers(int64_t count, AT) {
 }
 
 int64_t qore_web_worker(AT) {
+    FIRST_THREAD(at);
     (void)at;
     return worker_index;
 }
 
 int64_t qore_web_port(AT) {
+    FIRST_THREAD(at);
     (void)at;
     return web.port;
 }
 
 void qore_web_stop(AT) {
+    FIRST_THREAD(at);
     (void)at;
     web.stopping = true;
 }
 
 void qore_web_every(int64_t ms, AT) {
+    FIRST_THREAD(at);
     if (ms < 1) fail_with("web::every needs at least 1 millisecond", at);
     web.every = ms;
     web.next_tick = steady_ms() + ms;
 }
 
 int64_t qore_web_tick(AT) {
+    FIRST_THREAD(at);
     (void)at;
     return cur.event == TICK;
 }
 
 void qore_web_allow(STR(origin), AT) {
+    FIRST_THREAD(at);
     view v = VIEW(origin);
     if (!v.n || memchr(v.p, 0, v.n)) fail_with("web::allow needs an origin such as `https://example.com`, or `*`", at);
     put(&web.origins, "", 1);
@@ -1386,6 +1418,7 @@ static int64_t route(view method, view pattern) {
 }
 
 int64_t qore_web_route(STR(method), STR(path), AT) {
+    FIRST_THREAD(at);
     (void)at;
     return route(VIEW(method), VIEW(path));
 }
@@ -1402,6 +1435,7 @@ ROUTE(patch, "PATCH")
 ROUTE(delete, "DELETE")
 
 int64_t qore_web_opened(STR(path), AT) {
+    FIRST_THREAD(at);
     (void)at;
     if (cur.event != OPENING || cur.answered || !path_is(VIEW(path))) return 0;
     cur.accept = true;
@@ -1409,11 +1443,13 @@ int64_t qore_web_opened(STR(path), AT) {
 }
 
 int64_t qore_web_message(STR(path), AT) {
+    FIRST_THREAD(at);
     (void)at;
     return cur.event == MESSAGE && path_is(VIEW(path));
 }
 
 int64_t qore_web_closed(STR(path), AT) {
+    FIRST_THREAD(at);
     (void)at;
     return cur.event == CLOSED && path_is(VIEW(path));
 }
@@ -1443,22 +1479,27 @@ static view field_of(view s, view name) {
 }
 
 qore_heap *qore_web_method(AT) {
+    FIRST_THREAD(at);
     return new_text(cur.method, at);
 }
 
 qore_heap *qore_web_path(AT) {
+    FIRST_THREAD(at);
     return decoded_text(cur.path, false, at);
 }
 
 qore_heap *qore_web_body(AT) {
+    FIRST_THREAD(at);
     return new_text(cur.body, at);
 }
 
 qore_heap *qore_web_ip(AT) {
+    FIRST_THREAD(at);
     return new_text(cur.c ? (view){cur.c->ip, strlen(cur.c->ip)} : LIT(""), at);
 }
 
 qore_heap *qore_web_param(STR(name), AT) {
+    FIRST_THREAD(at);
     view wanted = VIEW(name);
     for (size_t i = 0; i < cur.param_count; i++) {
         if (same(cur.param_names[i], wanted)) return decoded_text(cur.params[i], false, at);
@@ -1468,18 +1509,22 @@ qore_heap *qore_web_param(STR(name), AT) {
 }
 
 qore_heap *qore_web_query(STR(name), AT) {
+    FIRST_THREAD(at);
     return decoded_text(field_of(cur.query, VIEW(name)), true, at);
 }
 
 qore_heap *qore_web_form(STR(name), AT) {
+    FIRST_THREAD(at);
     return decoded_text(field_of(cur.body, VIEW(name)), true, at);
 }
 
 qore_heap *qore_web_header(STR(name), AT) {
+    FIRST_THREAD(at);
     return new_text(request_header(VIEW(name)), at);
 }
 
 qore_heap *qore_web_cookie(STR(name), AT) {
+    FIRST_THREAD(at);
     view wanted = VIEW(name);
     for (size_t i = 0; i < cur.header_count; i++) {
         if (!same_word(cur.headers[i].name, LIT("cookie"))) continue;
@@ -1501,6 +1546,7 @@ qore_heap *qore_web_cookie(STR(name), AT) {
 /* ----- answering ----- */
 
 void qore_web_status(int64_t status, AT) {
+    FIRST_THREAD(at);
     if (status < 200 || status > 599) fail_with("an HTTP status is a number from 200 to 599", at);
     cur.status = (int)status;
 }
@@ -1518,10 +1564,12 @@ static void put_header(view name, view value, AT) {
 }
 
 void qore_web_set_header(STR(name), STR(value), AT) {
+    FIRST_THREAD(at);
     put_header(VIEW(name), VIEW(value), at);
 }
 
 void qore_web_set_cookie(STR(name), STR(value), int64_t seconds, AT) {
+    FIRST_THREAD(at);
     static const char hex[] = "0123456789ABCDEF";
     view n = VIEW(name), v = VIEW(value);
     bool fine = n.n > 0;
@@ -1543,18 +1591,22 @@ void qore_web_set_cookie(STR(name), STR(value), int64_t seconds, AT) {
 }
 
 void qore_web_text(STR(body), AT) {
+    FIRST_THREAD(at);
     respond(LIT("text/plain; charset=utf-8"), VIEW(body), at);
 }
 
 void qore_web_html(STR(body), AT) {
+    FIRST_THREAD(at);
     respond(LIT("text/html; charset=utf-8"), VIEW(body), at);
 }
 
 void qore_web_json(STR(body), AT) {
+    FIRST_THREAD(at);
     respond(LIT("application/json"), VIEW(body), at);
 }
 
 void qore_web_answer(STR(type), STR(body), AT) {
+    FIRST_THREAD(at);
     view t = VIEW(type);
     for (size_t i = 0; i < t.n; i++) {
         if ((unsigned char)t.p[i] < 0x20) fail_with("invalid content type", at);
@@ -1563,6 +1615,7 @@ void qore_web_answer(STR(type), STR(body), AT) {
 }
 
 void qore_web_redirect(STR(url), AT) {
+    FIRST_THREAD(at);
     put_header(LIT("Location"), VIEW(url), at);
     if (cur.status == 200) cur.status = 303;
     respond(LIT(""), LIT(""), at);
@@ -1644,8 +1697,8 @@ static bool parse_range(view range, size_t size, size_t *from, size_t *to) {
 
 /* Answer with a file. False if there is none. */
 static bool send_file(const char *path, AT) {
-    struct stat info;
-    if (stat(path, &info) != 0 || (info.st_mode & S_IFMT) != S_IFREG) return false;
+    file_info info;
+    if (!find_file(path, &info) || (info.st_mode & S_IFMT) != S_IFREG) return false;
     if (cur.event != REQUEST || cur.answered) fail_with("there is no request to answer", at);
     view name = {path, strlen(path)};
     size_t size = (size_t)info.st_size;
@@ -1671,7 +1724,7 @@ static bool send_file(const char *path, AT) {
         answer(cur.status, type_of(name), (view){slot->content + from, to - from});
         return true;
     }
-    FILE *f = fopen(path, "rb");
+    FILE *f = open_file(path, "rb");
     if (!f) return false;
     buf *out = &cur.c->out;
     size_t before = out->n;
@@ -1707,6 +1760,7 @@ static bool send_file(const char *path, AT) {
 }
 
 int64_t qore_web_file(STR(path), AT) {
+    FIRST_THREAD(at);
     char *p = path_string(VIEW(path), at);
     bool found = send_file(p, at);
     free(p);
@@ -1726,6 +1780,7 @@ static bool safe_path(view path) {
 }
 
 int64_t qore_web_files(STR(folder), AT) {
+    FIRST_THREAD(at);
     if (cur.event != REQUEST || cur.answered || !(same(cur.method, LIT("GET")) || is_head())) return 0;
     web.decoded.n = 0;
     url_decode(&web.decoded, cur.path, false);
@@ -1745,8 +1800,8 @@ int64_t qore_web_files(STR(folder), AT) {
         put(&name, endings[i] + folder_path, strlen(endings[i]) - folder_path + 1);
         if (i == 2 && !folder_path) {
             /* Links in the page are relative to the folder, so go there. */
-            struct stat info;
-            if (stat(name.p, &info) == 0) {
+            file_info info;
+            if (find_file(name.p, &info)) {
                 buf to = {0};
                 put_view(&to, cur.path);
                 put(&to, "/", 1);
@@ -1768,6 +1823,7 @@ int64_t qore_web_files(STR(folder), AT) {
 /* A client's number is its place and generation, so numbers of clients that
  * left are never used again. */
 int64_t qore_web_client(AT) {
+    FIRST_THREAD(at);
     (void)at;
     return cur.c ? (int64_t)((uint64_t)cur.c->generation << 32 | cur.c->slot) : -1;
 }
@@ -1782,6 +1838,7 @@ static conn *client(int64_t id) {
 }
 
 int64_t qore_web_send(int64_t to, STR(message), AT) {
+    FIRST_THREAD(at);
     (void)at;
     conn *c = client(to);
     if (!c) return 0;
@@ -1792,6 +1849,7 @@ int64_t qore_web_send(int64_t to, STR(message), AT) {
 }
 
 void qore_web_reply(STR(message), AT) {
+    FIRST_THREAD(at);
     if (cur.event != MESSAGE && !(cur.event == OPENING && cur.accept)) {
         fail_with("web::reply answers a WebSocket; answer a request with web::text, web::json or web::html", at);
     }
@@ -1799,6 +1857,7 @@ void qore_web_reply(STR(message), AT) {
 }
 
 int64_t qore_web_broadcast(STR(path), STR(message), AT) {
+    FIRST_THREAD(at);
     (void)at;
     view wanted = VIEW(path), v = VIEW(message);
     if (cur.event == OPENING) accept_socket();
@@ -1818,12 +1877,14 @@ int64_t qore_web_broadcast(STR(path), STR(message), AT) {
 }
 
 void qore_web_close(int64_t id, AT) {
+    FIRST_THREAD(at);
     (void)at;
     conn *c = client(id);
     if (c) close_socket_with(c, 1000);
 }
 
 int64_t qore_web_clients(STR(path), AT) {
+    FIRST_THREAD(at);
     (void)at;
     view wanted = VIEW(path);
     int64_t count = 0;

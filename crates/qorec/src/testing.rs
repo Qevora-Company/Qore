@@ -131,7 +131,7 @@ pub fn run(root: &Path, options: &Options) -> Result<Report, Error> {
     }
     let object = CraneliftBackend.emit_object(&module).map_err(Error::Other)?;
     let temp = TempDir::new()?;
-    let executable = link(&object, &module, &temp)?;
+    let executable = link(&object, &module, &temp, &crate::Look::default())?;
 
     let next = AtomicUsize::new(0);
     let results = Mutex::new(Vec::new());

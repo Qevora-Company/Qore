@@ -11,7 +11,7 @@ pub use lower::lower;
 pub use qore_sema::library::{Kind, Lib};
 use serde::Serialize;
 
-pub const IR_SCHEMA_VERSION: u32 = 5;
+pub const IR_SCHEMA_VERSION: u32 = 6;
 
 pub type Reg = u32;
 pub type BlockId = u32;
@@ -142,6 +142,18 @@ pub enum RuntimeFn {
     /// A library function. A `str` parameter is two arguments: the `str` or
     /// `text`, and 1 if it is a `text`. The last argument is the site.
     Lib(Lib),
+    /// `(words, results) -> address`: memory for the arguments of a task, and
+    /// after them its results.
+    TaskNew,
+    /// `(address, site) -> task`: run function `.0`, which takes the address,
+    /// in another thread.
+    TaskStart(usize),
+    /// `(task, site) -> address` of the results, once it has finished.
+    TaskWait,
+    /// `(task)`: free the memory of a task that was waited for.
+    TaskFree,
+    /// `(task) -> bool`.
+    TaskDone,
     /// `() -> int`: which test to run, or -1.
     TestIndex,
 }

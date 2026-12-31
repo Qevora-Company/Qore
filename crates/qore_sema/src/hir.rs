@@ -10,6 +10,8 @@ use serde::Serialize;
 
 /// Largest permitted value of any type, in words (512 KiB).
 pub const MAX_TYPE_WORDS: u32 = 65_536;
+/// What a closure can capture, in words.
+pub const CAPTURE_WORDS: u32 = 8;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub enum Type {
@@ -20,17 +22,32 @@ pub enum Type {
     /// Scoped heap owner; cannot be stored inside aggregates.
     Vec(Box<Type>),
     Text,
+    /// A call that runs in another thread. Copies stand for the same one.
+    Task(Box<Type>),
     Unit,
     /// The type of expressions that never produce a value.
     Never,
     Struct(usize),
     Enum(usize),
     Array(Box<Type>, u32),
+    /// A function as a value: which one, then copies of what it captured.
+    /// A parameter is a value, or a reference that may be mutable.
+    Fn(Box<FnType>),
     /// Placeholder after a reported error; compatible with everything.
     Error,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FnType {
+    pub params: Vec<(Type, Option<bool>)>,
+    pub ret: Type,
+}
+
 impl Type {
+    pub fn function(params: Vec<(Type, Option<bool>)>, ret: Type) -> Self {
+        Self::Fn(Box::new(FnType { params, ret }))
+    }
+
     pub fn is_heap(&self) -> bool {
         matches!(self, Self::Vec(_) | Self::Text)
     }
@@ -77,9 +94,10 @@ impl Program {
     pub fn words(&self, ty: &Type) -> u32 {
         match ty {
             Type::Unit | Type::Never | Type::Error => 0,
-            Type::Int | Type::Float | Type::Bool | Type::Str | Type::Vec(_) | Type::Text => 1,
+            Type::Int | Type::Float | Type::Bool | Type::Str | Type::Vec(_) | Type::Text | Type::Task(_) => 1,
             Type::Struct(id) => self.structs[*id].words,
             Type::Enum(id) => self.enums[*id].words,
+            Type::Fn(..) => 1 + CAPTURE_WORDS,
             Type::Array(elem, n) => self.words(elem).saturating_mul(*n),
         }
     }
@@ -87,7 +105,7 @@ impl Program {
     /// Aggregates live in memory and are handled by address.
     pub fn is_aggregate(&self, ty: &Type) -> bool {
         match ty {
-            Type::Struct(_) | Type::Array(..) => true,
+            Type::Struct(_) | Type::Array(..) | Type::Fn(..) => true,
             Type::Enum(id) => !self.is_fieldless(*id),
             _ => false,
         }
@@ -99,7 +117,7 @@ impl Program {
 
     /// Move types are invalidated when used by value.
     pub fn is_move(&self, ty: &Type) -> bool {
-        self.is_aggregate(ty) || ty.is_heap()
+        (self.is_aggregate(ty) && !matches!(ty, Type::Fn(..))) || ty.is_heap()
     }
 
     pub fn type_name(&self, ty: &Type) -> String {
@@ -110,11 +128,24 @@ impl Program {
             Type::Str => "str".into(),
             Type::Vec(e) => format!("vec[{}]", self.type_name(e)),
             Type::Text => "text".into(),
+            Type::Task(e) => format!("task[{}]", self.type_name(e)),
             Type::Unit => "()".into(),
             Type::Never => "never".into(),
             Type::Struct(id) => self.structs[*id].name.clone(),
             Type::Enum(id) => self.enums[*id].name.clone(),
             Type::Array(e, n) => format!("[{}; {n}]", self.type_name(e)),
+            Type::Fn(f) => {
+                let params: Vec<_> = f
+                    .params
+                    .iter()
+                    .map(|(t, by)| {
+                        let mark = by.map_or("", |mutable| if mutable { "&mut " } else { "&" });
+                        format!("{mark}{}", self.type_name(t))
+                    })
+                    .collect();
+                let ret = if f.ret == Type::Unit { String::new() } else { format!(" -> {}", self.type_name(&f.ret)) };
+                format!("fn({}){ret}", params.join(", "))
+            }
             Type::Error => "<error>".into(),
         }
     }
@@ -221,6 +252,10 @@ pub enum Builtin {
     Append,
     /// `(str or text, text)`.
     TextEq,
+    /// `(task)`: its result.
+    TaskWait,
+    /// `(task)`: whether it has finished.
+    TaskDone,
     /// A library function. Its arguments match the declared parameters.
     Lib(Lib),
 }
@@ -250,6 +285,8 @@ pub enum ExprKind {
     Unary(UnOp, Box<Expr>),
     Binary(BinOp, Box<Expr>, Box<Expr>),
     Call(usize, Vec<Arg>),
+    /// A call in another thread. Every argument is a value.
+    Spawn(usize, Vec<Arg>),
     Builtin(Builtin, Vec<Expr>),
     If {
         cond: Box<Expr>,

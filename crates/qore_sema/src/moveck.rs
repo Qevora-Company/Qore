@@ -285,7 +285,7 @@ impl Checker<'_> {
                     self.expr(r);
                 }
             }
-            ExprKind::Call(_, args) => self.call(args, e.span),
+            ExprKind::Call(_, args) | ExprKind::Spawn(_, args) => self.call(args, e.span),
             ExprKind::Builtin(builtin, args) => {
                 for arg in args {
                     self.expr(arg);

@@ -3,7 +3,7 @@
 use qore_diag::Span;
 use serde::Serialize;
 
-pub const AST_SCHEMA_VERSION: u32 = 5;
+pub const AST_SCHEMA_VERSION: u32 = 7;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Ident {
@@ -88,17 +88,48 @@ pub struct Variant {
 #[derive(Debug, Clone, Serialize)]
 pub enum TypeExpr {
     Path(Path),
-    Array { elem: Box<TypeExpr>, len: Box<Expr>, span: Span },
-    Ref { mutable: bool, inner: Box<TypeExpr>, span: Span },
-    Vec { elem: Box<TypeExpr>, span: Span },
-    Apply { path: Path, args: Vec<TypeExpr>, span: Span },
+    Array {
+        elem: Box<TypeExpr>,
+        len: Box<Expr>,
+        span: Span,
+    },
+    Ref {
+        mutable: bool,
+        inner: Box<TypeExpr>,
+        span: Span,
+    },
+    Vec {
+        elem: Box<TypeExpr>,
+        span: Span,
+    },
+    /// `task[T]`.
+    Task {
+        elem: Box<TypeExpr>,
+        span: Span,
+    },
+    Apply {
+        path: Path,
+        args: Vec<TypeExpr>,
+        span: Span,
+    },
+    /// `fn(A, &B) -> R`.
+    Fn {
+        params: Vec<TypeExpr>,
+        ret: Option<Box<TypeExpr>>,
+        span: Span,
+    },
 }
 
 impl TypeExpr {
     pub fn span(&self) -> Span {
         match self {
             TypeExpr::Path(p) => p.span,
-            TypeExpr::Array { span, .. } | TypeExpr::Ref { span, .. } | TypeExpr::Vec { span, .. } | TypeExpr::Apply { span, .. } => *span,
+            TypeExpr::Array { span, .. }
+            | TypeExpr::Ref { span, .. }
+            | TypeExpr::Vec { span, .. }
+            | TypeExpr::Task { span, .. }
+            | TypeExpr::Fn { span, .. }
+            | TypeExpr::Apply { span, .. } => *span,
         }
     }
 }
@@ -216,6 +247,18 @@ pub enum ExprKind {
     },
     Block(Block),
     Try(Box<Expr>),
+    /// `spawn f(..)`: run the call at the same time as the rest.
+    Spawn(Box<Expr>),
+    /// `|a, b: int| a + b`.
+    Closure(Box<Closure>),
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Closure {
+    /// The types may be left out if the place that takes it says them.
+    pub params: Vec<(Ident, Option<TypeExpr>)>,
+    pub ret: Option<TypeExpr>,
+    pub body: Expr,
 }
 
 #[derive(Debug, Clone, Serialize)]

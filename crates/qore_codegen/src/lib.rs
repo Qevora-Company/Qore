@@ -30,7 +30,14 @@ pub fn slot_promotion_stats(function: &qore_ir::Function) -> SlotPromotionStats 
 pub const RUNTIME_C: &str = include_str!("../runtime/qore_rt.c");
 
 /// C source of the library, which needs `RUNTIME_C` before it.
-const LIBRARY_C: [&str; 2] = [include_str!("../runtime/qore_lib.c"), include_str!("../runtime/qore_web.c")];
+const LIBRARY_C: [&str; 3] =
+    [include_str!("../runtime/qore_lib.c"), include_str!("../runtime/qore_web.c"), include_str!("../runtime/qore_os.c")];
+
+/// C source for programs that `spawn`. It comes last.
+const TASKS_C: &str = include_str!("../runtime/qore_task.c");
+
+/// Comes first in programs that `spawn`.
+const THREADS_C: &str = "#define QORE_THREADS 1\n";
 
 /// Whether the program calls the library.
 pub fn uses_library(ir: &qore_ir::Module) -> bool {
@@ -38,13 +45,26 @@ pub fn uses_library(ir: &qore_ir::Module) -> bool {
     insts().any(|i| matches!(i, qore_ir::Inst::Runtime { function: qore_ir::RuntimeFn::Lib(_), .. }))
 }
 
+/// Whether the program has tasks, which run on threads.
+pub fn uses_tasks(ir: &qore_ir::Module) -> bool {
+    let insts = || ir.functions.iter().flat_map(|f| &f.blocks).flat_map(|b| &b.insts);
+    insts().any(|i| {
+        use qore_ir::RuntimeFn::{TaskDone, TaskFree, TaskNew, TaskStart, TaskWait};
+        let qore_ir::Inst::Runtime { function, .. } = i else { return false };
+        matches!(function, TaskNew | TaskStart(_) | TaskWait | TaskFree | TaskDone)
+    })
+}
+
 /// C source of everything that the program needs at run time.
 pub fn runtime_c(ir: &qore_ir::Module) -> String {
+    let tasks = uses_tasks(ir);
+    let mut out = String::from(if tasks { THREADS_C } else { "" });
+    out.push_str(RUNTIME_C);
     if uses_library(ir) {
-        [RUNTIME_C, LIBRARY_C[0], LIBRARY_C[1]].concat()
-    } else {
-        RUNTIME_C.to_string()
+        LIBRARY_C.iter().for_each(|part| out.push_str(part));
     }
+    out.push_str(if tasks { TASKS_C } else { "" });
+    out
 }
 
 pub trait Backend {

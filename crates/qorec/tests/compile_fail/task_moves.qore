@@ -1,0 +1,5 @@
+// expect: E0302
+fn count(v: vec[int]) -> int { v.len() }
+fn main() { let v: vec[int] = [1]
+ let t = spawn count(v)
+ print(v.len()) }

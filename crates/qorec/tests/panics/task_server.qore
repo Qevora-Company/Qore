@@ -1,0 +1,4 @@
+// expect: `web::` and `db::` work only outside of tasks; return a value from the task instead
+fn stop() { web::stop() }
+fn main() { let t = spawn stop()
+ t.wait() }

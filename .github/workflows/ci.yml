@@ -1,6 +1,7 @@
 name: CI
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:
@@ -11,8 +12,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Toolchain
@@ -31,7 +33,7 @@ jobs:
           name: formatting-patch
           path: formatting.patch
       - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked
+      - run: cargo test --locked --no-fail-fast
       - run: python -m unittest discover -s benchmarks
       - run: python -m unittest discover -s tools
       - name: Heap runtime sanitizers
@@ -76,6 +78,9 @@ jobs:
           if [[ "$RUNNER_OS" == "Windows" ]]; then ext=".exe"; fi
           cp "target/release/qore$ext" "target/release/qorec$ext" "target/release/qore-ai$ext" dist/
           cp -r examples docs README.md LICENSE CONTRIBUTING.md SECURITY.md dist/
+          mkdir -p dist/studio
+          cp -r studio/public dist/studio/
+          target/release/qore$ext build studio/main.qore --release --window -o "dist/qore-studio$ext"
           mkdir -p dist/benchmarks
           cp benchmarks/model_bench.py benchmarks/coding_trial.py benchmarks/tasks.jsonl benchmarks/titan_cuda.py benchmarks/qwen_full.py benchmarks/qwen_cpu_compare.py benchmarks/qwen_session.py benchmarks/qwen_attention.py benchmarks/language_compare.py benchmarks/latency_compare.py benchmarks/qore_gpu.py dist/benchmarks/
           cp -r benchmarks/results dist/benchmarks/
@@ -130,6 +135,59 @@ jobs:
           path: dist/
           if-no-files-found: error
           retention-days: 14
+
+  # Everything that Windows needs in one file, tried out the way a person
+  # without developer tools would use it.
+  setup:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Qore
+        run: |
+          rustup toolchain install stable --profile minimal && rustup default stable
+          cargo build --locked --release -p qore -p qorec
+          mkdir dist
+          cp target/release/qore.exe target/release/qorec.exe LICENSE README.md dist/
+          cp -r docs examples dist/
+      # To update one, change its address and the checksum that its release shows.
+      - name: Compiler and Git
+        run: |
+          mkdir downloads && cd downloads
+          github=https://github.com
+          curl -fsSL --retry 3 -o llvm.zip "$github/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-x86_64.zip"
+          curl -fsSL --retry 3 -o mingit.zip "$github/git-for-windows/git/releases/download/v2.56.1.windows.2/MinGit-2.56.1.2-64-bit.zip"
+          sha256sum -c <<'SUMS'
+          3a8a99a53ba23f48e8f9c41214e3170a97aeb1b0b7d9dd2eb4e2c514669a2797  llvm.zip
+          e9a9cad9be796c049d2bf709aadb728d85615011675b8e0c67548bda66f30d28  mingit.zip
+          SUMS
+      - run: tools/windows/gather.sh dist downloads/llvm.zip downloads/mingit.zip gathered
+      - name: Setup
+        run: |
+          makensis="/c/Program Files (x86)/NSIS/makensis.exe"
+          [ -x "$makensis" ] || choco install nsis -y --no-progress
+          version=$(gathered/qore.exe --version | tr -d '\r' | cut -d' ' -f2)
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          cd tools/windows
+          MSYS2_ARG_CONV_EXCL='*' "$makensis" /V2 "/DVERSION=$version" "/DFROM=$(cygpath -w ../../gathered)" "/DOUT=$(cygpath -w ../../qore-setup.exe)" setup.nsi
+          ls -la ../../qore-setup.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qore-setup
+          path: qore-setup.exe
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+      - run: tools/windows/test_setup.sh qore-setup.exe "$VERSION"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qore-setup-screen
+          path: studio.png
+          if-no-files-found: ignore
+          retention-days: 5
 
   audit:
     runs-on: ubuntu-latest

@@ -1,0 +1,3 @@
+// expect: E0229
+fn main() { let v: vec[int] = [1]
+ print(v.map(|a, b| a)) }

@@ -28,7 +28,7 @@ signature and does not establish provenance if the manifest itself is replaced.
 This list was written as what a production release needs. The maintainer released
 1.0.0 on 2026-12-31 before all of it was done. So 1.0 is a promise that programs keep
 working ([CHANGELOG](../CHANGELOG.md)), and not a claim that Qore is proven in
-production. Among what is missing: traits, closures, threads, calls to C, signed
+production. Among what is missing in 1.0.1: traits, calls to C, signed
 packages and an independent security review.
 
 | Area | Evidence required before stable release |

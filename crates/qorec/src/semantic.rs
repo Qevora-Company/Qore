@@ -205,7 +205,11 @@ impl Edges {
             Type::Enum(id) => {
                 self.types.insert(self.structs + id);
             }
-            Type::Array(elem, _) | Type::Vec(elem) => self.ty(elem),
+            Type::Array(elem, _) | Type::Vec(elem) | Type::Task(elem) => self.ty(elem),
+            Type::Fn(f) => {
+                f.params.iter().for_each(|p| self.ty(&p.0));
+                self.ty(&f.ret);
+            }
             _ => {}
         }
     }
@@ -241,7 +245,7 @@ fn visit_block(block: &Block, edges: &mut Edges) {
 fn visit_expr(expr: &Expr, edges: &mut Edges) {
     edges.ty(&expr.ty);
     match &expr.kind {
-        ExprKind::Call(id, args) => {
+        ExprKind::Call(id, args) | ExprKind::Spawn(id, args) => {
             edges.calls.insert(*id);
             for arg in args {
                 match arg {

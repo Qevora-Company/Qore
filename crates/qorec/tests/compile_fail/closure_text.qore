@@ -1,0 +1,4 @@
+// expect: E0236
+fn main() { let t = text_new("a")
+ let f = |n: int| n + t.len()
+ print(f(1)) }

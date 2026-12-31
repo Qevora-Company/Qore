@@ -1,0 +1,200 @@
+// The files of a project.
+
+// Full path of a file in the project, or "" if the name leads out of it.
+pub fn inside(root: &text, path: text) -> text {
+    let name = path.replace("\\", "/")
+    if root.is_empty() || name.is_empty() || name.starts_with("/") || name.contains(":") { return text_new("") }
+    for i in 0..name.parts("/") {
+        let part = name.part("/", i)
+        if part == ".." || part == "." || part.is_empty() { return text_new("") }
+    }
+    "{root}/{name}"
+}
+
+fn hidden(name: &text) -> bool {
+    name == ".git/" || name == "node_modules/" || name == "target/" || name == "build/" || name == ".DS_Store"
+}
+
+// Everything in the project as a flat JSON list, folders first in each.
+pub fn tree(root: &text) -> text {
+    var out = text_new("[")
+    var left = 3000
+    if !root.is_empty() { walk(root, &text_new(""), &mut out, &mut left) }
+    out.append("]")
+    json { files: json::raw(out), all: left > 0 }
+}
+
+fn walk(root: &text, inner: &text, out: &mut text, left: &mut int) {
+    let names = file::list("{root}/{inner}")
+    for wanted in [true, false] {
+        for i in 0..names.parts("\n") {
+            let name = names.part("\n", i)
+            let folder = name.ends_with("/")
+            if folder == wanted && !name.is_empty() && !hidden(&name) && left > 0 {
+                left -= 1
+                if out.len() > 1 { out.append(",") }
+                let path = "{inner}{name}"
+                if folder {
+                    out.append(json { path: path.slice(0, path.len() - 1), folder: true })
+                    if inner.parts("/") < 12 { walk(root, &path, out, left) }
+                } else {
+                    out.append(json { path: path, folder: false })
+                }
+            }
+        }
+    }
+}
+
+pub fn read(root: &text, path: text) -> text {
+    let full = inside(root, path)
+    let size = if full.is_empty() { -1 } else { file::size(full) }
+    if size < 0 || file::is_folder(full) { return json { ok: false, error: "This file is gone." } }
+    if size > 2000000 { return json { ok: false, error: "This file is too large to edit here." } }
+    let content = file::read(full)
+    if content.contains("\0") { return json { ok: false, error: "This file is not text." } }
+    json { ok: true, content: content, changed: file::changed(full) }
+}
+
+// Make, rename or delete a file or folder.
+pub fn change(root: &text, what: text, body: &text) -> text {
+    let path = inside(root, body.json_get("path"))
+    if path.is_empty() { return json { ok: false, error: "That name does not work here." } }
+    if what == "remove" {
+        let fine = if file::is_folder(path) { remove_all(path, body.json_get("path")) } else { file::remove(path) }
+        return result(fine, "It could not be deleted.")
+    }
+    if what == "rename" {
+        let to = inside(root, body.json_get("to"))
+        if to.is_empty() || file::exists(to) { return json { ok: false, error: "There is already something with that name." } }
+        file::make_folder(above(&to))
+        return result(file::move(path, to), "It could not be renamed.")
+    }
+    if file::exists(path) { return json { ok: false, error: "There is already something with that name." } }
+    if body.json_bool("folder", false) { return result(file::make_folder(path), "The folder could not be made.") }
+    file::make_folder(above(&path))
+    result(file::write(path, body.json_get("content")), "The file could not be made.")
+}
+
+fn result(ok: bool, problem: str) -> text {
+    json { ok: ok, error: if ok { "" } else { problem } }
+}
+
+fn above(path: &text) -> text {
+    path.slice(0, path.len() - path.part("/", path.parts("/") - 1).len())
+}
+
+// Delete a folder with everything in it. `name` is what it is called inside
+// of its project, and guards against deleting anything above that.
+pub fn remove_all(path: text, name: text) -> bool {
+    if name.trim().is_empty() || name.contains("..") || name.starts_with("/") || !file::is_folder(path) { return false }
+    let names = file::list(path)
+    for i in 0..names.parts("\n") {
+        let inner = names.part("\n", i)
+        if inner.ends_with("/") {
+            let folder = inner.slice(0, inner.len() - 1)
+            // A link to a folder is deleted itself, not what it leads to.
+            if !file::remove("{path}/{folder}") { remove_all("{path}/{folder}", folder) }
+        } else if !inner.is_empty() {
+            file::remove("{path}/{inner}")
+        }
+    }
+    file::remove(path)
+}
+
+// Lines with `words` in all files that hold text.
+pub fn search(root: &text, words: text) -> text {
+    let list = tree(root)
+    let wanted = words.lower()
+    var out = text_new("[")
+    var found = 0
+    if !wanted.is_empty() {
+        for i in 0..list.json_len("files") {
+            let path = list.json_get("files.{i}.path")
+            let full = "{root}/{path}"
+            if found < 300 && !list.json_bool("files.{i}.folder", true) && file::size(full) < 500000 && is_text(&path) {
+                let content = file::read(full)
+                if content.lower().contains(wanted) {
+                    for n in 0..content.parts("\n") {
+                        let line = content.part("\n", n)
+                        if found < 300 && line.lower().contains(wanted) {
+                            if found > 0 { out.append(",") }
+                            found += 1
+                            let shown = if line.len() > 240 { line.slice(0, 240) } else { line }
+                            out.append(json { path: path, line: n + 1, text: shown.trim() })
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out.append("]")
+    json { found: json::raw(out) }
+}
+
+fn is_text(path: &text) -> bool {
+    for end in [".qore", ".html", ".css", ".js", ".json", ".md", ".txt", ".svg", ".toml", ".yml", ".csv", ".lock"] {
+        if path.ends_with(end) { return true }
+    }
+    false
+}
+
+// The folders in a folder, to choose one.
+pub fn folders(wanted: text) -> text {
+    let path = if file::is_folder(wanted) { tools::plain(wanted) } else { tools::plain(env::get("USERPROFILE", env::get("HOME", "/"))) }
+    let slash = if path.ends_with("/") { "" } else { "/" }
+    let names = file::list(path)
+    var out = text_new("[")
+    for i in 0..names.parts("\n") {
+        let name = names.part("\n", i)
+        if name.ends_with("/") && !name.starts_with(".") && !name.starts_with("$") {
+            if out.len() > 1 { out.append(",") }
+            let plain = name.slice(0, name.len() - 1)
+            out.append(json { name: plain, path: "{path}{slash}{plain}", project: file::exists("{path}{slash}{plain}/qore.json") })
+        }
+    }
+    out.append("]")
+    var up = above(&path)
+    if up.len() > 1 && !up.ends_with(":/") { up = up.slice(0, up.len() - 1) }
+    if up.is_empty() { up = clone(path) }
+    json { path: path, up: up, folders: json::raw(out), project: file::exists("{path}/qore.json"), drives: json::raw(drives()) }
+}
+
+fn drives() -> text {
+    var out = text_new("[")
+    if env::os() == "windows" {
+        for letter in ["C", "D", "E", "F", "G", "H"] {
+            if file::is_folder("{letter}:/") {
+                if out.len() > 1 { out.append(",") }
+                out.append("\"{letter}:/\"")
+            }
+        }
+    }
+    out.append("]")
+    out
+}
+
+// Installed plugins: folders with a `plugin.json` and its script.
+pub fn plugins(home: text) -> text {
+    let names = file::list("{home}/plugins")
+    var out = text_new("[")
+    for i in 0..names.parts("\n") {
+        let name = names.part("\n", i).replace("/", "")
+        let about = "{home}/plugins/{name}/plugin.json"
+        if !name.is_empty() && file::exists(about) {
+            let info = file::read(about)
+            let script = inside(&"{home}/plugins/{name}", info.json_get("script"))
+            if !script.is_empty() && file::exists(script) {
+                if out.len() > 1 { out.append(",") }
+                out.append(json {
+                    folder: name,
+                    name: info.json_get("name"),
+                    about: info.json_get("about"),
+                    by: info.json_get("by"),
+                    code: file::read(script),
+                })
+            }
+        }
+    }
+    out.append("]")
+    json { plugins: json::raw(out) }
+}

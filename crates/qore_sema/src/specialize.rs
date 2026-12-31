@@ -188,8 +188,13 @@ impl<'a> Expander<'a> {
 
     fn normalize_type(&mut self, module: &str, ty: &mut TypeExpr) -> R<()> {
         match ty {
+            TypeExpr::Fn { params, ret, .. } => {
+                for t in params.iter_mut().chain(ret.as_deref_mut()) {
+                    self.normalize_type(module, t)?;
+                }
+            }
             TypeExpr::Apply { .. } => *ty = self.concrete(module, ty, 0)?.0,
-            TypeExpr::Array { elem, .. } | TypeExpr::Vec { elem, .. } | TypeExpr::Ref { inner: elem, .. } => {
+            TypeExpr::Array { elem, .. } | TypeExpr::Vec { elem, .. } | TypeExpr::Task { elem, .. } | TypeExpr::Ref { inner: elem, .. } => {
                 self.normalize_type(module, elem)?
             }
             TypeExpr::Path(_) => {}
@@ -245,6 +250,37 @@ impl<'a> Expander<'a> {
             TypeExpr::Vec { elem, span } => {
                 let (elem, key) = self.concrete(module, elem, depth + 1)?;
                 Ok((TypeExpr::Vec { elem: Box::new(elem), span: *span }, format!("vec[{key}]")))
+            }
+            TypeExpr::Task { elem, span } => {
+                let (elem, key) = self.concrete(module, elem, depth + 1)?;
+                Ok((TypeExpr::Task { elem: Box::new(elem), span: *span }, format!("task[{key}]")))
+            }
+            TypeExpr::Fn { params, ret, span } => {
+                let mut out = Vec::new();
+                let mut keys = Vec::new();
+                for p in params {
+                    // A function value can take references.
+                    let (inner, mark) = match p {
+                        TypeExpr::Ref { inner, mutable, .. } => (inner.as_ref(), if *mutable { "&mut " } else { "&" }),
+                        _ => (p, ""),
+                    };
+                    let (ty, key) = self.concrete(module, inner, depth + 1)?;
+                    keys.push(format!("{mark}{key}"));
+                    out.push(match p {
+                        TypeExpr::Ref { mutable, span, .. } => TypeExpr::Ref { mutable: *mutable, inner: Box::new(ty), span: *span },
+                        _ => ty,
+                    });
+                }
+                let mut key = format!("fn({})", keys.join(","));
+                let ret = match ret {
+                    Some(t) => {
+                        let (ty, of) = self.concrete(module, t, depth + 1)?;
+                        key.push_str(&format!("->{of}"));
+                        Some(Box::new(ty))
+                    }
+                    None => None,
+                };
+                Ok((TypeExpr::Fn { params: out, ret, span: *span }, key))
             }
             TypeExpr::Ref { .. } => Err(error(t.span(), "reference type arguments are not supported; use a reference to a type parameter")),
         }
@@ -428,7 +464,7 @@ impl<'a> Expander<'a> {
                     self.expr(module, arg, subst)?;
                 }
             }
-            ExprKind::Unary(_, a) | ExprKind::Field(a, _) | ExprKind::Borrow { expr: a, .. } | ExprKind::Try(a) => {
+            ExprKind::Unary(_, a) | ExprKind::Field(a, _) | ExprKind::Borrow { expr: a, .. } | ExprKind::Try(a) | ExprKind::Spawn(a) => {
                 self.expr(module, a, subst)?;
             }
             ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) | ExprKind::Repeat { value: a, len: b } => {
@@ -492,6 +528,12 @@ impl<'a> Expander<'a> {
                 }
             }
             ExprKind::Block(b) => self.block(module, b, subst)?,
+            ExprKind::Closure(c) => {
+                for t in c.params.iter_mut().filter_map(|p| p.1.as_mut()).chain(&mut c.ret) {
+                    self.rewrite_type(module, t, subst)?;
+                }
+                self.expr(module, &mut c.body, subst)?;
+            }
             ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Str(_) => {}
         }
         Ok(())
@@ -507,9 +549,16 @@ fn substitute(ty: &mut TypeExpr, subst: &Subst) {
                 }
             }
         }
-        TypeExpr::Array { elem, .. } | TypeExpr::Vec { elem, .. } | TypeExpr::Ref { inner: elem, .. } => substitute(elem, subst),
+        TypeExpr::Array { elem, .. } | TypeExpr::Vec { elem, .. } | TypeExpr::Task { elem, .. } | TypeExpr::Ref { inner: elem, .. } => {
+            substitute(elem, subst)
+        }
         TypeExpr::Apply { args, .. } => {
             for t in args {
+                substitute(t, subst);
+            }
+        }
+        TypeExpr::Fn { params, ret, .. } => {
+            for t in params.iter_mut().chain(ret.as_deref_mut()) {
                 substitute(t, subst);
             }
         }
