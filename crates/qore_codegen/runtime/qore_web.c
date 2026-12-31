@@ -1236,6 +1236,10 @@ void qore_web_listen(int64_t port, AT) {
 
 /* ----- workers ----- */
 
+#ifndef _WIN32
+static void worker_ended(int number) { (void)number; }
+#endif
+
 void qore_web_workers(int64_t count, AT) {
     FIRST_THREAD(at);
     if (web.listening) fail_with("call web::workers before web::listen", at);
@@ -1259,7 +1263,8 @@ void qore_web_workers(int64_t count, AT) {
     sigaddset(&stops, SIGTERM);
     sigaddset(&stops, SIGCHLD);
     sigprocmask(SIG_BLOCK, &stops, &before);
-    signal(SIGCHLD, SIG_DFL);
+    /* macOS only keeps this signal for later if something handles it. */
+    signal(SIGCHLD, worker_ended);
     int status = 0;
     int64_t alive = 0;
     bool stopping = false;
@@ -1279,6 +1284,7 @@ void qore_web_workers(int64_t count, AT) {
 #else
                 (void)parent;
 #endif
+                signal(SIGCHLD, SIG_DFL);
                 sigprocmask(SIG_SETMASK, &before, NULL);
                 free(workers);
                 free(started);
