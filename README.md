@@ -66,9 +66,10 @@ The [paired native-build benchmark](benchmarks/results/qore-low-latency-build-20
 measured 32.57 ms versus 184.40 ms baseline on one CPU VM (9 repetitions);
 [three-way results](benchmarks/results/qore-low-latency-rust-blood-20261230.json)
 show Rust and Blood still ahead in the tested runtime workloads.
-Newer [release builds](docs/benchmarks.md#qore-rust-and-blood-2026-12-30) change that. On
-twelve small programs, Qore was faster than Blood on six and tied on six. It was faster
-than Rust's default on eight, tied on three and slower on one.
+Newer [release builds](docs/benchmarks.md#qore-rust-blood-and-c-2026-12-30) change that. On
+twelve small programs, Qore was faster than Blood on seven and tied on five, faster than
+C# on ten and tied on two, and faster than Rust's default on eight, tied on three and
+slower on one.
 
 `qore run` and `qore build` compile in a fraction of a second. Add `--release` for the
 fastest program: it goes through the C compiler's optimizer, with every safety check kept.
