@@ -1,6 +1,6 @@
 # Qore engineering roadmap
 
-Qore is a pre-alpha general-purpose language and toolchain for humans, AI
+Qore is a general-purpose language and toolchain for humans, AI
 models and autonomous coding agents. The compiler emits real native binaries
 via Cranelift. No feature is considered complete until implemented and tested;
 no claim of model or language superiority is made without a reproducible
@@ -18,7 +18,7 @@ benchmark.
 - Non-destructive output staging and source collision protection.
 - Downloadable tested platform artifacts with docs and examples.
 
-CI artifacts are pre-alpha and require a C toolchain for linking; the release
+Release packages require a C toolchain for linking; the release
 owner must approve any stable release or merge once the checks are green.
 
 ## Experimental foundations
@@ -47,7 +47,7 @@ owner must approve any stable release or merge once the checks are green.
 | 0.7 | Titan accelerator backends and Tensor/Genesis/HyperEngine integrations; real inference and training evaluation against known baselines |
 | 0.8 | Broader platform support, Nexus interoperability and Forge application tooling |
 | 0.9 | Fuzzing, security review, compatibility testing and reproducible benchmarks |
-| 1.0 | Stable language specification, supported toolchain and documented compatibility guarantees. `1.0.0-rc.1` is the candidate; [CHANGELOG](../CHANGELOG.md) lists what it has and what it lacks |
+| 1.0 | Stable language specification, supported toolchain and documented compatibility guarantees. Released on 2026-12-31; [CHANGELOG](../CHANGELOG.md) lists what it has and what it lacks |
 
 ## Veyra integration
 

@@ -3,13 +3,13 @@
   <h1>Qore</h1>
   <p><strong>The Next Core of Computing.</strong></p>
   <p>Human-friendly. Agent-native. Hardware-aware.</p>
-  <p><strong>By Qevora · Release candidate · Version 1.0.0-rc.1</strong></p>
+  <p><strong>By Qevora · Version 1.0.0</strong></p>
 </div>
 
 A compiled programming language by Qevora.
 
 It builds small native programs through [Cranelift](https://cranelift.dev/), or through C
-for release builds, and it has a web server built in. This is a release candidate: it has
+for release builds, and it has a web server built in. Version 1.0 is new: it has
 not been used in production yet. [What 1.0 has and lacks](CHANGELOG.md).
 
 ```qore
@@ -93,11 +93,10 @@ The native compiler needs no network or AI service. Native build and object outp
 staged before publication, and loaded source files cannot be used as output
 paths. An existing artifact stays intact if a build fails.
 
-Pre-alpha Windows and Linux packages are produced by the CI workflow after
-platform tests and a packaged-toolchain smoke test. Download the matching
-artifact from [Actions](https://github.com/Qevora-Company/Qore/actions).
-Rust is not required to run the packaged compiler, but a local C toolchain
-is still needed to link executables. They are CI artifacts, not stable releases.
+Or download Qore for Linux or Windows from
+[Releases](https://github.com/Qevora-Company/Qore/releases) and unpack it; `qore` is at
+the top. Each package passed the platform tests and a smoke test of its own. It does not
+need Rust, but it does need a C compiler to link programs, as above.
 
 ## Errors that repair themselves
 

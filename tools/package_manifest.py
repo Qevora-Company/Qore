@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate or verify a versioned SHA-256 manifest for a Qore preview package."""
+"""Generate or verify a versioned SHA-256 manifest for a Qore package."""
 import argparse
 import hashlib
 import json

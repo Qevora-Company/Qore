@@ -1,6 +1,6 @@
 # The Qore language, version 1.0
 
-This describes what `qorec` 1.0.0-rc.1 implements. Planned features are not listed
+This describes what `qorec` 1.0.0 implements. Planned features are not listed
 here as part of the language. Syntax is defined in [grammar.ebnf](grammar.ebnf).
 
 ## Types
