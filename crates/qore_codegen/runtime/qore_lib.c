@@ -398,8 +398,18 @@ qore_heap *qore_json_raw(STR(value), AT) {
     return new_text(VIEW(value), at);
 }
 
+/* One value of a document that was read before. The values inside a list or an
+ * object follow it; `next` is the first node after them. */
+typedef struct {
+    uint32_t start, size, key, key_size, next;
+    int32_t count;
+} json_node;
+
 typedef struct {
     const char *p, *end;
+    /* Where to note every value, or null. */
+    buf *nodes;
+    const char *document;
 } cursor;
 
 static void json_space(cursor *c) {
@@ -524,10 +534,17 @@ static bool json_key_is(view key, view wanted) {
 
 /* Skip one value, checking it. With a path, also find what it names: a field
  * or an index for each part. As in JavaScript, the last of equal keys wins. */
-static bool json_value(cursor *c, int depth, const view *path, view *found, int64_t *count) {
+static bool json_value(cursor *c, int depth, view name, const view *path, view *found, int64_t *count) {
     json_space(c);
     if (c->p == c->end || depth > JSON_DEPTH) return false;
     const char *start = c->p;
+    size_t place = 0;
+    if (c->nodes) {
+        json_node node = {.start = (uint32_t)(start - c->document), .key_size = (uint32_t)name.n};
+        if (name.p) node.key = (uint32_t)(name.p - c->document);
+        place = c->nodes->n;
+        put(c->nodes, (const char *)&node, sizeof node);
+    }
     int64_t n = 0;
     view next = {0}, wanted = {0};
     bool deeper = path && path->n;
@@ -545,13 +562,13 @@ static bool json_value(cursor *c, int depth, const view *path, view *found, int6
         if (!json_take(c, close)) {
             do {
                 bool match = deeper && open == '[' && n == index;
+                view key = {0};
                 if (open == '{') {
-                    view key;
                     if (!json_string(c, &key) || !json_take(c, ':')) return false;
                     match = deeper && json_key_is(key, wanted);
                 }
                 if (match) *found = (view){0};
-                if (!json_value(c, depth + 1, match ? &next : NULL, found, count)) return false;
+                if (!json_value(c, depth + 1, key, match ? &next : NULL, found, count)) return false;
                 n++;
             } while (json_take(c, ','));
             if (!json_take(c, close)) return false;
@@ -571,6 +588,12 @@ static bool json_value(cursor *c, int depth, const view *path, view *found, int6
         c->p += word.n;
         n = -1;
     }
+    if (c->nodes) {
+        json_node *node = (json_node *)(void *)(c->nodes->p + place);
+        node->size = (uint32_t)(c->p - start);
+        node->count = (int32_t)n;
+        node->next = (uint32_t)(c->nodes->n / sizeof *node);
+    }
     if (path && !path->n) {
         *found = (view){start, (size_t)(c->p - start)};
         *count = n;
@@ -578,13 +601,72 @@ static bool json_value(cursor *c, int depth, const view *path, view *found, int6
     return true;
 }
 
+/* Documents up to this size are kept with their nodes, so that the next look at
+ * the same document does not read it again. */
+#define JSON_KEEP (1 << 20)
+
+static struct {
+    buf document, nodes;
+    bool filled, sound;
+    /* The element of a list that was last asked for: the next one is near. */
+    uint32_t list, element;
+    int64_t index;
+} seen;
+
+static void json_note(view document) {
+    seen.filled = false;
+    seen.document.n = seen.nodes.n = 0;
+    put(&seen.document, document.p, document.n);
+    cursor c = {seen.document.p, seen.document.p + document.n, &seen.nodes, seen.document.p};
+    seen.sound = json_value(&c, 0, (view){0}, NULL, NULL, NULL);
+    json_space(&c);
+    if (c.p != c.end) seen.sound = false;
+    seen.index = -1;
+    seen.filled = true;
+}
+
+/* The node that `path` names, or null. */
+static const json_node *json_find(view path) {
+    const json_node *nodes = (const json_node *)(const void *)seen.nodes.p;
+    uint32_t at = 0;
+    while (path.n) {
+        const char *dot = memchr(path.p, '.', path.n);
+        view wanted = {path.p, dot ? (size_t)(dot - path.p) : path.n};
+        path = dot ? (view){dot + 1, path.n - wanted.n - 1} : (view){0};
+        const json_node *in = &nodes[at];
+        uint32_t child = at + 1, match = 0;
+        if (seen.document.p[in->start] == '[') {
+            int64_t index, from = 0;
+            if (!parse_int(wanted, &index) || index < 0 || index >= in->count) return NULL;
+            if (seen.index >= 0 && seen.list == at && seen.index <= index) child = seen.element, from = seen.index;
+            for (; from < index; from++) child = nodes[child].next;
+            seen.list = at, seen.element = match = child, seen.index = index;
+        } else if (seen.document.p[in->start] == '{') {
+            for (; child < in->next; child = nodes[child].next) {
+                if (json_key_is((view){seen.document.p + nodes[child].key, nodes[child].key_size}, wanted)) match = child;
+            }
+        }
+        if (!match) return NULL;
+        at = match;
+    }
+    return &nodes[at];
+}
+
 /* The value that `path` names, or nothing if there is none or the document is
  * broken anywhere. */
 static view json_at(view document, view path, int64_t *count) {
-    cursor c = {document.p, document.p + document.n};
+    if (!document.n) return (view){0};
+    if (document.n <= JSON_KEEP) {
+        if (!seen.filled || !same(document, (view){seen.document.p, seen.document.n})) json_note(document);
+        const json_node *node = seen.sound ? json_find(path) : NULL;
+        if (!node) return (view){0};
+        if (count) *count = node->count;
+        return (view){document.p + node->start, node->size};
+    }
+    cursor c = {document.p, document.p + document.n, NULL, NULL};
     view found = {0};
     int64_t n = -1;
-    if (!json_value(&c, 0, &path, &found, &n)) return (view){0};
+    if (!json_value(&c, 0, (view){0}, &path, &found, &n)) return (view){0};
     json_space(&c);
     if (c.p != c.end) return (view){0};
     if (count) *count = n;

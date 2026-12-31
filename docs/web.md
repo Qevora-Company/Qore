@@ -47,8 +47,8 @@ let first = order.json_int("items.0.amount", 0) // 0 if missing
 for i in 0..order.json_len("items") { print(order.json_get("items.{i}.id")) }
 ```
 
-Reading looks through the whole document each time, which is quick for the
-small documents that APIs exchange. A broken document has no values.
+The first look at a document reads it all, and further looks at the same one,
+up to 1 MB, find their way quickly. A broken document has no values.
 
 ## Realtime
 

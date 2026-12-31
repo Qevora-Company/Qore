@@ -5,7 +5,8 @@
  *   ./load <port> <connections> <threads> <seconds> <method> <path> <expected status> [body] [websocket]
  *
  * Prints requests per second and latency as JSON. Any answer with another
- * status, or a closed connection, is an error. With `websocket`, `body` is
+ * status, or a closed connection, is an error. Each `#` in the body becomes a
+ * digit that changes, so that no server can keep its answer. With `websocket`, `body` is
  * sent as a message and the same text is expected back. */
 #define _GNU_SOURCE
 #include <arpa/inet.h>
@@ -38,7 +39,8 @@ typedef struct {
 } worker;
 
 static int port, websocket_mode;
-static char request[BUFFER];
+static char shared_request[BUFFER];
+static int changing;
 static size_t request_size, message_size;
 static const char *status;
 static int64_t warm, stop;
@@ -60,7 +62,7 @@ static long complete(const conn *c) {
     if (!end) return 0;
     if (memcmp(c->buffer + 9, status, 3)) return -1;
     size_t head = (size_t)(end - c->buffer) + 4;
-    for (char *line = c->buffer; (line = memchr(line, '\n', (size_t)(end - line))); ) {
+    for (const char *line = c->buffer; (line = memchr(line, '\n', (size_t)(end - line))); ) {
         line++;
         if (strncasecmp(line, "content-length:", 15) == 0) {
             size_t whole = head + strtoul(line + 15, NULL, 10);
@@ -74,7 +76,18 @@ static long complete(const conn *c) {
     return strncmp(status, "204", 3) ? -1 : (long)head;
 }
 
-static void fire(conn *c) {
+/* `count` differs for every request of a thread. */
+static void fire(conn *c, uint64_t count) {
+    static _Thread_local char own[BUFFER];
+    const char *request = shared_request;
+    if (changing) {
+        if (!*own) memcpy(own, shared_request, request_size);
+        for (const char *p = shared_request; (p = memchr(p, '#', request_size - (size_t)(p - shared_request))); p++) {
+            own[p - shared_request] = (char)('0' + count % 10);
+            count /= 10;
+        }
+        request = own;
+    }
     c->sent = now();
     if (write(c->fd, request, request_size) != (ssize_t)request_size) {
         fprintf(stderr, "cannot send\n");
@@ -113,8 +126,9 @@ static void *run(void *arg) {
         struct epoll_event e = {.events = EPOLLIN, .data.ptr = c};
         epoll_ctl(epoll, EPOLL_CTL_ADD, c->fd, &e);
     }
-    for (int i = 0; i < w->connections; i++) fire(&all[i]);
+    for (int i = 0; i < w->connections; i++) fire(&all[i], (uint64_t)i);
     struct epoll_event events[256];
+    uint64_t count = (uint64_t)w->connections;
     for (;;) {
         int n = epoll_wait(epoll, events, 256, 1000);
         int64_t t = now();
@@ -139,12 +153,13 @@ static void *run(void *arg) {
                 if (size < 0) w->errors++;
             }
             c->got = 0;
-            fire(c);
+            fire(c, ++count);
         }
     }
 }
 
 int main(int argc, char **argv) {
+    char *request = shared_request;
     if (argc < 8) return 2;
     port = atoi(argv[1]);
     int connections = atoi(argv[2]), threads = atoi(argv[3]);
@@ -169,12 +184,13 @@ int main(int argc, char **argv) {
         for (size_t i = 0; i < message_size; i++) *p++ = (unsigned char)(body[i] ^ (i % 4 + 1));
         request_size = (size_t)(p - (unsigned char *)request);
     } else {
-        request_size = (size_t)snprintf(request, sizeof request, "%s %s HTTP/1.1\r\nHost: localhost:%d\r\n", argv[5], argv[6], port);
+        request_size = (size_t)snprintf(request, BUFFER, "%s %s HTTP/1.1\r\nHost: localhost:%d\r\n", argv[5], argv[6], port);
         if (*body) {
-            request_size += (size_t)snprintf(request + request_size, sizeof request - request_size,
+            request_size += (size_t)snprintf(request + request_size, BUFFER - request_size,
                                              "Content-Type: application/json\r\nContent-Length: %zu\r\n", strlen(body));
         }
-        request_size += (size_t)snprintf(request + request_size, sizeof request - request_size, "\r\n%s", body);
+        request_size += (size_t)snprintf(request + request_size, BUFFER - request_size, "\r\n%s", body);
+        changing = strchr(body, '#') != NULL;
     }
     warm = now() + 1000000;
     stop = warm + (int64_t)(seconds * 1e6);

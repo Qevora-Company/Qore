@@ -23,12 +23,13 @@ import time
 import urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent / "web"
-NUMBERS = json.dumps({"name": "numbers", "values": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]})
+NUMBERS = json.dumps({"name": "numbers", "values": [1, 2, 3, 4, 5, 6, 7, 8, 9, 1000]}).replace("1000", "1###")
+# The load generator writes a changing digit for each `#`.
 # name: method, path, status, body, expected answer
 CASES = {
     "plaintext": ("GET", "/plaintext", "200", "", "Hello, World!"),
     "json": ("GET", "/users/42", "200", "", {"id": 42, "name": "Ada Lovelace", "score": 99.5, "active": True}),
-    "post": ("POST", "/sum", "200", NUMBERS, {"name": "numbers", "total": 55}),
+    "post": ("POST", "/sum", "200", NUMBERS, {"name": "numbers", "total": 1045}),
     "websocket": ("GET", "/echo", "101", "Hello over a WebSocket", None),
 }
 
@@ -53,7 +54,7 @@ def build(qore, work, blood):
 
 def ask(port, case):
     method, path, _, body, _ = CASES[case]
-    request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=body.encode() or None, method=method)
+    request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=body.replace("#", "0").encode() or None, method=method)
     if body:
         request.add_header("Content-Type", "application/json")
     with urllib.request.urlopen(request, timeout=5) as answer:

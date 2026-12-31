@@ -65,4 +65,13 @@ fn main() {
         assert(n >= -3 && n < 3)
     }
     print("{random::token().len()} {random::token() == random::token()} {env::get("QORE_SURELY_UNSET", "none")}")
+
+    // Looking at several places, in any order, and at two documents by turns.
+    let first = "[[1, 2, 3], {{\"a\": 4, \"a\": 5}}, [6]]"
+    let second = "[[7, 8, 9], {{\"a\": 10}}, [11]]"
+    for i in 0..3 {
+        let back = 2 - i
+        print("{first.json_int("0.{back}", 0)} {first.json_int("0.{i}", 0)} {second.json_int("0.{i}", 0)}")
+    }
+    print("{first.json_int("1.a", 0)} {first.json_int("2.0", 0)} {first.json_int("2.1", -1)} {second.json_int("1.a", 0)}")
 }
