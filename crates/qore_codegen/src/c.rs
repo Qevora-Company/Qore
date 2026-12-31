@@ -287,7 +287,90 @@ struct FunctionWriter<'a> {
     covered: Option<usize>,
     /// By result: a division that leaves no remainder, by two to this power.
     exact: Vec<Option<u32>>,
+    /// By result: a step of a counter that cannot overflow in a human lifetime.
+    steps: Vec<bool>,
     own: (usize, String),
+}
+
+/// Counters like `rounds += 1` in a loop that nobody knows the length of. If the
+/// variable only ever starts from a small constant and moves by one, it takes
+/// 2^62 steps to overflow, which is decades at one step per nanosecond. This
+/// holds only if every step is really made, so `binary` keeps the C compiler
+/// from working out many at once. That costs more than the check where the
+/// variable is also an index or a limit, so it must have no other use in the loop.
+fn slow_counters(ir: &Function, plan: &slots::Plan, constants: &[Option<i64>], counted: &Counted) -> Vec<bool> {
+    const MAX_BLOCKS: usize = 200;
+    let mut steps = vec![false; ir.regs.len()];
+    if ir.blocks.len() > MAX_BLOCKS {
+        return steps;
+    }
+    let next = |block: usize| match ir.blocks[block].terminator {
+        Terminator::Jump(to) => vec![to as usize],
+        Terminator::Branch { then, otherwise, .. } => vec![then as usize, otherwise as usize],
+        _ => Vec::new(),
+    };
+    let reaches = |from: usize, to: usize| {
+        let mut seen = vec![false; ir.blocks.len()];
+        let mut open = next(from);
+        while let Some(block) = open.pop() {
+            if block == to {
+                return true;
+            }
+            if !std::mem::replace(&mut seen[block], true) {
+                open.extend(next(block));
+            }
+        }
+        false
+    };
+    for slot in (0..ir.slots.len()).filter(|&slot| plan.types[slot] == Some(RegType::I64)) {
+        let here = |addr: Reg| plan.addresses[addr as usize] == Some(slot);
+        // Registers that hold the variable, with their blocks.
+        let mut loads = Vec::new();
+        for (n, block) in ir.blocks.iter().enumerate() {
+            loads.extend(block.insts.iter().filter_map(|i| match *i {
+                Inst::Load { dst, addr, .. } if here(addr) => Some((dst, n)),
+                _ => None,
+            }));
+        }
+        let step = |value: Reg, block: usize| {
+            ir.blocks[block].insts.iter().any(|i| match *i {
+                Inst::Binary { dst, op: BinaryOp::AddI | BinaryOp::SubI, lhs, rhs, .. } => {
+                    let by_one = matches!(constants[rhs as usize], Some(1 | -1));
+                    dst == value && by_one && loads.contains(&(lhs, block)) && counted.sums[dst as usize].is_none()
+                }
+                _ => false,
+            })
+        };
+        let mut found = Vec::new();
+        let mut fits = true;
+        for (n, block) in ir.blocks.iter().enumerate() {
+            for inst in &block.insts {
+                match *inst {
+                    Inst::Store { addr, value, .. } if here(addr) => match constants[value as usize] {
+                        Some(start) => fits &= i32::try_from(start).is_ok(),
+                        None if step(value, n) => found.push((value, n)),
+                        None => fits = false,
+                    },
+                    _ => {}
+                }
+            }
+        }
+        if !fits || found.is_empty() || found.len() > 4 {
+            continue;
+        }
+        let used_in_loop = ir.blocks.iter().enumerate().any(|(n, block)| {
+            let mut other = false;
+            for inst in &block.insts {
+                let own = matches!(*inst, Inst::Binary { dst, .. } if found.iter().any(|f| f.0 == dst));
+                steady::uses(inst, &mut |r, _| other |= !own && loads.iter().any(|l| l.0 == r));
+            }
+            other && found.iter().any(|f| f.1 == n || (reaches(f.1, n) && reaches(n, f.1)))
+        });
+        if !used_in_loop && found.iter().all(|f| reaches(f.1, f.1)) {
+            found.iter().for_each(|f| steps[f.0 as usize] = true);
+        }
+    }
+    steps
 }
 
 /// Divisions behind a test like `n % 2 == 0`. They only need a shift: rounding
@@ -499,7 +582,9 @@ impl<'a> FunctionWriter<'a> {
             lists[list as usize].is_some() || variables[list as usize].is_some_and(|slot| keeps_length(ir, &plan, &local, slot, body))
         });
         let exact = exact_divisions(ir, &plan, &constants);
+        let steps = slow_counters(ir, &plan, &constants, &counted);
         FunctionWriter {
+            steps,
             exact,
             ir,
             out,
@@ -664,27 +749,48 @@ impl<'a> FunctionWriter<'a> {
         if a.slot != b.slot || a.next != b.next || then == otherwise || self.constants[cond as usize].is_some() {
             return;
         }
-        let mut test = String::from("1");
-        for (slot, low, high) in [a.range, b.range].into_iter().flatten() {
-            let _ = write!(test, " && (uword)s{slot} - (uword){} <= {}ULL", int_literal(low), high.wrapping_sub(low) as u64);
+        let ranges: Vec<_> = [a.range, b.range].into_iter().flatten().collect();
+        // One comparison covers the numbers from zero on, which are the usual
+        // ones, and two operations cover the negative ones as well.
+        let near = ranges.iter().map(|&(slot, _, high)| format!("(uword)s{slot} <= {high}ULL")).collect();
+        let all = |&(slot, low, high): &(usize, i64, i64)| {
+            format!("(uword)h{slot} - (uword){} <= {}ULL", int_literal(low), high.wrapping_sub(low) as u64)
+        };
+        let mut tests: Vec<Vec<String>> = vec![near];
+        if !ranges.is_empty() {
+            tests.push(ranges.iter().map(all).collect());
         }
-        let _ = writeln!(self.out, "{{ _Bool fits = {test};");
-        for inst in [then, otherwise].iter().flat_map(|&n| &self.ir.blocks[n].insts) {
-            match *inst {
-                Inst::Binary { dst, op: op @ (BinaryOp::AddI | BinaryOp::SubI | BinaryOp::MulI), lhs, rhs, .. } => {
-                    let sign = match op {
-                        BinaryOp::SubI => "-",
-                        BinaryOp::MulI => "*",
-                        _ => "+",
-                    };
-                    let _ = writeln!(self.out, "r{dst} = (word)((uword){} {sign} (uword){});", self.value(lhs), self.value(rhs));
+        let mut hidden: Vec<usize> = ranges.iter().map(|r| r.0).collect();
+        hidden.sort_unstable();
+        hidden.dedup();
+        for (n, test) in tests.iter().enumerate() {
+            let test = if test.is_empty() { "1".into() } else { test.join(" && ") };
+            self.out.push_str("{ ");
+            if n > 0 {
+                // Or the compiler makes one test of the two.
+                for slot in &hidden {
+                    let _ = write!(self.out, "word h{slot} = s{slot}; HIDE(h{slot}); ");
                 }
-                Inst::Store { .. } => {}
-                _ => self.inst(inst),
             }
+            let _ = writeln!(self.out, "if (LIKELY({test})) {{");
+            for inst in [then, otherwise].iter().flat_map(|&n| &self.ir.blocks[n].insts) {
+                match *inst {
+                    Inst::Binary { dst, op: op @ (BinaryOp::AddI | BinaryOp::SubI | BinaryOp::MulI), lhs, rhs, .. } => {
+                        let sign = match op {
+                            BinaryOp::SubI => "-",
+                            BinaryOp::MulI => "*",
+                            _ => "+",
+                        };
+                        let _ = writeln!(self.out, "r{dst} = (word)((uword){} {sign} (uword){});", self.value(lhs), self.value(rhs));
+                    }
+                    Inst::Store { .. } => {}
+                    _ => self.inst(inst),
+                }
+            }
+            let (c, x, y) = (self.value(cond), self.value(a.value), self.value(b.value));
+            let _ = writeln!(self.out, "s{} = PICK({c}, {x}, {y}); goto b{}; }} }}", a.slot, a.next);
         }
-        let (c, x, y) = (self.value(cond), self.value(a.value), self.value(b.value));
-        let _ = writeln!(self.out, "if (LIKELY(fits)) {{ s{} = PICK({c}, {x}, {y}); goto b{}; }} }}", a.slot, a.next);
+        let c = self.value(cond);
         // Without this, the compiler merges both ways and branches again.
         let _ = writeln!(self.out, "HIDE({c});");
     }
@@ -1074,6 +1180,11 @@ impl<'a> FunctionWriter<'a> {
             GtI | GtF => simple(">"),
             GeI | GeF => simple(">="),
         };
+        if self.steps[dst as usize] {
+            let sign = if op == SubI { "-" } else { "+" };
+            let _ = writeln!(self.out, "r{dst} = (word)((uword){a} {sign} (uword){b}); HIDE(r{dst});");
+            return;
+        }
         if let Some(id) = self.counted.sums[dst as usize] {
             // Signed overflow is undefined in C, but the test has ruled it out.
             let sign = match op {
