@@ -346,7 +346,7 @@ fn workers() {
     let source = dir.path().join("workers.qore");
     std::fs::write(
         &source,
-        "fn main() {\n    web::workers(2)\n    web::listen(env::get(\"PORT\", \"\").to_int(0))\n    print(\"up\")\n    while web::next() {\n        if web::get(\"/panic\") { panic(\"no\") } else if web::get(\"/\") { web::text(\"{web::worker()}\") }\n    }\n}\n",
+        "fn main() {\n    web::workers(2)\n    web::listen(env::get(\"PORT\", \"\").to_int(0))\n    print(\"up\")\n    while web::next() {\n        if web::get(\"/panic\") { panic(\"no\") } else if web::get(\"/slow\") {\n            time::sleep(200)\n            web::text(\"{web::worker()}\") } else if web::get(\"/\") { web::text(\"{web::worker()}\") }\n    }\n}\n",
     )
     .unwrap();
     let exe = dir.path().join("workers");
@@ -359,9 +359,18 @@ fn workers() {
     wait(2);
     let mut s = Server { child, out: BufReader::new(empty()), port, _dir: dir };
     let mut seen = [false; 2];
-    while seen != [true; 2] {
+    for _ in 0..100 {
+        // While one worker is busy, the other one answers.
+        let mut slow = s.connect();
+        slow.send("GET /slow HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        std::thread::sleep(Duration::from_millis(50));
         seen[s.get("/").1.parse::<usize>().unwrap()] = true;
+        seen[String::from_utf8(slow.answer().body).unwrap().parse::<usize>().unwrap()] = true;
+        if seen == [true; 2] {
+            break;
+        }
     }
+    assert_eq!(seen, [true; 2]);
     assert_eq!(s.get("/panic").0, 500);
     wait(1);
     assert_eq!(s.get("/").0, 200);

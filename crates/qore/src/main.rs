@@ -1,6 +1,6 @@
 //! The qore command: compile, inspect and profile native Qore programs.
 
-use qorec::{context, profile, proof, testing, Error, MessageFormat, Mode, TempDir};
+use qorec::{context, profile, proof, testing, Error, Look, MessageFormat, Mode, TempDir};
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -9,7 +9,7 @@ const USAGE: &str = "usage:
   qore new <directory> [--program | --website | --api]
   qore library [<text>]
   qore lock <project-directory>
-  qore build <file.qore | project-directory> [-o <path>] [--release | --native]
+  qore build <file.qore | project-directory> [-o <path>] [--release | --native] [--window] [--icon <file.ico>]
   qore run <file.qore | project-directory> [--release]
   qore check <project-directory>
   qore test <file.qore | project-directory> [--filter <text>] [--affected-by <function or type>]
@@ -175,6 +175,7 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
     let mut guess = false;
     let mut mode = Mode::Quick;
     let mut project = None;
+    let mut look = Look::default();
     let (mut filter, mut affected_by) = (None, None);
     while let Some(a) = args.next() {
         let string = |args: &mut std::iter::Skip<std::env::ArgsOs>| args.next().and_then(|s| s.into_string().ok()).ok_or_else(usage);
@@ -198,6 +199,8 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
             Some(name) if project.is_none() && command == "new" && PROJECTS.iter().any(|p| name.strip_prefix("--") == Some(p.0)) => {
                 project = PROJECTS.iter().position(|p| name.ends_with(p.0));
             }
+            Some("--window") if !look.window && command == "build" => look.window = true,
+            Some("--icon") if look.icon.is_none() && command == "build" => look.icon = Some(PathBuf::from(args.next().ok_or_else(usage)?)),
             Some("--guess") if !guess => guess = true,
             Some("--filter") if filter.is_none() => filter = Some(string(&mut args)?),
             Some("--affected-by") if affected_by.is_none() => affected_by = Some(string(&mut args)?),
@@ -248,7 +251,7 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
         if command == "check" {
             qorec::package::check(&input)?;
         } else {
-            let executable = qorec::package::build_with(&input, mode)?;
+            let executable = qorec::package::build_as(&input, mode, &look)?;
             if command == "run" {
                 // Files are named from the project's directory.
                 let executable = executable.canonicalize().map_err(|e| Error::Other(e.to_string()))?;
@@ -310,7 +313,7 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
         "check" => {
             qorec::check(&input)?;
         }
-        "build" => qorec::build_with(&input, &output.unwrap_or_else(|| qorec::default_output(&input)), mode)?,
+        "build" => qorec::build_as(&input, &output.unwrap_or_else(|| qorec::default_output(&input)), mode, &look)?,
         _ => {
             let temp = TempDir::new()?;
             let program = temp.path().join(if cfg!(windows) { "program.exe" } else { "program" });

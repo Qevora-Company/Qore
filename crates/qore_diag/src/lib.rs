@@ -87,18 +87,22 @@ pub struct Fix {
 
 /// The candidate a misspelled name most likely meant, if any is close.
 pub fn closest<'a>(name: &str, candidates: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+    // Two swapped neighbours count as one mistake.
     fn distance(a: &[char], b: &[char]) -> usize {
-        let mut row: Vec<usize> = (0..=b.len()).collect();
-        for (i, x) in a.iter().enumerate() {
-            let mut diagonal = row[0];
-            row[0] = i + 1;
-            for (j, y) in b.iter().enumerate() {
-                let above = row[j + 1];
-                row[j + 1] = if x == y { diagonal } else { 1 + diagonal.min(above).min(row[j]) };
-                diagonal = above;
+        let mut rows = vec![vec![0; b.len() + 1]; a.len() + 1];
+        rows[0] = (0..=b.len()).collect();
+        for i in 1..=a.len() {
+            rows[i][0] = i;
+            for j in 1..=b.len() {
+                let same = usize::from(a[i - 1] != b[j - 1]);
+                let mut best = (rows[i - 1][j - 1] + same).min(rows[i - 1][j] + 1).min(rows[i][j - 1] + 1);
+                if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                    best = best.min(rows[i - 2][j - 2] + 1);
+                }
+                rows[i][j] = best;
             }
         }
-        row[b.len()]
+        rows[a.len()][b.len()]
     }
     let wanted: Vec<char> = name.to_lowercase().chars().collect();
     if wanted.len() > 64 {
@@ -138,6 +142,8 @@ impl Diagnostic {
     /// Suggest replacing the misspelled name at `span`.
     pub fn did_you_mean(self, span: Span, candidate: Option<&str>) -> Self {
         match candidate {
+            // Never applied by itself: a wrong guess would stop the program.
+            Some("panic") => self.with_note("did you mean `panic`?"),
             Some(c) => {
                 let edits = vec![(span, c.to_string())];
                 Self { fix: Some(Box::new(Fix { message: format!("did you mean `{c}`?"), edits, certain: false })), ..self }
@@ -223,5 +229,7 @@ mod tests {
         assert_eq!(closest("x", ["y"]), None);
         assert_eq!(closest("ab", ["ac"]), Some("ac"));
         assert_eq!(closest("yy", ["x", "y"]), Some("y"));
+        assert_eq!(closest("prnit", ["panic", "print"]), Some("print"));
+        assert_eq!(closest("fro", ["for", "fn"]), Some("for"));
     }
 }

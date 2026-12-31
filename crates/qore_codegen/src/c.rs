@@ -139,7 +139,7 @@ QORE_INLINE void reserve_local(qore_heap *h, word count, const qore_str *at) {
 /* A width of zero marks a local header without a list. */
 QORE_INLINE void drop_local(qore_heap *h) {
     if (!h->width) return;
-    heap_bytes -= sizeof *h + h->cap * h->width;
+    heap_bytes -= (word)(sizeof *h + h->cap * h->width);
     storage_free(h->data, h->cap * h->width);
 }
 
@@ -1344,6 +1344,13 @@ impl<'a> FunctionWriter<'a> {
             }
             RuntimeFn::TextEq => format!("{result}qore_text_eq({}, {});", heap(0), text(1)),
             RuntimeFn::TextEqText => format!("{result}qore_text_eq_text({}, {});", heap(0), heap(1)),
+            RuntimeFn::TaskNew => format!("{result}(word)qore_task_new({}, {});", values[0], values[1]),
+            RuntimeFn::TaskStart(entry) => {
+                format!("{result}qore_task_start((void (*)(int64_t *))f{entry}, (int64_t *){}, {});", values[0], text(1))
+            }
+            RuntimeFn::TaskWait => format!("{result}(word)qore_task_wait({}, {});", values[0], text(1)),
+            RuntimeFn::TaskFree => format!("qore_task_free({});", values[0]),
+            RuntimeFn::TaskDone => format!("{result}qore_task_done({});", values[0]),
             RuntimeFn::TestIndex => format!("{result}qore_test_index();"),
             RuntimeFn::Lib(f) => {
                 let f = f.get();

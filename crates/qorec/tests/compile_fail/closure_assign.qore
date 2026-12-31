@@ -1,0 +1,4 @@
+// expect: E0219
+fn main() { var sum = 0
+ let f = |n: int| { sum += n }
+ f(1) }

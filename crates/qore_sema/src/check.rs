@@ -9,6 +9,7 @@ use qore_diag::{closest, Diagnostic, Span};
 use qore_syntax::ast::{self, BinOp, UnOp};
 use std::collections::{HashMap, HashSet};
 
+mod closure;
 mod generic;
 mod method;
 mod show;
@@ -47,6 +48,17 @@ struct Checker<'a> {
     ret: Type,
     /// One entry per enclosing loop: whether it has a `break`.
     loops: Vec<bool>,
+    /// The functions around the closure being checked, outermost first.
+    frames: Vec<closure::Frame>,
+    /// What the closure being checked captured.
+    captures: Vec<closure::Capture>,
+    /// Set in a closure whose result is not known yet.
+    open_ret: bool,
+    /// Closures, and one function for each type of them that calls the right
+    /// one. They follow the functions of the program.
+    extra: Vec<closure::Extra>,
+    /// Divisions of two `int`s: the whole, the left and the right side.
+    divisions: Vec<[Span; 3]>,
 }
 
 pub fn check_program<'a>(
@@ -73,6 +85,11 @@ pub fn check_program<'a>(
         scopes: Vec::new(),
         ret: Type::Unit,
         loops: Vec::new(),
+        frames: Vec::new(),
+        captures: Vec::new(),
+        open_ret: false,
+        extra: Vec::new(),
+        divisions: Vec::new(),
     };
     c.types();
     if !c.errors.is_empty() {
@@ -90,6 +107,7 @@ pub fn check_program<'a>(
         let f = c.function(id);
         c.program.functions.push(f);
     }
+    c.finish_closures();
     // Code that depends on these is not checked properly yet, so its errors
     // may be wrong. They come back once the types are known if they are real.
     if !c.requests.is_empty() {
@@ -107,7 +125,18 @@ pub fn check_program<'a>(
             }
             c.program.main = id;
         }
-        _ => c.errors.push(Diagnostic::new("E0208", Span::default(), "no `fn main` in the root module")),
+        _ => {
+            let error = Diagnostic::new("E0208", Span::default(), "no `fn main` in the root module");
+            // A function without parameters whose name is close, such as `mian`.
+            let near = c.items.functions.iter().map(|f| f.item).find(|item| {
+                let plain = matches!(&item.kind, ast::ItemKind::Function(f) if f.params.is_empty());
+                plain && closest(&item.name.name, ["main"]).is_some()
+            });
+            c.errors.push(match near {
+                Some(item) => Diagnostic { span: item.name.span, ..error }.did_you_mean(item.name.span, Some("main")),
+                None => error,
+            });
+        }
     }
     if c.errors.is_empty() {
         Ok(c.program)
@@ -173,13 +202,28 @@ impl<'a> Checker<'a> {
             let m = format!("expected `{}`, found `{}`", self.name(expected), self.name(actual));
             let d = Diagnostic::new("E0210", span, m);
             self.errors.push(match (expected, actual) {
-                (Type::Float, Type::Int) => wrap(d, "convert it with `float`", "float"),
+                (Type::Float, Type::Int) => self.to_float(d),
                 (Type::Text, Type::Str) => wrap(d, "make a `text` from it", "text_new"),
                 (Type::Int, Type::Float) => d.with_note("`int(x)` drops the part after the point"),
                 (Type::Str, Type::Text) => d.with_note("`str` is fixed text from the source; take a `&text` to accept built text"),
                 _ => d,
             });
         }
+    }
+
+    /// Suggest a conversion that keeps the digits after the point: both sides
+    /// of a division, not its result.
+    fn to_float(&self, d: Diagnostic) -> Diagnostic {
+        let inside = |s: &Span| s.file == d.span.file && s.start >= d.span.start && s.end <= d.span.end;
+        if let Some([_, l, r]) = self.divisions.iter().find(|[whole, ..]| *whole == d.span) {
+            let around = |s: &Span| [(Span { end: s.start, ..*s }, "float(".to_string()), (Span { start: s.end, ..*s }, ")".to_string())];
+            let edits = around(l).into_iter().chain(around(r)).collect();
+            return d.with_fix("dividing two `int`s drops the part after the point; convert both sides with `float`", edits);
+        }
+        if self.divisions.iter().any(|[whole, ..]| inside(whole)) {
+            return d.with_note("dividing two `int`s drops the part after the point; convert the values with `float` before dividing");
+        }
+        wrap(d, "convert it with `float`", "float")
     }
 
     // ----- declarations -----
@@ -228,6 +272,23 @@ impl<'a> Checker<'a> {
                     return Type::Error;
                 }
                 Type::Vec(Box::new(elem))
+            }
+            ast::TypeExpr::Task { elem, .. } => match self.resolve_type(module, elem) {
+                Type::Error => Type::Error,
+                elem => Type::Task(Box::new(elem)),
+            },
+            ast::TypeExpr::Fn { params, ret, .. } => {
+                let mut out = Vec::new();
+                for p in params {
+                    let by = generic::by_reference(p);
+                    let ty = self.resolve_type(module, if let ast::TypeExpr::Ref { inner, .. } = p { inner } else { p });
+                    out.push((ty, by));
+                }
+                let ret = ret.as_ref().map_or(Type::Unit, |t| self.resolve_type(module, t));
+                if ret == Type::Error || out.iter().any(|p| p.0 == Type::Error) {
+                    return Type::Error;
+                }
+                Type::function(out, ret)
             }
             ast::TypeExpr::Array { elem, len, .. } => {
                 let elem = self.resolve_type(module, elem);
@@ -390,6 +451,7 @@ impl<'a> Checker<'a> {
         self.locals = Vec::new();
         self.scopes = vec![HashMap::new()];
         self.loops = Vec::new();
+        self.divisions.clear();
         self.ret = self.signatures[id].ret.clone();
         let params = self.signatures[id].params.clone();
         for (p, (ty, kind)) in f.params.iter().zip(params) {
@@ -545,6 +607,9 @@ impl<'a> Checker<'a> {
                 (if is_break { Stmt::Break } else { Stmt::Continue }, true)
             }
             ast::StmtKind::Return(value) => {
+                if self.open_ret {
+                    self.error("E0236", s.span, "write what the closure returns, as in `|x| -> int { .. }`, to use `return` in it");
+                }
                 let ret = self.ret.clone();
                 let value = value.as_ref().map(|v| self.value(v, Some(&ret)));
                 let actual = value.as_ref().map_or(Type::Unit, |v| v.ty.clone());
@@ -604,7 +669,7 @@ impl<'a> Checker<'a> {
                     | ExprKind::If { .. }
                     | ExprKind::Match { .. }
                     | ExprKind::Block(_)
-                    | ExprKind::Builtin(Builtin::VecNew | Builtin::TextNew | Builtin::Clone | Builtin::Lib(_), _)
+                    | ExprKind::Builtin(Builtin::VecNew | Builtin::TextNew | Builtin::Clone | Builtin::TaskWait | Builtin::Lib(_), _)
             )
         {
             return self.error("E0260", out.span, "heap values must be moved, constructed or returned as owned values");
@@ -652,6 +717,7 @@ impl<'a> Checker<'a> {
             }
             ast::ExprKind::Binary(op, l, r) => self.binary(*op, l, r, span),
             ast::ExprKind::Call { callee, type_args, args } => self.call(callee, type_args, args, expected, span),
+            ast::ExprKind::Spawn(call) => self.spawn(call, span),
             ast::ExprKind::Method { receiver, name, args, target } => self.method(receiver, name, args, target.as_ref(), expected, span),
             ast::ExprKind::Struct { path, type_args, fields } => {
                 if !type_args.is_empty() {
@@ -704,7 +770,7 @@ impl<'a> Checker<'a> {
                     Ok(_) => return self.error("E0212", len.span, format!("array length must be an integer from 0 to {MAX_TYPE_WORDS}")),
                     Err(d) => return self.report(d),
                 };
-                if self.program.is_move(&value.ty) {
+                if self.program.is_aggregate(&value.ty) || value.ty.is_heap() {
                     return self.error("E0223", value.span, "only copyable values can be repeated");
                 }
                 if value.ty == Type::Unit {
@@ -786,13 +852,20 @@ impl<'a> Checker<'a> {
                 done(b.ty.clone(), ExprKind::Block(b))
             }
             ast::ExprKind::Try(inner) => self.try_expr(inner, span),
+            ast::ExprKind::Closure(c) => match expected {
+                Some(Type::Fn(f)) => {
+                    let hints: Vec<_> = f.params.iter().map(|(t, by)| (Some(t.clone()), *by)).collect();
+                    self.closure(c, &hints, Some(&f.ret), span)
+                }
+                _ => self.closure(c, &[], None, span),
+            },
         }
     }
 
     fn path(&mut self, p: &ast::Path, expected: Option<&Type>) -> Expr {
         let span = p.span;
         if let [only] = p.segments.as_slice() {
-            if let Some(id) = self.lookup(&only.name) {
+            if let Some(id) = self.lookup(&only.name).or_else(|| self.capture(&only.name, span)) {
                 return Expr { ty: self.locals[id].ty.clone(), span, kind: ExprKind::Local(id) };
             }
         }
@@ -811,6 +884,7 @@ impl<'a> Checker<'a> {
                 Ok(None) => self.error("E0206", span, "constant could not be evaluated"),
                 Err(d) => self.report(d),
             },
+            Ok(Some(SymbolKind::Function(id))) => self.function_value(id, span),
             Ok(Some(_)) => self.error("E0226", span, format!("`{}` is not a value", p.text())),
             Ok(None) => match self.variant(p, expected) {
                 Some((id, tag)) => {
@@ -889,6 +963,9 @@ impl<'a> Checker<'a> {
                 Type::Str | Type::Text if op == BinOp::Add => d.with_note("join text by putting values inside a string: `\"{a}{b}\"`"),
                 _ => d,
             });
+        }
+        if op == BinOp::Div && operand == Type::Int {
+            self.divisions.push([span, l.span, r.span]);
         }
         Expr { ty: result, span, kind: ExprKind::Binary(op, Box::new(l), Box::new(r)) }
     }
@@ -1057,6 +1134,14 @@ impl<'a> Checker<'a> {
 
     fn call(&mut self, callee: &ast::Path, type_args: &[ast::TypeExpr], args: &[ast::Expr], expected: Option<&Type>, span: Span) -> Expr {
         if let [only] = callee.segments.as_slice() {
+            // A variable that holds a function hides a function of that name.
+            if self.holds_function(&only.name) {
+                let f = self.path(callee, None);
+                return self.call_value(f, &only.name, args, span);
+            }
+            if self.lookup(&only.name).is_some_and(|id| self.locals[id].ty == Type::Error) {
+                return Expr { ty: Type::Error, span, kind: ExprKind::Unit };
+            }
             let builtin = match only.name.as_str() {
                 "print" => Some(Builtin::Print),
                 "write" => Some(Builtin::Write),
@@ -1128,6 +1213,35 @@ impl<'a> Checker<'a> {
                 Expr { ty: Type::Enum(id), span, kind: ExprKind::Variant(tag, out) }
             }
             Err(d) => self.report(d),
+        }
+    }
+
+    /// Run a call in another thread, which must not share memory with this one.
+    fn spawn(&mut self, call: &ast::Expr, span: Span) -> Expr {
+        let ast::ExprKind::Call { callee, type_args, args } = &call.kind else {
+            return self.error("E0235", span, "`spawn` needs a call of a function");
+        };
+        let call = self.call(callee, type_args, args, None, call.span);
+        match call.kind {
+            _ if call.ty == Type::Error => call,
+            ExprKind::Call(id, args) => {
+                if id >= self.items.functions.len() {
+                    let d = Diagnostic::new("E0235", callee.span, "`spawn` needs a function with a name, not a closure");
+                    return self.report(d.with_note("put the call into a function and `spawn` that"));
+                }
+                if args.iter().any(|a| matches!(a, Arg::Ref { .. })) {
+                    let at = self.items.functions[id].item.name.span;
+                    let m = format!("`{}` borrows an argument, so it cannot run in another thread", callee.text());
+                    let d = Diagnostic::new("E0235", callee.span, m).with_related(at, "declared here");
+                    return self.report(d.with_note("take the parameter by value, and pass `clone(..)` to keep the original"));
+                }
+                let ty = Type::Task(Box::new(if call.ty == Type::Never { Type::Unit } else { call.ty }));
+                Expr { ty, span, kind: ExprKind::Spawn(id, args) }
+            }
+            _ => {
+                let d = Diagnostic::new("E0235", callee.span, format!("`{}` is not a function of this program", callee.text()));
+                self.report(d.with_note("put it into a function and `spawn` that"))
+            }
         }
     }
 

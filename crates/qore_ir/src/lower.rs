@@ -32,6 +32,9 @@ enum Owner {
 struct Strings {
     list: Vec<String>,
     index: HashMap<String, usize>,
+    /// Functions that some task runs, in the order of their entry points,
+    /// which come after the functions of the program.
+    spawned: Vec<usize>,
 }
 
 impl Strings {
@@ -47,7 +50,10 @@ impl Strings {
 
 pub fn lower(program: &hir::Program, sources: &SourceMap) -> Module {
     let mut strings = Strings::default();
-    let functions = program.functions.iter().map(|f| Builder::function(program, sources, &mut strings, f)).collect();
+    let mut functions: Vec<_> = program.functions.iter().map(|f| Builder::function(program, sources, &mut strings, f)).collect();
+    for id in std::mem::take(&mut strings.spawned) {
+        functions.push(Builder::task(program, sources, &mut strings, id));
+    }
     Module { functions, strings: strings.list, main: program.main }
 }
 
@@ -95,8 +101,8 @@ fn reg_type(program: &hir::Program, ty: &Type) -> RegType {
 }
 
 impl<'a> Builder<'a> {
-    fn function(program: &'a hir::Program, sources: &'a SourceMap, strings: &'a mut Strings, f: &hir::Function) -> Function {
-        let out = Function { name: f.name.clone(), params: Vec::new(), ret: None, regs: Vec::new(), slots: Vec::new(), blocks: Vec::new() };
+    fn new(program: &'a hir::Program, sources: &'a SourceMap, strings: &'a mut Strings, name: String) -> Self {
+        let out = Function { name, params: Vec::new(), ret: None, regs: Vec::new(), slots: Vec::new(), blocks: Vec::new() };
         let mut b = Builder {
             program,
             sources,
@@ -110,6 +116,81 @@ impl<'a> Builder<'a> {
             result_pointer: None,
         };
         b.current = b.block();
+        b
+    }
+
+    /// Where a task running function `id` starts. Its parameter is the address
+    /// of the arguments, which the results follow.
+    fn task(program: &'a hir::Program, sources: &'a SourceMap, strings: &'a mut Strings, id: usize) -> Function {
+        let f = &program.functions[id];
+        let mut b = Builder::new(program, sources, strings, format!("task of {}", f.name));
+        let block = b.param(RegType::I64);
+        let mut at = 0;
+        let mut args = Vec::new();
+        for local in &f.locals[..f.params] {
+            args.push(if program.is_aggregate(&local.ty) { b.offset(block, at) } else { b.load(block, at, reg_type(program, &local.ty)) });
+            at += program.words(&local.ty);
+        }
+        if program.is_aggregate(&f.ret) {
+            args.insert(0, b.offset(block, at));
+            b.emit(Inst::Call { dst: None, function: id, args });
+        } else if matches!(f.ret, Type::Unit) {
+            b.emit(Inst::Call { dst: None, function: id, args });
+        } else {
+            let value = b.reg(reg_type(program, &f.ret));
+            b.emit(Inst::Call { dst: Some(value), function: id, args });
+            b.emit(Inst::Store { addr: block, offset: at, value });
+        }
+        b.terminate(Terminator::Return(None));
+        b.out
+    }
+
+    fn spawn(&mut self, id: usize, args: &[hir::Arg], span: Span) -> Option<Reg> {
+        let (regs, _) = self.arguments(args)?;
+        let f = &self.program.functions[id];
+        let sizes: Vec<u32> = f.locals[..f.params].iter().map(|l| self.program.words(&l.ty)).collect();
+        let words = self.int(sizes.iter().map(|&n| i64::from(n)).sum());
+        let results = self.int(i64::from(self.program.words(&f.ret)));
+        let block = self.runtime(RuntimeFn::TaskNew, vec![words, results], true)?;
+        let mut at = 0;
+        for ((value, local), words) in regs.into_iter().zip(&f.locals).zip(sizes) {
+            if self.program.is_aggregate(&local.ty) {
+                let dst = self.offset(block, at);
+                self.emit(Inst::Copy { dst, src: value, words });
+            } else if words > 0 {
+                self.emit(Inst::Store { addr: block, offset: at, value });
+            }
+            at += words;
+        }
+        let known = self.strings.spawned.iter().position(|&f| f == id);
+        let index = known.unwrap_or_else(|| {
+            self.strings.spawned.push(id);
+            self.strings.spawned.len() - 1
+        });
+        let site = self.location(span);
+        self.runtime(RuntimeFn::TaskStart(self.program.functions.len() + index), vec![block, site], true)
+    }
+
+    /// Wait for a task and put its result into `dst`, or return it.
+    fn wait(&mut self, task: &hir::Expr, e: &hir::Expr, dst: Option<Reg>) -> Option<Reg> {
+        let task = self.eval(task)?;
+        let site = self.location(e.span);
+        let src = self.runtime(RuntimeFn::TaskWait, vec![task, site], true)?;
+        let value = match dst {
+            Some(dst) => {
+                let words = self.program.words(&e.ty);
+                self.emit(Inst::Copy { dst, src, words });
+                None
+            }
+            None if e.ty == Type::Unit => None,
+            None => Some(self.load(src, 0, reg_type(self.program, &e.ty))),
+        };
+        self.runtime(RuntimeFn::TaskFree, vec![task], false);
+        value
+    }
+
+    fn function(program: &'a hir::Program, sources: &'a SourceMap, strings: &'a mut Strings, f: &hir::Function) -> Function {
+        let mut b = Builder::new(program, sources, strings, f.name.clone());
         if program.is_aggregate(&f.ret) {
             let r = b.param(RegType::I64);
             b.result_pointer = Some(r);
@@ -634,6 +715,7 @@ impl<'a> Builder<'a> {
                 borrowed.into_iter().for_each(|addr| self.drop_addr(addr));
                 dst
             }
+            ExprKind::Spawn(function, args) => self.spawn(*function, args, e.span),
             ExprKind::Builtin(builtin, args) => self.builtin(*builtin, args, e),
             ExprKind::If { .. } | ExprKind::Match { .. } | ExprKind::Block(_) => {
                 if matches!(e.ty, Type::Unit | Type::Never) {
@@ -696,6 +778,9 @@ impl<'a> Builder<'a> {
                 self.try_expr(e, Some(dst));
             }
             ExprKind::Builtin(Builtin::Clone, args) if aggregate => self.into(&args[0], dst),
+            ExprKind::Builtin(Builtin::TaskWait, args) if aggregate => {
+                self.wait(&args[0], e, Some(dst));
+            }
             ExprKind::Builtin(builtin, args) if aggregate => {
                 // Only `pop` is left. Its result is still inside the vector.
                 if let Some(src) = self.heap_builtin(*builtin, args, e) {
@@ -742,6 +827,12 @@ impl<'a> Builder<'a> {
                         out.push(value);
                         pending.push(addr);
                     }
+                }
+                // Function values are copied, not moved, so the callee gets its own.
+                hir::Arg::Value(v) if matches!(v.ty, Type::Fn(..)) => {
+                    let addr = self.temp(self.program.words(&v.ty));
+                    self.into(v, addr);
+                    out.push(addr);
                 }
                 hir::Arg::Value(v) => {
                     let Some(value) = self.eval(v) else {
@@ -794,6 +885,11 @@ impl<'a> Builder<'a> {
         }
         let arg = &args[0];
         match builtin {
+            Builtin::TaskWait => self.wait(arg, e, None),
+            Builtin::TaskDone => {
+                let task = self.eval(arg)?;
+                self.runtime(RuntimeFn::TaskDone, vec![task], true)
+            }
             Builtin::Print | Builtin::Write => {
                 let value = self.eval(arg)?;
                 if let Some(decimals) = args.get(1) {

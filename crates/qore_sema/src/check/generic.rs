@@ -18,6 +18,14 @@ fn without_borrow(t: &TypeExpr) -> &TypeExpr {
     }
 }
 
+/// How a parameter of this type is passed, as in `Type::Fn`.
+pub(super) fn by_reference(t: &TypeExpr) -> Option<bool> {
+    match t {
+        TypeExpr::Ref { mutable, .. } => Some(*mutable),
+        _ => None,
+    }
+}
+
 fn param_names(params: &[ast::Ident]) -> Vec<String> {
     params.iter().map(|p| p.name.clone()).collect()
 }
@@ -94,8 +102,14 @@ impl<'a> Checker<'a> {
                 }
             }
             (TypeExpr::Ref { inner, .. }, _) => self.unify(module, names, inner, actual, bound),
-            (TypeExpr::Vec { elem, .. }, Type::Vec(t)) | (TypeExpr::Array { elem, .. }, Type::Array(t, _)) => {
-                self.unify(module, names, elem, t, bound)
+            (TypeExpr::Vec { elem, .. }, Type::Vec(t))
+            | (TypeExpr::Task { elem, .. }, Type::Task(t))
+            | (TypeExpr::Array { elem, .. }, Type::Array(t, _)) => self.unify(module, names, elem, t, bound),
+            (TypeExpr::Fn { params, ret, .. }, Type::Fn(f)) => {
+                for (declared, (actual, _)) in params.iter().zip(&f.params) {
+                    self.unify(module, names, declared, actual, bound)?;
+                }
+                ret.as_ref().map_or(Ok(()), |t| self.unify(module, names, t, &f.ret, bound))
             }
             (TypeExpr::Apply { path, args, .. }, _) => {
                 let Some((template, types)) = self.instance(actual) else { return Ok(()) };
@@ -126,6 +140,15 @@ impl<'a> Checker<'a> {
             TypeExpr::Path(p) if p.segments.len() == 1 && names.contains(&p.segments[0].name) => bound.get(&p.segments[0].name).cloned(),
             TypeExpr::Ref { inner, .. } => self.bind(module, names, inner, bound),
             TypeExpr::Vec { elem, .. } => Some(Type::Vec(Box::new(self.bind(module, names, elem, bound)?))),
+            TypeExpr::Task { elem, .. } => Some(Type::Task(Box::new(self.bind(module, names, elem, bound)?))),
+            TypeExpr::Fn { params, ret, .. } => {
+                let params = params.iter().map(|t| Some((self.bind(module, names, t, bound)?, by_reference(t)))).collect::<Option<_>>()?;
+                let ret = match ret {
+                    Some(t) => self.bind(module, names, t, bound)?,
+                    None => Type::Unit,
+                };
+                Some(Type::function(params, ret))
+            }
             TypeExpr::Array { elem, len, .. } => {
                 let elem = self.bind(module, names, elem, bound)?;
                 match self.consts.eval(&self.items, module, len) {
@@ -163,6 +186,22 @@ impl<'a> Checker<'a> {
             Type::Struct(id) => named(&self.items.structs[*id]),
             Type::Enum(id) => named(&self.items.enums[*id]),
             Type::Vec(t) => TypeExpr::Vec { elem: Box::new(self.written(t, span)), span },
+            Type::Task(t) => TypeExpr::Task { elem: Box::new(self.written(t, span)), span },
+            Type::Fn(f) => TypeExpr::Fn {
+                params: f
+                    .params
+                    .iter()
+                    .map(|(t, by)| {
+                        let ty = self.written(t, span);
+                        match by {
+                            Some(mutable) => TypeExpr::Ref { mutable: *mutable, inner: Box::new(ty), span },
+                            None => ty,
+                        }
+                    })
+                    .collect(),
+                ret: (f.ret != Type::Unit).then(|| Box::new(self.written(&f.ret, span))),
+                span,
+            },
             Type::Array(t, n) => {
                 let len = Box::new(ast::Expr { kind: ast::ExprKind::Int(u64::from(*n)), span });
                 TypeExpr::Array { elem: Box::new(self.written(t, span)), len, span }
@@ -203,7 +242,18 @@ impl<'a> Checker<'a> {
                 ast::ExprKind::Borrow { expr, .. } => expr,
                 _ => value,
             };
-            let ty = self.expr(value, want.as_ref()).ty;
+            let ty = match (&value.kind, declared) {
+                // What is known already says what the closure takes.
+                (ast::ExprKind::Closure(c), TypeExpr::Fn { params, ret, .. }) if want.is_none() => {
+                    let hints: Vec<_> = params.iter().map(|t| (self.bind(module, names, t, bound), by_reference(t))).collect();
+                    let ret = match ret {
+                        Some(t) => self.bind(module, names, t, bound),
+                        None => Some(Type::Unit),
+                    };
+                    self.closure(c, &hints, ret.as_ref(), value.span).ty
+                }
+                _ => self.expr(value, want.as_ref()).ty,
+            };
             uncertain |= ty == Type::Error;
             if let Err(m) = self.unify(module, names, declared, &ty, bound) {
                 self.error("E0250", value.span, m);

@@ -46,6 +46,6 @@ fn search_context_profile_and_project_cli() {
     assert!(!create().status.success());
     assert_eq!(std::fs::read_to_string(&source).unwrap(), text);
     let out = Command::new(env!("CARGO_BIN_EXE_qore")).arg("run").arg(source).output().unwrap();
-    assert!(out.status.success());
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "Hello from Qore!");
 }

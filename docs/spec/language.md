@@ -1,6 +1,6 @@
 # The Qore language, version 1.0
 
-This describes what `qorec` 1.0.0 implements. Planned features are not listed
+This describes what `qorec` 1.0.1 implements. Planned features are not listed
 here as part of the language. Syntax is defined in [grammar.ebnf](grammar.ebnf).
 
 ## Types
@@ -168,6 +168,66 @@ Recursive by-value layouts, heap-owner fields and reference type arguments are
 rejected. Trait bounds are not implemented.
 See `examples/generics.qore` and `examples/generic_types.qore`.
 
+## Functions as values
+
+`fn(int) -> int` is the type of a function that takes and returns an `int`. A
+parameter can be a reference, as in `fn(&Point) -> bool`. A value of such a type
+is the name of a function, or a closure:
+
+```qore
+fn twice(f: fn(int) -> int, n: int) -> int { f(f(n)) }
+
+fn main() {
+    let by = 10
+    print(twice(|n| n + by, 1))
+    let long = |n: int| -> int {
+        if n < 0 { return 0 }
+        n * by
+    }
+    print(long(4))
+}
+```
+
+The types of a closure's parameters can be left out where its user says them.
+What it returns is worked out, but must be written to use `return` inside.
+
+A closure keeps copies of the variables it names, from the moment it is made. It
+cannot change them. The copies have room for eight numbers, so a closure cannot
+capture `text`, `vec` or another function; pass those as parameters. Function
+values are copied when they are used, may be in structs, enums and lists, and
+cannot be compared or printed. Making and calling one allocates nothing.
+
+`list.map(f)` makes a new list from what `f` returns for each element, and
+`list.filter(f)` keeps the elements for which `f` returns `true`. Both borrow
+structs: `players.filter(|p| p.wins > 3)`.
+
+## Tasks
+
+`spawn work(1, 2)` runs a function at the same time as the rest of the program,
+and is a `task[T]` for the `T` that it returns. `.wait()` waits for the result,
+and `.done()` says whether it is there.
+
+```qore
+fn count(from: int, to: int) -> int {
+    var n = 0
+    for i in from..to { if i % 7 == 0 { n += 1 } }
+    n
+}
+
+fn main() {
+    let a = spawn count(0, 5_000_000)
+    let b = spawn count(5_000_000, 10_000_000)
+    print(a.wait() + b.wait())
+}
+```
+
+Each task has its own thread. Arguments are moved or copied into it and
+references are refused, so two tasks never share memory and there are no data
+races. The result is given out once: waiting for the same task twice is a panic.
+A panic in a task ends the program. `web::` and `db::` belong to the thread that
+started the program and panic in a task. The program ends when `main` does, even
+if tasks still run.
+
 ## Errors
 
 An enum with exactly the variants `Ok(T)` and `Err(E)` works with `?`. In a
@@ -284,12 +344,12 @@ metadata. `vec[bool]` elements take one byte, other scalar elements
 eight, and structs, arrays and enums their own size. Growth is checked and geometric; each allocation payload is
 limited to 256 MiB and total live accounted allocations to 1 GiB.
 Allocation failure traps; panic terminates the process. The heap runtime
-is single-threaded and is not formally verified.
+is not formally verified.
 
-## Not in 1.0
+## Not in 1.0.1
 
 General heap ownership (nested owners), trait bounds and traits,
-closures, `use`, other integer widths, C or Rust interop, concurrency,
+`use`, other integer widths, C or Rust interop, `async`, channels between tasks,
 WebAssembly and cross-compilation.
 
 ### Disjoint borrows and verification contracts

@@ -1,0 +1,166 @@
+// Git, and repositories on GitHub. The functions that return after a while
+// run in tasks, so everything they need is passed to them.
+
+pub fn token() -> text { db::get("github.token") }
+
+fn secrets() -> text { "{tools::home()}/github.gitconfig" }
+
+// Git reads the token from a file that only this person can open. It is never
+// part of a command, an address or a project.
+pub fn sign_in(login: text, token: text) {
+    db::set("github.login", login)
+    db::set("github.token", token)
+    let header = "AUTHORIZATION: basic {base64("x-access-token:{token}")}"
+    file::write(secrets(), "[http \"https://github.com/\"]\n\textraheader = {header}\n")
+    if env::os() != "windows" { process::run("", "chmod", "600\n{secrets()}", "") }
+}
+
+pub fn sign_out() {
+    db::remove("github.login")
+    db::remove("github.token")
+    file::remove(secrets())
+}
+
+fn base64(plain: text) -> text {
+    let letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    var out = text_new("")
+    var i = 0
+    while i < plain.len() {
+        let left = plain.len() - i
+        var bits = plain.byte(i) << 16
+        if left > 1 { bits = bits | plain.byte(i + 1) << 8 }
+        if left > 2 { bits = bits | plain.byte(i + 2) }
+        for n in 0..4 {
+            let at = bits >> (18 - 6 * n) & 63
+            out.append(if n <= left { letters.slice(at, at + 1) } else { "=".to_text() })
+        }
+        i += 3
+    }
+    out
+}
+
+// The program and the options that every call starts with, one per line.
+pub fn setup() -> text {
+    var out = "{tools::git()}\n-c\ncredential.helper="
+    if file::exists(secrets()) { out.append("\n-c\ninclude.path={secrets()}") }
+    let login = db::get("github.login")
+    if !login.is_empty() && process::run("", tools::git(), "config\n--global\nuser.email", "").trim().is_empty() {
+        out.append("\n-c\nuser.name={login}\n-c\nuser.email={login}@users.noreply.github.com")
+    }
+    out
+}
+
+fn git(setup: &text, folder: &text, args: text, input: text) -> text {
+    let program = setup.part("\n", 0)
+    process::run(folder, program, "{setup.slice(program.len() + 1, setup.len())}\n{args}", input)
+}
+
+fn headers(token: &text) -> text {
+    "Authorization: Bearer {token}\nAccept: application/vnd.github+json\nX-GitHub-Api-Version: 2022-11-28\nUser-Agent: qore-studio"
+}
+
+pub fn repos(token: text) -> text {
+    let got = http::send("GET", "https://api.github.com/user/repos?per_page=100&sort=pushed", headers(&token), "")
+    if http::status() != 200 { return json { ok: false, error: problem(&got) } }
+    var out = text_new("[")
+    for i in 0..got.json_len("") {
+        if i > 0 { out.append(",") }
+        out.append(json {
+            name: got.json_get("{i}.full_name"),
+            about: got.json_get("{i}.description"),
+            private: got.json_bool("{i}.private", false),
+            url: got.json_get("{i}.clone_url"),
+            pushed: got.json_get("{i}.pushed_at"),
+        })
+    }
+    out.append("]")
+    json { ok: true, repos: json::raw(out) }
+}
+
+pub fn create(token: text, name: text, private: bool) -> text {
+    let got = http::send("POST", "https://api.github.com/user/repos", headers(&token), json { name: name, private: private })
+    if http::status() != 201 { return json { ok: false, error: problem(&got) } }
+    json { ok: true, url: got.json_get("clone_url"), name: got.json_get("full_name") }
+}
+
+fn problem(got: &text) -> text {
+    if http::status() == 0 { return "GitHub could not be reached: {http::error()}" }
+    if http::status() == 401 { return "GitHub no longer accepts this sign-in. Connect again.".to_text() }
+    let why = got.json_get("message")
+    let more = got.json_get("errors.0.message")
+    if more.is_empty() { "GitHub said: {why}" } else { "GitHub said: {more}" }
+}
+
+fn result(output: text) -> text { json { ok: process::result() == 0, output: output, missing: process::result() == -1 } }
+
+pub fn clone_to(setup: text, url: text, folder: text, name: text) -> text {
+    if !url.starts_with("https://") || name.is_empty() || name.contains("/") || name.contains("\\") || name.starts_with(".") {
+        return json { ok: false, output: "Use an address that starts with https://" }
+    }
+    let path = "{folder}/{name}"
+    if file::exists(path) { return json { ok: false, output: "There is already a folder {path}" } }
+    let output = git(&setup, &folder, "clone\n--\n{url}\n{path}", "")
+    json { ok: process::result() == 0, output: output, path: path, missing: process::result() == -1 }
+}
+
+// Pull, push and the rest, one after another in a project.
+pub fn work(setup: text, root: text, name: text, body: text) -> text {
+    if name == "git-connect" {
+        // Send this project to a repository of the person's choice.
+        let url = body.json_get("url")
+        if !url.starts_with("https://") { return json { ok: false, output: "Use an address that starts with https://" } }
+        if !file::exists("{root}/.git") {
+            let made = git(&setup, &root, "init\n-b\nmain", "")
+            if process::result() != 0 { return result(made) }
+        }
+        let known = git(&setup, &root, "remote", "")
+        let step = if "\n{known}\n".contains("\norigin\n") { "set-url" } else { "add" }
+        return result(git(&setup, &root, "remote\n{step}\norigin\n{url}", ""))
+    }
+    if name == "git-commit" {
+        var out = git(&setup, &root, "add\n--all", "")
+        if process::result() == 0 { out = git(&setup, &root, "commit\n--file=-", body.json_get("message")) }
+        return result(out)
+    }
+    if name == "git-pull" { return result(git(&setup, &root, "pull\n--no-rebase\n--no-edit\norigin\n{branch(&setup, &root)}", "")) }
+    if name == "git-push" { return result(git(&setup, &root, "push\n--set-upstream\norigin\n{branch(&setup, &root)}", "")) }
+    if name == "git-fetch" { return result(git(&setup, &root, "fetch\norigin", "")) }
+    if name == "git-branch" {
+        let new = body.json_get("name")
+        if new.starts_with("-") { return json { ok: false, output: "That name does not work." } }
+        if body.json_bool("create", false) { return result(git(&setup, &root, "switch\n-c\n{new}", "")) }
+        return result(git(&setup, &root, "switch\n{new}", ""))
+    }
+    if name == "git-init" { return result(git(&setup, &root, "init\n-b\nmain", "")) }
+    json { ok: false, output: "Unknown step" }
+}
+
+fn branch(setup: &text, root: &text) -> text { git(setup, root, "branch\n--show-current", "").trim() }
+
+// What the panel shows. Quick, because it only looks at this computer.
+pub fn overview(root: &text) -> text {
+    let setup = setup()
+    let status = git(&setup, root, "status\n--porcelain=v1\n--branch\n--untracked-files=all", "")
+    if process::result() != 0 { return json { git: process::result() != -1, repository: false } }
+    // Not a project inside of somebody else's repository.
+    if !file::exists("{root}/.git") { return json { git: true, repository: false } }
+    var log = git(&setup, root, "log\n-n\n30\n--pretty=format:%h%x09%an%x09%ar%x09%s", "")
+    // Before the first commit there is only a complaint.
+    if process::result() != 0 { log = text_new("") }
+    json {
+        git: true,
+        repository: true,
+        status: status,
+        remote: git(&setup, root, "config\nremote.origin.url", "").trim(),
+        branch: branch(&setup, root),
+        branches: git(&setup, root, "branch\n--format=%(refname:short)", "").trim(),
+        log: log,
+    }
+}
+
+// A file as it was in the last commit, to compare.
+pub fn old_version(root: &text, path: text) -> text {
+    if files::inside(root, clone(path)).is_empty() { return json { ok: false, content: "" } }
+    let content = git(&setup(), root, "show\nHEAD:{path}", "")
+    json { ok: process::result() == 0, content: if process::result() == 0 { content } else { text_new("") } }
+}

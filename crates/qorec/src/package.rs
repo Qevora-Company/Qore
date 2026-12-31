@@ -253,9 +253,10 @@ pub fn test(dir: &Path, options: &crate::testing::Options) -> Result<crate::test
     crate::testing::run(&p.entry, options)
 }
 pub fn build(dir: &Path) -> Result<PathBuf, Error> {
-    build_with(dir, crate::Mode::Quick)
+    build_as(dir, crate::Mode::Quick, &crate::Look::default())
 }
-pub fn build_with(dir: &Path, mode: crate::Mode) -> Result<PathBuf, Error> {
+
+pub fn build_as(dir: &Path, mode: crate::Mode, look: &crate::Look) -> Result<PathBuf, Error> {
     let p = prepare(dir)?;
     let target = dir.join("build");
     match fs::create_dir(&target) {
@@ -269,6 +270,6 @@ pub fn build_with(dir: &Path, mode: crate::Mode) -> Result<PathBuf, Error> {
             return Err(err("package output must be a plain file"));
         }
     }
-    crate::build_with(&p.entry, &output, mode)?;
+    crate::build_as(&p.entry, &output, mode, look)?;
     Ok(output)
 }

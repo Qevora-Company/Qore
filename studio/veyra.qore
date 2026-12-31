@@ -1,0 +1,34 @@
+// Veyra, the assistant.
+
+pub fn site() -> text { env::get("QORE_STUDIO_VEYRA", "https://qevora-veyra.boykamel8989.workers.dev") }
+
+// A request from what the person wrote and what is on the screen.
+pub fn question(body: &text, root: &text) -> text {
+    let guide = "{tools::assets()}/veyra.md"
+    var system = if file::exists(guide) { file::read(guide) } else { text_new("") }
+    system.append("\n\n# The project\n\nKind: {tools::kind(root)}\n")
+    let list = files::tree(root)
+    let count = list.json_len("files")
+    for i in 0..count.min(60) { system.append("- {list.json_get("files.{i}.path")}\n") }
+    var messages = json { role: "system", content: system }
+    // The last few messages are enough to follow the talk.
+    let n = body.json_len("talk")
+    for i in 0.max(n - 8)..n {
+        messages.append(",")
+        messages.append(json { role: body.json_get("talk.{i}.role"), content: body.json_get("talk.{i}.content") })
+    }
+    json { model: body.json_get("model"), messages: json::raw("[{messages}]"), max_tokens: 4096, stream: false }
+}
+
+// Runs in a task.
+pub fn ask(site: text, key: text, request: text) -> text {
+    let got = http::send("POST", "{site}/v1/chat/completions", "Authorization: Bearer {key}\nContent-Type: application/json", request)
+    let status = http::status()
+    if status == 0 { return json { ok: false, status: 0, error: "Veyra could not be reached: {http::error()}" } }
+    let words = got.json_get("choices.0.message.content")
+    if status == 200 && !words.is_empty() { return json { ok: true, status: status, content: words } }
+    var why = got.json_get("error.message")
+    if why.is_empty() { why = got.json_get("error") }
+    if why.is_empty() { why = "Veyra answered with status {status}." }
+    json { ok: false, status: status, error: why }
+}

@@ -1,5 +1,27 @@
 # Changes
 
+## 1.0.1
+
+* **Qore Studio**: an editor for Qore, written in Qore. Projects, live preview of
+  websites, repairs, tests, GitHub, plugins, and Veyra. [Guide](docs/studio.md)
+* **A setup for Windows** that installs Qore, Qore Studio, a C compiler and Git in
+  a folder you choose. Nothing else is needed.
+* Closures and functions as values: `list.map(|n| n * 2)`, `fn(int) -> int`.
+* Tasks: `spawn work(5)` runs a function at the same time as the rest.
+* `http::`: requests to other servers, with HTTPS.
+* `process::`: run other programs, read what they print, and stop them.
+* `file::`: folders, sizes, moving and removing. `env::`: arguments and the system.
+  `input::`: lines from the keyboard. `time::sleep`.
+* `qore fix` repairs more misspelled words, such as `retrun` and `flase`. In a test
+  with 600 random typos it repaired 74%, up from 56%.
+* `qore build --window --icon app.ico` for Windows programs without a console.
+* On Windows, paths and printed text can have any letters.
+* New website projects look better.
+
+Still missing: traits, `text` and `vec` inside structs and lists, channels
+between tasks, calls to C, a package registry, and HTTPS in the web server
+itself. The setup is not signed, so Windows asks before it starts.
+
 ## 1.0.0 (2026-12-31)
 
 The first version that promises to stay compatible.
