@@ -285,7 +285,66 @@ struct FunctionWriter<'a> {
     counted: Counted,
     /// The loop whose test up front covers the instruction being written.
     covered: Option<usize>,
+    /// By result: a division that leaves no remainder, by two to this power.
+    exact: Vec<Option<u32>>,
     own: (usize, String),
+}
+
+/// Divisions behind a test like `n % 2 == 0`. They only need a shift: rounding
+/// towards zero, which costs more steps, makes no difference there.
+fn exact_divisions(ir: &Function, plan: &slots::Plan, constants: &[Option<i64>]) -> Vec<Option<u32>> {
+    let mut exact = vec![None; ir.regs.len()];
+    let mut ways_in = vec![0; ir.blocks.len()];
+    let mut enter = |block: u32| ways_in[block as usize] += 1;
+    for block in &ir.blocks {
+        match block.terminator {
+            Terminator::Jump(to) => enter(to),
+            Terminator::Branch { then, otherwise, .. } => {
+                enter(then);
+                enter(otherwise);
+            }
+            _ => {}
+        }
+    }
+    let variable = |addr: Reg| plan.addresses[addr as usize].filter(|&slot| plan.types[slot] == Some(RegType::I64));
+    for block in &ir.blocks {
+        let Terminator::Branch { cond, then, otherwise } = block.terminator else { continue };
+        let made = |r: Reg| block.insts.iter().position(|i| matches!(*i, Inst::Binary { dst, .. } | Inst::Load { dst, .. } if dst == r));
+        let binary = |r: Reg| match block.insts[made(r)?] {
+            Inst::Binary { op, lhs, rhs, .. } => Some((op, lhs, rhs)),
+            _ => None,
+        };
+        // `variable % by == 0`, or `!=` for the other way.
+        let test = || {
+            let (op, rest, zero) = binary(cond)?;
+            let target = match op {
+                BinaryOp::EqI => then,
+                BinaryOp::NeI => otherwise,
+                _ => return None,
+            };
+            let (BinaryOp::RemI, value, by) = binary(rest)? else { return None };
+            let by = constants[by as usize].filter(|&by| by > 1 && constants[zero as usize] == Some(0))?;
+            let at = made(value)?;
+            let Inst::Load { addr, .. } = block.insts[at] else { return None };
+            let slot = variable(addr)?;
+            let changed = |i: &Inst| matches!(*i, Inst::Store { addr, .. } if variable(addr) == Some(slot));
+            (!block.insts[at..].iter().any(changed)).then_some((target, slot, by))
+        };
+        let Some((target, slot, by)) = test().filter(|t| ways_in[t.0 as usize] == 1 && t.0 != 0) else { continue };
+        let mut same = Vec::new();
+        for inst in &ir.blocks[target as usize].insts {
+            match *inst {
+                Inst::Load { dst, addr, .. } if variable(addr) == Some(slot) => same.push(dst),
+                Inst::Store { addr, .. } if variable(addr) == Some(slot) => break,
+                Inst::Binary { dst, op: BinaryOp::DivI, lhs, rhs, .. } if same.contains(&lhs) => {
+                    let part = constants[rhs as usize].filter(|&p| p > 0 && p.count_ones() == 1 && by % p == 0);
+                    exact[dst as usize] = part.map(|p| p.trailing_zeros());
+                }
+                _ => {}
+            }
+        }
+    }
+    exact
 }
 
 /// One side of a choice between two values.
@@ -420,7 +479,9 @@ impl<'a> FunctionWriter<'a> {
         let counted = counted::analyze(ir, &plan, &constants, |list, body| {
             lists[list as usize].is_some() || variables[list as usize].is_some_and(|slot| keeps_length(ir, &plan, &local, slot, body))
         });
+        let exact = exact_divisions(ir, &plan, &constants);
         FunctionWriter {
+            exact,
             ir,
             out,
             local,
@@ -818,6 +879,7 @@ impl<'a> FunctionWriter<'a> {
                 format!("CHECK(__builtin_add_overflow({a}, {a}, &r{dst}), {}, &str{site});", Check::Overflow as i32)
             }
             MulI => overflow("mul"),
+            DivI if self.exact[dst as usize].is_some() => format!("r{dst} = {a} >> {};", self.exact[dst as usize].unwrap_or(0)),
             DivI => format!("r{dst} = divide({a}, {b}, &str{site});"),
             RemI => match self.constants[rhs as usize].and_then(mersenne_mask) {
                 Some(mask) => format!("r{dst} = mersenne({a}, {mask}ULL, {});", (mask as u64 + 1).trailing_zeros()),

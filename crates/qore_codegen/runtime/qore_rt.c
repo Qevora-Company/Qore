@@ -275,6 +275,54 @@ static void count_header(const qore_str *at) {
     heap_bytes += sizeof(qore_heap);
 }
 
+/* Small pieces of memory that were freed, by size. Programs that build many short
+ * texts get them back from here in a few instructions. Kept few, so that a
+ * program returns most of its memory. */
+#if defined(__SANITIZE_ADDRESS__)
+#define QORE_KEEP 0 /* so that the sanitizer sees every use after a free */
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define QORE_KEEP 0
+#endif
+#endif
+#ifndef QORE_KEEP
+#define QORE_KEEP 64
+#endif
+#define QORE_SMALL ((size_t)256)
+static struct {
+    void *first;
+    size_t count;
+} pieces[QORE_SMALL / 8 + 1];
+
+QORE_INLINE void *piece_new(size_t size) {
+    if (size <= QORE_SMALL && size % 8 == 0 && pieces[size / 8].first) {
+        void *p = pieces[size / 8].first;
+        memcpy(&pieces[size / 8].first, p, sizeof(void *));
+        pieces[size / 8].count--;
+        return p;
+    }
+    return malloc(size);
+}
+
+QORE_INLINE void piece_free(void *p, size_t size) {
+    if (p && size <= QORE_SMALL && size % 8 == 0 && size && pieces[size / 8].count < QORE_KEEP) {
+        memcpy(p, &pieces[size / 8].first, sizeof(void *));
+        pieces[size / 8].first = p;
+        pieces[size / 8].count++;
+        return;
+    }
+    free(p);
+}
+
+static unsigned char *piece_resize(unsigned char *old, size_t old_size, size_t size) {
+    if (size > QORE_SMALL && old_size > QORE_SMALL) return (unsigned char *)realloc(old, size);
+    unsigned char *p = (unsigned char *)piece_new(size);
+    if (!p) return NULL;
+    if (old_size) memcpy(p, old, old_size < size ? old_size : size);
+    piece_free(old, old_size);
+    return p;
+}
+
 /* Element storage of `size` bytes. */
 #if defined(__linux__) && defined(__LP64__)
 /* From this size on, storage lies in a mapping of its own that starts at a huge
@@ -303,7 +351,7 @@ static size_t mapped_size(size_t offset, size_t size) {
 
 static void storage_free(unsigned char *p, size_t size) {
     if (size < QORE_LARGE) {
-        free(p);
+        piece_free(p, size);
         return;
     }
     size = mapped_size(large_offset(p), size);
@@ -348,39 +396,38 @@ static QORE_COLD unsigned char *large_storage(unsigned char *old, size_t old_siz
     p += offset;
     if (!moves) {
         if (old_size) memcpy(p, old, old_size);
-        free(old);
+        piece_free(old, old_size);
     }
     return p;
 }
 
 static unsigned char *storage_resize(unsigned char *old, size_t old_size, size_t size) {
     if (size >= QORE_LARGE) return large_storage(old, old_size, size);
-    return (unsigned char *)realloc(old, size);
+    return piece_resize(old, old_size, size);
 }
 #else
 static void storage_free(unsigned char *p, size_t size) {
-    (void)size;
-    free(p);
+    piece_free(p, size);
 }
 
 static unsigned char *storage_resize(unsigned char *old, size_t old_size, size_t size) {
-    (void)old_size;
-    return (unsigned char *)realloc(old, size);
+    return piece_resize(old, old_size, size);
 }
 #endif
 
 static qore_heap *heap_create(size_t width, const qore_str *at) {
     count_header(at);
-    qore_heap *h = (qore_heap *)calloc(1, sizeof *h);
+    qore_heap *h = (qore_heap *)piece_new(sizeof *h);
     if (!h) heap_fail("heap allocation failed", at);
-    h->width = width;
+    *h = (qore_heap){.width = width};
     return h;
 }
 
 static QORE_COLD void grow_elements(qore_heap *h, size_t need, const qore_str *at) {
     size_t max = QORE_OBJECT_LIMIT / h->width;
     if (need > max) heap_fail("heap object capacity limit exceeded", at);
-    size_t cap = h->cap ? h->cap : 8;
+    /* Room for a short text at once: most grow a few times otherwise. */
+    size_t cap = h->cap ? h->cap : h->width == 1 ? 32 : 8;
     while (cap < need) {
         if (cap > max / 2) { cap = max; break; }
         cap *= 2;
@@ -412,7 +459,7 @@ void qore_heap_drop(qore_heap *h) {
     if (!h) return;
     heap_bytes -= sizeof *h + h->cap * h->width;
     storage_free(h->data, h->cap * h->width);
-    free(h);
+    piece_free(h, sizeof *h);
 }
 
 qore_heap *qore_heap_clone(const qore_heap *h, const qore_str *at) {

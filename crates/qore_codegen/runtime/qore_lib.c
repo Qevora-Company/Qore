@@ -522,7 +522,10 @@ static void json_unescape(buf *out, view s) {
 }
 
 static bool json_key_is(view key, view wanted) {
-    if (!memchr(key.p, '\\', key.n)) return same(key, wanted);
+    /* An escape is longer than what it stands for. */
+    if (key.n < wanted.n) return false;
+    if (key.n == wanted.n) return same(key, wanted) && !memchr(key.p, '\\', key.n);
+    if (!memchr(key.p, '\\', key.n)) return false;
     buf plain = {0};
     json_unescape(&plain, key);
     bool result = same((view){plain.p ? plain.p : "", plain.n}, wanted);
