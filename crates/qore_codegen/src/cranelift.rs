@@ -90,11 +90,16 @@ struct Runtime {
     text_eq_text: FuncId,
     print_text: FuncId,
     test_index: FuncId,
-    task_new: FuncId,
-    task_start: FuncId,
-    task_wait: FuncId,
-    task_free: FuncId,
-    task_done: FuncId,
+    /// Only in programs with tasks. Microsoft's linker wants every imported name, used or not.
+    tasks: Option<Tasks>,
+}
+
+struct Tasks {
+    new: FuncId,
+    start: FuncId,
+    wait: FuncId,
+    free: FuncId,
+    done: FuncId,
 }
 
 fn signature(module: &ObjectModule, params: &[types::Type], ret: Option<types::Type>) -> Signature {
@@ -171,11 +176,17 @@ impl Backend for CraneliftBackend {
             text_eq_text: import("qore_text_eq_text", &[i, i], Some(i))?,
             print_text: import("qore_print_text", &[i, i], None)?,
             test_index: import("qore_test_index", &[], Some(i))?,
-            task_new: import("qore_task_new", &[i, i], Some(i))?,
-            task_start: import("qore_task_start", &[i, i, i], Some(i))?,
-            task_wait: import("qore_task_wait", &[i, i], Some(i))?,
-            task_free: import("qore_task_free", &[i], None)?,
-            task_done: import("qore_task_done", &[i], Some(i))?,
+            tasks: if crate::uses_tasks(ir) {
+                Some(Tasks {
+                    new: import("qore_task_new", &[i, i], Some(i))?,
+                    start: import("qore_task_start", &[i, i, i], Some(i))?,
+                    wait: import("qore_task_wait", &[i, i], Some(i))?,
+                    free: import("qore_task_free", &[i], None)?,
+                    done: import("qore_task_done", &[i], Some(i))?,
+                })
+            } else {
+                None
+            },
         };
 
         let mut strings = Vec::new();
@@ -409,6 +420,10 @@ impl Translator<'_, '_> {
                 self.headers[p] = Some(List { owner, len: Some(len), data: Some(data) });
             }
         }
+    }
+
+    fn tasks(&self) -> &Tasks {
+        self.runtime.tasks.as_ref().expect("a program with tasks imports them")
     }
 
     fn call(&mut self, id: FuncId, args: &[Value]) -> Option<Value> {
@@ -755,14 +770,14 @@ impl Translator<'_, '_> {
                     RuntimeFn::TextEqText => self.runtime.text_eq_text,
                     RuntimeFn::PrintText => self.runtime.print_text,
                     RuntimeFn::TestIndex => self.runtime.test_index,
-                    RuntimeFn::TaskNew => self.runtime.task_new,
-                    RuntimeFn::TaskWait => self.runtime.task_wait,
-                    RuntimeFn::TaskFree => self.runtime.task_free,
-                    RuntimeFn::TaskDone => self.runtime.task_done,
+                    RuntimeFn::TaskNew => self.tasks().new,
+                    RuntimeFn::TaskWait => self.tasks().wait,
+                    RuntimeFn::TaskFree => self.tasks().free,
+                    RuntimeFn::TaskDone => self.tasks().done,
                     RuntimeFn::TaskStart(entry) => {
                         let entry = self.module.declare_func_in_func(self.functions[entry], self.builder.func);
                         let entry = self.builder.ins().func_addr(types::I64, entry);
-                        let result = self.call(self.runtime.task_start, &[entry, args[0], args[1]]);
+                        let result = self.call(self.tasks().start, &[entry, args[0], args[1]]);
                         if let Some(dst) = dst {
                             self.regs[dst as usize] = result;
                         }

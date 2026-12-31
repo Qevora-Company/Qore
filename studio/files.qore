@@ -61,18 +61,22 @@ pub fn change(root: &text, what: text, body: &text) -> text {
     if path.is_empty() { return json { ok: false, error: "That name does not work here." } }
     if what == "remove" {
         let fine = if file::is_folder(path) { remove_all(path, body.json_get("path")) } else { file::remove(path) }
-        return json { ok: fine, error: if fine { "" } else { "It could not be deleted." } }
+        return result(fine, "It could not be deleted.")
     }
     if what == "rename" {
         let to = inside(root, body.json_get("to"))
         if to.is_empty() || file::exists(to) { return json { ok: false, error: "There is already something with that name." } }
         file::make_folder(above(&to))
-        return json { ok: file::move(path, to), error: "It could not be renamed." }
+        return result(file::move(path, to), "It could not be renamed.")
     }
     if file::exists(path) { return json { ok: false, error: "There is already something with that name." } }
-    if body.json_bool("folder", false) { return json { ok: file::make_folder(path), error: "The folder could not be made." } }
+    if body.json_bool("folder", false) { return result(file::make_folder(path), "The folder could not be made.") }
     file::make_folder(above(&path))
-    json { ok: file::write(path, body.json_get("content")), error: "The file could not be made." }
+    result(file::write(path, body.json_get("content")), "The file could not be made.")
+}
+
+fn result(ok: bool, problem: str) -> text {
+    json { ok: ok, error: if ok { "" } else { problem } }
 }
 
 fn above(path: &text) -> text {

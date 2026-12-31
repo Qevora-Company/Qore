@@ -142,17 +142,19 @@ jobs:
   # Everything that Windows needs in one file, tried out the way a person
   # without developer tools would use it.
   setup:
-    needs: test
     runs-on: windows-latest
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: qore-Windows-X64
-          path: dist
+      - name: Qore
+        run: |
+          rustup toolchain install stable --profile minimal && rustup default stable
+          cargo build --locked --release -p qore -p qorec
+          mkdir dist
+          cp target/release/qore.exe target/release/qorec.exe LICENSE README.md dist/
+          cp -r docs examples dist/
       - name: Compiler and Git
         env:
           GH_TOKEN: ${{ github.token }}

@@ -16,7 +16,7 @@ function el(kind, props = {}, ...inner) {
   const [tag, ...classes] = kind.split(".");
   const node = Object.assign(document.createElement(tag), props);
   if (classes.length) node.className = classes.join(" ");
-  node.append(...inner.filter((x) => x !== null && x !== undefined && x !== false));
+  node.append(...inner.filter((x) => x !== null && x !== undefined && x !== false && x !== 0));
   return node;
 }
 const glyph = (name) => { const t = document.createElement("template"); t.innerHTML = icon(name); return t.content.firstChild; };

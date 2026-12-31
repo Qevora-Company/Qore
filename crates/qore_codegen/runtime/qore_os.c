@@ -41,6 +41,7 @@ static qore_heap *text_from(buf *b, AT) {
 /* ----- files and folders ----- */
 
 static bool about_file(view path, file_info *info, AT) {
+    if (!path.n) return false; /* No file has an empty name. */
     char *p = path_string(path, at);
     bool found = find_file(p, info);
     free(p);

@@ -45,10 +45,14 @@ pub fn uses_library(ir: &qore_ir::Module) -> bool {
     insts().any(|i| matches!(i, qore_ir::Inst::Runtime { function: qore_ir::RuntimeFn::Lib(_), .. }))
 }
 
-/// Whether the program starts threads.
+/// Whether the program has tasks, which run on threads.
 pub fn uses_tasks(ir: &qore_ir::Module) -> bool {
     let insts = || ir.functions.iter().flat_map(|f| &f.blocks).flat_map(|b| &b.insts);
-    insts().any(|i| matches!(i, qore_ir::Inst::Runtime { function: qore_ir::RuntimeFn::TaskStart(_), .. }))
+    insts().any(|i| {
+        use qore_ir::RuntimeFn::{TaskDone, TaskFree, TaskNew, TaskStart, TaskWait};
+        let qore_ir::Inst::Runtime { function, .. } = i else { return false };
+        matches!(function, TaskNew | TaskStart(_) | TaskWait | TaskFree | TaskDone)
+    })
 }
 
 /// C source of everything that the program needs at run time.
