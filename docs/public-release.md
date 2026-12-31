@@ -1,11 +1,8 @@
 # Public release readiness
 
-## Proposed first public release: 0.1.x developer preview
+## Before each release
 
-Do not represent a preview as a complete production language. Qore is an MIT
-licensed research toolchain intended for AI-assisted programming and native
-execution. Use the development branch for integration and only tag a commit
-after the following release checklist is satisfied and the maintainer approves.
+Only tag a commit that meets this list, and only when the maintainer asks for the release.
 
 - [ ] Exact release commit has passing Linux and Windows CI, including Clippy,
   native integration tests, compile-fail tests, mutation fuzzing and dependency audit.
@@ -26,10 +23,13 @@ all package files, and a verification script. Run
 modifications or missing/extra files relative to the manifest; it is not a
 signature and does not establish provenance if the manifest itself is replaced.
 
-Previews may ship with the documented limitations below; production/stable
-1.0 must not ship until acceptance criteria are met.
+## Not yet met in 1.0
 
-## Production launch blockers
+This list was written as what a production release needs. The maintainer released
+1.0.0 on 2026-12-31 before all of it was done. So 1.0 is a promise that programs keep
+working ([CHANGELOG](../CHANGELOG.md)), and not a claim that Qore is proven in
+production. Among what is missing: traits, closures, threads, calls to C, signed
+packages and an independent security review.
 
 | Area | Evidence required before stable release |
 |---|---|

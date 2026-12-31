@@ -55,6 +55,10 @@ jobs:
             QORE_CC="$RUNNER_TEMP/qore-sanitized-cc" cargo run --locked -p qorec -- "$source" --release -o release-sanitized
             ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 ./release-sanitized | diff - "$expected"
           done
+      - name: Web server sanitizers
+        if: runner.os == 'Linux'
+        run: |
+          QORE_CC="$RUNNER_TEMP/qore-sanitized-cc" ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 cargo test --locked -p qorec --test web
       - name: Compile and run a native executable
         shell: bash
         run: |

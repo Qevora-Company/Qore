@@ -1,0 +1,12 @@
+// Clang 18 compiled this wrongly for processors with masked loads.
+fn next_or_five(w: &mut vec[int]) {
+    for i in 1..w.len() - 1 {
+        if i & 1 == 1 { w[i] = 5 } else { w[i] = w[i + 1] }
+    }
+}
+fn main() {
+    var w: vec[int] = []
+    for i in 0..41 { w.push(i) }
+    next_or_five(&mut w)
+    print(w)
+}

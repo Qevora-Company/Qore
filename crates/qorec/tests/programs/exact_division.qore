@@ -1,0 +1,37 @@
+// A division behind `n % k == 0` leaves no remainder. It must still be right
+// for negative numbers, and only where the test covers it.
+fn half(start: int) -> int {
+    var n = start
+    if n % 2 == 0 { n = n / 2 } else { n = n * 3 + 1 }
+    n
+}
+fn quarter(start: int) -> int {
+    var n = start
+    if n % 8 != 0 { n = n / 4 } else { n = n / 4 - 1 }
+    n
+}
+fn changed(start: int) -> int {
+    var n = start
+    if n % 4 == 0 {
+        n = n + 3
+        n = n / 2
+    }
+    n
+}
+fn wider(start: int) -> int {
+    var n = start
+    if n % 2 == 0 { n = n / 4 } else { n = n / 2 }
+    n
+}
+fn other(start: int, m: int) -> int {
+    var n = m
+    if start % 2 == 0 { n = n / 2 }
+    n
+}
+fn main() {
+    for i in -9..10 {
+        print("{i}: {half(i)} {quarter(i)} {changed(i)} {wider(i)} {other(i, -7)}")
+    }
+    let least = -9223372036854775807 - 1
+    print("{half(least)} {quarter(least)} {wider(least)}")
+}

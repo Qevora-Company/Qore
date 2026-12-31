@@ -1,9 +1,15 @@
 /* Minimal Qore runtime, compiled and linked into every program. */
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE 1 /* mremap */
+#endif
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(__linux__) && defined(__LP64__)
+#include <sys/mman.h>
+#endif
 
 /* Release builds compile this file together with the program, where the short
  * append path is worth copying into every caller. */
@@ -54,10 +60,34 @@ static void special_float(char *buf, double v) {
     strcpy(buf, v != v ? "nan" : v > 0 ? "inf" : "-inf");
 }
 
+/* Numbers of everyday size with few decimals: the first number of decimals
+ * that reads back as the same value. Both sides of the division are exact, so
+ * its result is what reading the digits gives. */
+static int short_float(char *buf, double v) {
+    static const double scales[] = {1, 10, 100, 1000, 10000, 100000, 1000000};
+    double size = v < 0 ? -v : v;
+    if (!(size >= 0.001 && size < 1e9)) return 0;
+    for (int decimals = 0; decimals < 7; decimals++) {
+        int64_t n = (int64_t)(size * scales[decimals] + 0.5);
+        if ((double)n / scales[decimals] != size) continue;
+        if (!decimals) n *= 10, decimals = 1;
+        char digits[24], *end = digits + sizeof digits, *first = format_int(end, n);
+        while (end - first <= decimals) *--first = '0';
+        if (v < 0) *buf++ = '-';
+        size_t whole = (size_t)(end - first) - (size_t)decimals;
+        memcpy(buf, first, whole);
+        buf[whole] = '.';
+        memcpy(buf + whole + 1, first + whole, (size_t)decimals);
+        buf[whole + 1 + (size_t)decimals] = 0;
+        return 1;
+    }
+    return 0;
+}
+
 static void format_float(char *buf, double v) {
     if (v - v != 0) {
         special_float(buf, v);
-    } else {
+    } else if (!short_float(buf, v)) {
         /* Fewest digits that read back as the same value. */
         int decimals = 0;
         while (decimals < 17) {
@@ -166,7 +196,13 @@ static void print_notes(void) {
     }
 }
 
+/* Last words of a part of the runtime that others are waiting for. */
+static void (*qore_on_fail)(void);
+
 static void fail(const char *message, size_t len, const qore_str *at) {
+    void (*last)(void) = qore_on_fail;
+    qore_on_fail = 0;
+    if (last) last();
     fflush(stdout);
     fputs("qore panic: ", stderr);
     fwrite(message, 1, len, stderr);
@@ -233,20 +269,168 @@ static void heap_fail(const char *message, const qore_str *at) {
     fail(message, strlen(message), at);
 }
 
-static qore_heap *heap_create(size_t width, const qore_str *at) {
+static void count_header(const qore_str *at) {
     if (heap_bytes > QORE_HEAP_LIMIT - sizeof(qore_heap))
         heap_fail("heap allocation limit exceeded", at);
-    qore_heap *h = (qore_heap *)calloc(1, sizeof *h);
+    heap_bytes += sizeof(qore_heap);
+}
+
+/* Small pieces of memory that were freed, by size. Programs that build many short
+ * texts get them back from here in a few instructions. Kept few, so that a
+ * program returns most of its memory. */
+#if defined(__SANITIZE_ADDRESS__)
+#define QORE_KEEP 0 /* so that the sanitizer sees every use after a free */
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define QORE_KEEP 0
+#endif
+#endif
+#ifndef QORE_KEEP
+#define QORE_KEEP 64
+#endif
+#define QORE_SMALL ((size_t)256)
+static struct {
+    void *first;
+    size_t count;
+} pieces[QORE_SMALL / 8 + 1];
+
+QORE_INLINE void *piece_new(size_t size) {
+    if (size <= QORE_SMALL && size % 8 == 0 && pieces[size / 8].first) {
+        void *p = pieces[size / 8].first;
+        memcpy(&pieces[size / 8].first, p, sizeof(void *));
+        pieces[size / 8].count--;
+        return p;
+    }
+    return malloc(size);
+}
+
+QORE_INLINE void piece_free(void *p, size_t size) {
+    if (p && size <= QORE_SMALL && size % 8 == 0 && size && pieces[size / 8].count + 1 <= QORE_KEEP) {
+        memcpy(p, &pieces[size / 8].first, sizeof(void *));
+        pieces[size / 8].first = p;
+        pieces[size / 8].count++;
+        return;
+    }
+    free(p);
+}
+
+static unsigned char *piece_resize(unsigned char *old, size_t old_size, size_t size) {
+    if (size > QORE_SMALL && old_size > QORE_SMALL) return (unsigned char *)realloc(old, size);
+    unsigned char *p = (unsigned char *)piece_new(size);
+    if (!p) return NULL;
+    if (old_size) memcpy(p, old, old_size < size ? old_size : size);
+    piece_free(old, old_size);
+    return p;
+}
+
+/* Element storage of `size` bytes. */
+#if defined(__linux__) && defined(__LP64__)
+/* From this size on, storage lies in a mapping of its own that starts at a huge
+ * page boundary and asks for huge pages, which makes access in random order much
+ * cheaper. It grows by moving page tables, not bytes. */
+#define QORE_LARGE ((size_t)2 * 1024 * 1024)
+
+/* Elements start at a different offset in each mapping. If all lists started at
+ * the same one, equal indexes in two lists would compete for the same place in
+ * the processor's caches. */
+#define QORE_SHIFT ((size_t)4096 + 256)
+#define QORE_SHIFTS 16
+
+/* The last large mapping that was freed, so a loop that makes and drops a big
+ * list does not return its memory to the system every time. */
+static unsigned char *spare;
+static size_t spare_size;
+
+static size_t large_offset(const unsigned char *p) { return (uintptr_t)p & (QORE_LARGE - 1); }
+
+/* The whole mapping behind `size` bytes that start at `offset`. */
+static size_t mapped_size(size_t offset, size_t size) {
+    const size_t page = 64 * 1024; /* the largest page size in common use */
+    return (offset + size + page - 1) & ~(page - 1);
+}
+
+static void storage_free(unsigned char *p, size_t size) {
+    if (size < QORE_LARGE) {
+        piece_free(p, size);
+        return;
+    }
+    size = mapped_size(large_offset(p), size);
+    p -= large_offset(p);
+    if (size > spare_size) {
+        unsigned char *smaller = spare;
+        size_t smaller_size = spare_size;
+        spare = p;
+        spare_size = size;
+        p = smaller;
+        size = smaller_size;
+    }
+    if (size) munmap(p, size);
+}
+
+static QORE_COLD unsigned char *large_storage(unsigned char *old, size_t old_size, size_t size) {
+    static size_t count;
+    int moves = old_size >= QORE_LARGE;
+    size_t offset = moves ? large_offset(old) : count++ % QORE_SHIFTS * QORE_SHIFT;
+    unsigned char *p;
+    size = mapped_size(offset, size);
+    if (!moves && spare_size >= size) {
+        p = spare;
+        if (spare_size > size) munmap(p + size, spare_size - size);
+        spare = NULL;
+        spare_size = 0;
+    } else {
+        size_t room = size + QORE_LARGE;
+        void *map = mmap(NULL, room, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+        if (map == MAP_FAILED) return NULL;
+        size_t before = (0 - (uintptr_t)map) & (QORE_LARGE - 1);
+        p = (unsigned char *)map + before;
+        if (before) munmap(map, before);
+        munmap(p + size, QORE_LARGE - before);
+        if (moves &&
+            mremap(old - offset, mapped_size(offset, old_size), size, MREMAP_MAYMOVE | MREMAP_FIXED, p) == MAP_FAILED) {
+            munmap(p, size);
+            return NULL;
+        }
+        madvise(p, size, MADV_HUGEPAGE); /* only advice: it may fail */
+    }
+    p += offset;
+    if (!moves) {
+        if (old_size) memcpy(p, old, old_size);
+        piece_free(old, old_size);
+    }
+    return p;
+}
+
+static unsigned char *storage_resize(unsigned char *old, size_t old_size, size_t size) {
+    if (size >= QORE_LARGE) return large_storage(old, old_size, size);
+    return piece_resize(old, old_size, size);
+}
+#else
+static void storage_free(unsigned char *p, size_t size) {
+    piece_free(p, size);
+}
+
+static unsigned char *storage_resize(unsigned char *old, size_t old_size, size_t size) {
+    return piece_resize(old, old_size, size);
+}
+#endif
+
+/* `malloc` tells the compiler that nothing else leads to the new header, so an
+ * append can keep the length in a register. Not inlined, where that would hold
+ * for `pieces` as well. */
+__attribute__((malloc, noinline)) static qore_heap *heap_create(size_t width, const qore_str *at) {
+    count_header(at);
+    qore_heap *h = (qore_heap *)piece_new(sizeof *h);
     if (!h) heap_fail("heap allocation failed", at);
-    h->width = width;
-    heap_bytes += sizeof *h;
+    *h = (qore_heap){.width = width};
     return h;
 }
 
 static QORE_COLD void grow_elements(qore_heap *h, size_t need, const qore_str *at) {
     size_t max = QORE_OBJECT_LIMIT / h->width;
     if (need > max) heap_fail("heap object capacity limit exceeded", at);
-    size_t cap = h->cap ? h->cap : 8;
+    /* Room for a short text at once: most grow a few times otherwise. */
+    size_t cap = h->cap ? h->cap : h->width == 1 ? 32 : 8;
     while (cap < need) {
         if (cap > max / 2) { cap = max; break; }
         cap *= 2;
@@ -258,7 +442,7 @@ static QORE_COLD void grow_elements(qore_heap *h, size_t need, const qore_str *a
         if (delta > QORE_HEAP_LIMIT - heap_bytes)
             heap_fail("heap allocation limit exceeded", at);
     }
-    unsigned char *p = (unsigned char *)realloc(h->data, cap * h->width);
+    unsigned char *p = storage_resize(h->data, h->cap * h->width, cap * h->width);
     if (!p) heap_fail("heap allocation failed", at);
     h->data = p;
     h->cap = cap;
@@ -277,8 +461,8 @@ qore_heap *qore_vec_new(int64_t width, const qore_str *at) {
 void qore_heap_drop(qore_heap *h) {
     if (!h) return;
     heap_bytes -= sizeof *h + h->cap * h->width;
-    free(h->data);
-    free(h);
+    storage_free(h->data, h->cap * h->width);
+    piece_free(h, sizeof *h);
 }
 
 qore_heap *qore_heap_clone(const qore_heap *h, const qore_str *at) {

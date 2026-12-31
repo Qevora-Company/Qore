@@ -20,6 +20,7 @@ enum Sink {
 enum Piece {
     Text(String),
     Value(Expr, Option<u8>),
+    Json(Expr),
 }
 
 struct Writer {
@@ -27,6 +28,8 @@ struct Writer {
     stmts: Vec<Stmt>,
     /// Pieces written so far, including those in nested blocks.
     pieces: usize,
+    /// Write JSON, which spells names and strings differently.
+    json: bool,
 }
 
 impl Writer {
@@ -37,6 +40,11 @@ impl Writer {
         let mut args = vec![value];
         args.extend(decimals.map(|d| int(i64::from(d), span)));
         let builtin = match &self.sink {
+            Sink::Text(text) if self.json && matches!(ty, Type::Str | Type::Text | Type::Float) => {
+                args.push(text.clone());
+                let name = if ty == Type::Float { "_json::float" } else { "_json::text" };
+                Builtin::Lib(Lib::find(name).expect("the library has it"))
+            }
             Sink::Output => Builtin::Write,
             Sink::Text(text) => {
                 args.push(text.clone());
@@ -52,14 +60,16 @@ impl Writer {
 
     /// Adjacent fixed text becomes one piece.
     fn put_str(&mut self, s: &str, span: Span) {
-        if let Some(Stmt::Expr(Expr { kind: ExprKind::Builtin(_, args), .. })) = self.stmts.last_mut() {
+        if let Some(Stmt::Expr(Expr { kind: ExprKind::Builtin(Builtin::Write | Builtin::TextAppend, args), .. })) = self.stmts.last_mut() {
             if let Some(ExprKind::Str(last)) = args.first_mut().map(|a| &mut a.kind) {
                 last.push_str(s);
                 return;
             }
         }
         if !s.is_empty() {
+            let json = std::mem::take(&mut self.json);
             self.put(Expr { ty: Type::Str, span, kind: ExprKind::Str(s.to_string()) }, None);
+            self.json = json;
         }
     }
 }
@@ -68,6 +78,14 @@ impl Writer {
 fn short_name(name: &str) -> &str {
     let base = name.split('[').next().unwrap_or(name);
     base.rsplit("::").next().unwrap_or(base)
+}
+
+/// Add fixed text, joined with fixed text before it.
+fn add_text(pieces: &mut Vec<Piece>, s: &str) {
+    match pieces.last_mut() {
+        Some(Piece::Text(last)) => last.push_str(s),
+        _ => pieces.push(Piece::Text(s.to_string())),
+    }
 }
 
 impl Checker<'_> {
@@ -94,7 +112,7 @@ impl Checker<'_> {
         out
     }
 
-    fn hold(&mut self, value: Expr, stmts: &mut Vec<Stmt>) -> Expr {
+    pub(super) fn hold(&mut self, value: Expr, stmts: &mut Vec<Stmt>) -> Expr {
         let constant = matches!(value.kind, ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Str(_));
         let fixed = matches!(value.kind, ExprKind::Local(id) if self.locals[id].kind == LocalKind::Let || value.ty.is_heap());
         if constant || fixed {
@@ -111,6 +129,11 @@ impl Checker<'_> {
             match piece {
                 Piece::Text(text) => w.put_str(&text, span),
                 Piece::Value(value, decimals) => self.show(value, decimals, false, w, 0),
+                Piece::Json(value) => {
+                    w.json = true;
+                    self.show(value, None, true, w, 0);
+                    w.json = false;
+                }
             }
         }
     }
@@ -127,7 +150,7 @@ impl Checker<'_> {
         }
         let ty = value.ty.clone();
         match &ty {
-            Type::Str if quoted => {
+            Type::Str if quoted && !w.json => {
                 w.put_str("\"", span);
                 w.put(value, None);
                 w.put_str("\"", span);
@@ -135,31 +158,56 @@ impl Checker<'_> {
             Type::Int | Type::Float | Type::Bool | Type::Str | Type::Text => w.put(value, decimals),
             Type::Struct(id) => {
                 let def = self.program.structs[*id].clone();
-                w.put_str(short_name(&def.name), span);
-                w.put_str(" {", span);
+                let json = w.json;
+                if !json {
+                    w.put_str(short_name(&def.name), span);
+                    w.put_str(" ", span);
+                }
+                w.put_str("{", span);
                 for (i, field) in def.fields.iter().enumerate() {
-                    w.put_str(if i == 0 { " " } else { ", " }, span);
-                    w.put_str(&format!("{}: ", field.name), span);
+                    if json {
+                        w.put_str(if i == 0 { "\"" } else { ",\"" }, span);
+                        w.put_str(&format!("{}\":", field.name), span);
+                    } else {
+                        w.put_str(if i == 0 { " " } else { ", " }, span);
+                        w.put_str(&format!("{}: ", field.name), span);
+                    }
                     let kind = ExprKind::Field(Box::new(value.clone()), field.offset);
                     self.show(Expr { ty: field.ty.clone(), span, kind }, decimals, true, w, depth + 1);
                 }
-                w.put_str(if def.fields.is_empty() { "}" } else { " }" }, span);
+                w.put_str(if def.fields.is_empty() || json { "}" } else { " }" }, span);
             }
             Type::Enum(id) => {
                 let def = self.program.enums[*id].clone();
                 let mut arms = Vec::new();
                 for (tag, variant) in def.variants.iter().enumerate() {
-                    let mut inner = Writer { sink: w.sink.clone(), stmts: Vec::new(), pieces: w.pieces };
+                    let mut inner = Writer { sink: w.sink.clone(), stmts: Vec::new(), pieces: w.pieces, json: w.json };
                     let mut binds = Vec::new();
+                    // As JSON, `Red` is "Red", `Circle(2)` is {"Circle":2} and
+                    // `Box(1, 2)` is {"Box":[1,2]}.
+                    let many = variant.fields.len() > 1;
+                    let (open, comma, close) = match (w.json, variant.fields.is_empty()) {
+                        (false, true) => ("", "", ""),
+                        (false, false) => ("(", ", ", ")"),
+                        (true, true) => ("\"", "", ""),
+                        (true, false) if many => ("\":[", ",", "]}"),
+                        (true, false) => ("\":", "", "}"),
+                    };
+                    if w.json {
+                        inner.put_str(if variant.fields.is_empty() { "\"" } else { "{\"" }, span);
+                    }
                     inner.put_str(&variant.name, span);
+                    if variant.fields.is_empty() {
+                        inner.put_str(open, span);
+                    }
                     for (i, (ty, offset)) in variant.fields.iter().enumerate() {
-                        inner.put_str(if i == 0 { "(" } else { ", " }, span);
+                        inner.put_str(if i == 0 { open } else { comma }, span);
                         let local = self.temp(ty.clone(), LocalKind::Let, span);
                         binds.push((*offset, local));
                         self.show(Expr { ty: ty.clone(), span, kind: ExprKind::Local(local) }, decimals, true, &mut inner, depth + 1);
                     }
                     if !variant.fields.is_empty() {
-                        inner.put_str(")", span);
+                        inner.put_str(close, span);
                     }
                     w.pieces = inner.pieces;
                     arms.push(Arm { pattern: Pattern::Variant(tag, binds), body: sequence(inner.stmts, span) });
@@ -172,8 +220,8 @@ impl Checker<'_> {
                 let end = Expr { ty: Type::Int, span, kind: ExprKind::Builtin(Builtin::Len, vec![value.clone()]) };
                 let var = self.temp(Type::Int, LocalKind::Let, span);
                 let index = Expr { ty: Type::Int, span, kind: ExprKind::Local(var) };
-                let mut comma = Writer { sink: w.sink.clone(), stmts: Vec::new(), pieces: w.pieces };
-                comma.put_str(", ", span);
+                let mut comma = Writer { sink: w.sink.clone(), stmts: Vec::new(), pieces: w.pieces, json: w.json };
+                comma.put_str(if w.json { "," } else { ", " }, span);
                 let first = ExprKind::Binary(BinOp::Gt, Box::new(index.clone()), Box::new(int(0, span)));
                 let cond = Box::new(Expr { ty: Type::Bool, span, kind: first });
                 let then = Block { stmts: std::mem::take(&mut comma.stmts), tail: None, ty: Type::Unit };
@@ -205,7 +253,7 @@ impl Checker<'_> {
                 vec![Piece::Value(self.hold(arg, &mut stmts), None)]
             }
         };
-        let mut w = Writer { sink: Sink::Output, stmts, pieces: 0 };
+        let mut w = Writer { sink: Sink::Output, stmts, pieces: 0, json: false };
         self.write_pieces(pieces, &mut w, span);
         if b == Builtin::Print {
             w.put_str("\n", span);
@@ -222,7 +270,7 @@ impl Checker<'_> {
         let start = Expr { ty: Type::Str, span, kind: ExprKind::Str(start) };
         let new = Expr { ty: Type::Text, span, kind: ExprKind::Builtin(Builtin::TextNew, vec![start]) };
         let text = self.bind_temp(new, &mut stmts);
-        let mut w = Writer { sink: Sink::Text(text.clone()), stmts, pieces: 0 };
+        let mut w = Writer { sink: Sink::Text(text.clone()), stmts, pieces: 0, json: false };
         self.write_pieces(pieces.collect(), &mut w, span);
         let kind = match text.kind {
             ExprKind::Local(id) => ExprKind::Move(id),
@@ -243,6 +291,69 @@ impl Checker<'_> {
         self.build_text(vec![Piece::Value(value, None)], stmts, span)
     }
 
+    pub(super) fn json_of(&mut self, value: Expr, span: Span) -> Expr {
+        let mut stmts = Vec::new();
+        let value = self.hold(value, &mut stmts);
+        self.build_text(vec![Piece::Json(value)], stmts, span)
+    }
+
+    /// `json { name: value, .. }`: the text of a JSON object.
+    pub(super) fn json_literal(&mut self, fields: &[(ast::Ident, ast::Expr)], span: Span) -> Expr {
+        let mut stmts = Vec::new();
+        let mut pieces = Vec::new();
+        self.json_fields(fields, &mut stmts, &mut pieces);
+        self.build_text(pieces, stmts, span)
+    }
+
+    fn json_fields(&mut self, fields: &[(ast::Ident, ast::Expr)], stmts: &mut Vec<Stmt>, pieces: &mut Vec<Piece>) {
+        let mut open = "{".to_string();
+        let mut given = HashSet::new();
+        for (name, value) in fields {
+            if !given.insert(&name.name) {
+                self.error("E0202", name.span, format!("field `{}` is given twice", name.name));
+            }
+            add_text(pieces, &format!("{open}\"{}\":", name.name));
+            self.json_field(value, stmts, pieces);
+            open = ",".into();
+        }
+        add_text(pieces, if fields.is_empty() { "{}" } else { "}" });
+    }
+
+    /// A value inside `json { .. }`, where lists may mix types and more JSON
+    /// can be written in place.
+    fn json_field(&mut self, value: &ast::Expr, stmts: &mut Vec<Stmt>, pieces: &mut Vec<Piece>) {
+        match &value.kind {
+            ast::ExprKind::Struct { path, fields, .. }
+                if path.text() == "json" && matches!(self.items.resolve(&self.module, &path.segments), Ok(None)) =>
+            {
+                self.json_fields(fields, stmts, pieces);
+            }
+            ast::ExprKind::Array(values) => {
+                let mut open = "[";
+                for v in values {
+                    add_text(pieces, open);
+                    self.json_field(v, stmts, pieces);
+                    open = ",";
+                }
+                add_text(pieces, if values.is_empty() { "[]" } else { "]" });
+            }
+            ast::ExprKind::Call { callee, args, .. } if callee.text() == "json::raw" && args.len() == 1 => {
+                let v = self.expr(&args[0], None);
+                if !matches!(v.ty, Type::Str | Type::Text | Type::Error | Type::Never) {
+                    self.expect_type(&Type::Text, &v.ty, v.span);
+                }
+                pieces.push(Piece::Value(self.hold(v, stmts), None));
+            }
+            _ => {
+                let v = self.expr(value, None);
+                if v.ty == Type::Unit {
+                    self.error("E0230", v.span, "this has no value to write");
+                }
+                pieces.push(Piece::Json(self.hold(v, stmts)));
+            }
+        }
+    }
+
     /// Add to the end of the named `text` local `receiver`.
     pub(super) fn append(&mut self, receiver: Expr, arg: &ast::Expr, span: Span) -> Expr {
         let mut stmts = Vec::new();
@@ -258,7 +369,7 @@ impl Checker<'_> {
                 vec![Piece::Value(self.hold(value, &mut stmts), None)]
             }
         };
-        let mut w = Writer { sink: Sink::Text(receiver), stmts, pieces: 0 };
+        let mut w = Writer { sink: Sink::Text(receiver), stmts, pieces: 0, json: false };
         self.write_pieces(pieces, &mut w, span);
         match (w.stmts.len(), w.stmts.pop()) {
             (1, Some(Stmt::Expr(only))) => Expr { span, ..only },

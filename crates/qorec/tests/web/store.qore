@@ -1,0 +1,9 @@
+// Run twice by tests/web.rs: the second run finds what the first one stored.
+fn main() {
+    db::open(env::get("STORE", "store.db"))
+    print("{db::len()} [{db::get("a")}] [{db::get("line\nbreak")}] {db::has("gone")}")
+    db::set("a", "{db::get("a")}x\n= 1 1\n")
+    db::set("line\nbreak", "ünï")
+    db::set("gone", "1")
+    db::remove("gone")
+}

@@ -1,0 +1,27 @@
+// The server of the web benchmark. The other languages do the same work.
+struct User { id: int, name: str, score: float, active: bool }
+
+fn main() {
+    let workers = env::get("WORKERS", "1").to_int(1)
+    if workers > 1 { web::workers(workers) }
+    web::listen(env::get("PORT", "8080").to_int(8080))
+    while web::next() {
+        if web::get("/plaintext") {
+            web::text("Hello, World!")
+        } else if web::get("/users/:id") {
+            let id = web::param("id").to_int(0)
+            let user = User { id: id, name: "Ada Lovelace", score: 99.5, active: id % 2 == 0 }
+            web::json(user.to_json())
+        } else if web::post("/sum") {
+            let body = web::body()
+            var total = 0
+            for i in 0..body.json_len("values") {
+                total += body.json_int("values.{i}", 0)
+            }
+            web::json(json { name: body.json_get("name"), total: total })
+        } else if web::opened("/echo") {
+        } else if web::message("/echo") {
+            web::reply(web::body())
+        }
+    }
+}

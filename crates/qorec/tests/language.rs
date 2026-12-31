@@ -71,7 +71,9 @@ fn release_builds_behave_the_same() {
         for _ in 0..std::thread::available_parallelism().map_or(1, usize::from).min(4) {
             scope.spawn(|| {
                 while let Some(source) = sources.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
-                    assert_eq!(run_with(source, qorec::Mode::Release), run(source), "{}", source.display());
+                    let expected = run(source);
+                    assert_eq!(run_with(source, qorec::Mode::Release), expected, "{}", source.display());
+                    assert_eq!(run_with(source, qorec::Mode::Native), expected, "{}", source.display());
                 }
             });
         }

@@ -1,0 +1,10 @@
+// expect: integer overflow
+fn main() {
+    var v: vec[int] = [1, 2, 3, 4]
+    let w: vec[int] = [0, 1, 2, 2]
+    let big = 9223372036854775805
+    for i in 0..v.len() {
+        if w[i] == 0 { v[i] = 5 } else if w[i] == 1 { v[i] = 6 } else { v[i] = big + i }
+        print(v[i])
+    }
+}

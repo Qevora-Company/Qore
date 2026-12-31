@@ -1,0 +1,40 @@
+// Release builds compute both sides of small choices and pick one.
+fn next(n: int) -> int {
+    var x = n
+    if x % 2 == 0 { x = x / 2 } else { x = x * 3 + 1 }
+    x
+}
+fn clamp_step(n: int, up: bool) -> int {
+    var x = n
+    if up { x = x + 9 } else { x = x - 9 }
+    x
+}
+fn mixed(n: int, other: int) -> int {
+    var x = 0
+    if n > other { x = 7 - other } else { x = (n + 1) * 2 }
+    x
+}
+fn bits(n: int) -> int {
+    var x = n
+    if x < 0 { x = (x ^ 255) & 1023 } else { x = x | 64 }
+    x
+}
+fn main() {
+    let top = 9223372036854775807
+    print("{next(7)} {next(8)} {next(-7)} {next(-8)} {next(top - 1)} {next(3074457345618258601)}")
+    print("{next(-3074457345618258601)} {next(-top - 1)}")
+    print("{clamp_step(5, true)} {clamp_step(5, false)} {clamp_step(top, false)} {clamp_step(-top, true)}")
+    print("{mixed(3, 2)} {mixed(2, 3)} {mixed(4, -top + 7)} {mixed(-4611686018427387905, 0)}")
+    print("{bits(-5)} {bits(5)}")
+    var longest = 0
+    for i in 1..3000 {
+        var n = i
+        var steps = 0
+        while n != 1 {
+            if n % 2 == 0 { n = n / 2 } else { n = n * 3 + 1 }
+            steps += 1
+        }
+        if steps > longest { longest = steps }
+    }
+    print(longest)
+}

@@ -9,7 +9,7 @@ use cranelift_codegen::settings::{self, Configurable};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_module::{default_libcall_names, DataDescription, DataId, FuncId, Linkage, Module};
 use cranelift_object::{ObjectBuilder, ObjectModule};
-use qore_ir::{BinaryOp, Element, Inst, RegType, RuntimeFn, Scalar, Terminator, UnaryOp};
+use qore_ir::{BinaryOp, Element, Inst, Kind, RegType, RuntimeFn, Scalar, Terminator, UnaryOp};
 
 #[derive(Default)]
 pub struct CraneliftBackend;
@@ -745,6 +745,18 @@ impl Translator<'_, '_> {
                     RuntimeFn::TextEqText => self.runtime.text_eq_text,
                     RuntimeFn::PrintText => self.runtime.print_text,
                     RuntimeFn::TestIndex => self.runtime.test_index,
+                    RuntimeFn::Lib(f) => {
+                        let f = f.get();
+                        let mut params = Vec::new();
+                        for kind in &f.params {
+                            params.push(if *kind == Kind::Float { types::F64 } else { types::I64 });
+                            params.extend((*kind == Kind::Str).then_some(types::I64));
+                        }
+                        params.push(types::I64);
+                        let ret = dst.map(|r| clif_type(self.ir.regs[r as usize]));
+                        let signature = signature(self.module, &params, ret);
+                        self.module.declare_function(&f.symbol, Linkage::Import, &signature).map_err(err)?
+                    }
                 };
                 let result = self.call(id, &args);
                 if let Some(dst) = dst {

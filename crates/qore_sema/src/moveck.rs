@@ -290,7 +290,7 @@ impl Checker<'_> {
                 for arg in args {
                     self.expr(arg);
                 }
-                if matches!(
+                let changes = matches!(
                     builtin,
                     Builtin::VecPush
                         | Builtin::VecSet
@@ -300,7 +300,8 @@ impl Checker<'_> {
                         | Builtin::TextAppend
                         | Builtin::TextAppendText
                         | Builtin::Append
-                ) {
+                );
+                if changes || matches!(builtin, Builtin::Lib(f) if f.appends()) {
                     // The receiver is evaluated last.
                     if let Some(place) = args.last() {
                         self.access(place, true);

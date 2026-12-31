@@ -1,0 +1,49 @@
+/// Blood's own http package.
+namespace server
+
+@derive(std.Json)
+pub struct User { id: i64, name: str, score: f64, active: bool }
+
+@derive(std.Json)
+pub struct Numbers { name: str, values: Vec<i64> }
+
+@derive(std.Json)
+pub struct Total { name: str, total: i64 }
+
+pub fn sum(req: http.Request) -> http.Response {
+    try {
+        let numbers: Numbers = req.json<Numbers>()?
+        let total: i64 = 0
+        for n in numbers.values { total += n }
+        http.Response.json(200, Total { name: numbers.name, total })
+    } catch { http.Answered { answer } => answer }
+}
+
+pub fn user(req: http.Request) -> http.Response {
+    let id = std.num.parse_i64(req.param(0) ?? "") ?? 0
+    http.Response.json(200, User { id, name: "Ada Lovelace", score: 99.5, active: id % 2 == 0 })
+}
+
+pub layer Server.App: http.App {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/plaintext", 0)?
+        b.add(.Get, "/users/{id}", 1)?
+        b.add(.Post, "/sum", 2)?
+    }
+    fn handle(mut req: http.Request) -> http.Response {
+        match req.route_id() {
+            0 => http.Response.ok("Hello, World!"),
+            1 => user(req),
+            _ => sum(req),
+        }
+    }
+}
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host, Server.App } {
+        let port = std.num.parse_u16(std.sys.Env.var("PORT") ?? "8080") ?? 8080
+        let listener = http.listen_reuseport(port)?
+        defer std.sys.Net.close_quiet(move listener)
+        http.serve_on(listener, http.ServeOptions {}, { _ => .Continue })?
+    }
+}

@@ -1,6 +1,6 @@
 # Contributing to Qore
 
-Qore is a pre-alpha native language and AI-oriented toolchain. Contributions
+Qore is a native language and AI-oriented toolchain. Contributions
 should preserve checked arithmetic, memory safety and reproducibility.
 Please open an issue describing the use case, expected behavior and a small
 reproduction before proposing a large language or runtime change.

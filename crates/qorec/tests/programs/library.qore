@@ -1,0 +1,77 @@
+// Text, JSON and storage functions of the library.
+struct Point { x: int, y: float }
+struct Item { id: int, name: str, done: bool, at: Point, sizes: [int; 2] }
+enum Shape { Empty, Circle(float), Box(int, int) }
+
+fn shout(s: &text) -> text { s.upper() }
+
+fn main() {
+    let s = "  Hello, Wörld  "
+    print("[{s.trim()}]")
+    print("{s.contains("Hell")} {s.contains("hell")} {"abc".starts_with("ab")} {"abc".ends_with("bc")} {"abc".ends_with("abcd")}")
+    print("{"banana".find("nan")} {"banana".find("x")} {"banana".find("")} {"banana".slice(1, 4)} {"A".byte(0)}")
+    print("{"MiXed".lower()} {"MiXed".upper()} {"a-b-c".replace("-", "+")} {"aaa".replace("aa", "b")}")
+    let path = "users/42/posts"
+    print("{path.parts("/")} {path.part("/", 1).to_int(-1)} [{path.part("/", 9)}] [{path.part("/", -1)}]")
+    print("{" 12 ".to_int(0)} {"12x".to_int(7)} {"9223372036854775807".to_int(0)} {"9223372036854775808".to_int(-1)}")
+    print("{"-9223372036854775808".to_int(0)} {"".to_int(5)} {"-".to_int(5)} {"2.5e1".to_float(0.0)} {"nan".to_float(1.5)}")
+    print("{"12".is_int()} {"1.2".is_int()}")
+    print("<b a=\"1\">'&'</b>".html())
+    print("a b/ü".url_encode())
+    print("a%20b+c%2".url_decode())
+
+    // Building JSON.
+    let item = Item { id: 1, name: "a \"quoted\"\nline\\", done: true, at: Point { x: 2, y: 0.5 }, sizes: [3, 4] }
+    print(item.to_json())
+    print("tab\there \x01 end".to_json())
+    var shapes: vec[Shape] = [Shape::Empty, Shape::Circle(1.5), Shape::Box(1, 2)]
+    print(shapes.to_json())
+    let title = "Say {1 + 1}"
+    let more = "[1, 2]"
+    let doc = json {
+        id: 7,
+        title: title,
+        tags: ["a", 1, true, json { deep: "yes" }],
+        none: [],
+        empty: json {},
+        item: item.at,
+        raw: json::raw(more),
+        bad: 1.0 / 0.0,
+        upper: shout(&title),
+    }
+    print(doc)
+    print("{doc.is_json()} {"[1,]".is_json()} {"".is_json()} {"01".is_json()} {" -1.5e3 ".is_json()} {"[1] x".is_json()}")
+
+    // Reading JSON.
+    print("{doc.json_int("id", 0)} {doc.json_get("title")} {doc.json_get("tags.0")} {doc.json_get("tags.3.deep")}")
+    print("{doc.json_len("tags")} {doc.json_len("")} {doc.json_len("id")} {doc.json_has("nope")} {doc.json_has("none")}")
+    print("{doc.json_bool("tags.2", false)} {doc.json_float("item.y", 0.0)} {doc.json_int("title", -5)} {doc.json_get("tags")}")
+    let odd = "{{\"a\\u0062\": \"\\ud83d\\ude00 \\u00e9 \\ud800\", \"x\": 1, \"x\": 2}}"
+    print("{odd.json_get("ab")} {odd.json_int("x", 0)}")
+    print("[{"{{\"a\": 1".json_get("a")}]")
+
+    // Storage in memory.
+    for i in 0..500 { db::set("key {i}", "{i * i}") }
+    for i in 0..500 { if i % 3 != 0 { assert(db::remove("key {i}")) } }
+    db::set("key 3", "three")
+    print("{db::len()} {db::get("key 9")} {db::get("key 3")} [{db::get("key 10")}] {db::has("key 12")} {db::remove("key 1")}")
+    print("{db::key(0)}, {db::key(1)}, {db::key(db::len() - 1)}")
+
+    // The rest.
+    assert(time::now() > 1700000000000)
+    print(time::format(1767225600123))
+    for i in 0..100 {
+        let n = random::int(-3, 3)
+        assert(n >= -3 && n < 3)
+    }
+    print("{random::token().len()} {random::token() == random::token()} {env::get("QORE_SURELY_UNSET", "none")}")
+
+    // Looking at several places, in any order, and at two documents by turns.
+    let first = "[[1, 2, 3], {{\"a\": 4, \"a\": 5}}, [6]]"
+    let second = "[[7, 8, 9], {{\"a\": 10}}, [11]]"
+    for i in 0..3 {
+        let back = 2 - i
+        print("{first.json_int("0.{back}", 0)} {first.json_int("0.{i}", 0)} {second.json_int("0.{i}", 0)}")
+    }
+    print("{first.json_int("1.a", 0)} {first.json_int("2.0", 0)} {first.json_int("2.1", -1)} {second.json_int("1.a", 0)}")
+}

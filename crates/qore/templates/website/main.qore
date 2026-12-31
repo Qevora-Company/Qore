@@ -1,0 +1,60 @@
+// A website: pages made by Qore, and files from the `public` folder.
+//
+//   qore run .              start it (add --release for full speed)
+//
+// Then open http://localhost:8080
+
+fn main() {
+    db::open("guestbook.db")
+    web::listen(env::get("PORT", "8080").to_int(8080))
+    print("Website running on http://localhost:{web::port()}")
+    while web::next() {
+        handle()
+    }
+}
+
+// One request. What nothing here answers gets "404 Not Found".
+fn handle() {
+    if web::get("/") {
+        page("Home", file::read("pages/home.html"))
+    } else if web::get("/guestbook") {
+        page("Guestbook", file::read("pages/guestbook.html").replace("[entries]", entries()))
+    } else if web::post("/guestbook") {
+        let name = web::form("name").trim()
+        let words = web::form("words").trim()
+        if !name.is_empty() && !words.is_empty() && words.len() <= 1000 {
+            db::set("{time::now()} {random::token()}", entry(&name, &words))
+        }
+        web::redirect("/guestbook")
+    } else if web::files("public") {
+        // Styles, pictures and scripts.
+    } else if web::route(web::method(), "/*") {
+        web::status(404)
+        page("Not found", "<h1>Not found</h1><p>There is no such page.</p>".to_text())
+    }
+}
+
+// Every page has the same frame, in pages/layout.html.
+fn page(title: str, content: text) {
+    web::html(file::read("pages/layout.html").replace("[title]", title).replace("[content]", content))
+}
+
+// `html` makes what visitors write safe to show.
+fn entry(name: &text, words: &text) -> text {
+    "<li><b>{name.html()}</b> {words.html()}</li>".to_text()
+}
+
+fn entries() -> text {
+    var list = "".to_text()
+    let count = db::len()
+    // The newest 50 first.
+    for i in 0..count.min(50) {
+        list.append(db::get(db::key(count - 1 - i)))
+    }
+    list
+}
+
+test "visitors cannot add their own HTML" {
+    let shown = entry(&"Ann".to_text(), &"<script>".to_text())
+    assert(shown == "<li><b>Ann</b> &lt;script&gt;</li>")
+}

@@ -1,0 +1,56 @@
+// Lists that stay inside one function keep their header out of the heap in
+// release builds. Accounting, moves and drops must look the same.
+struct Point { x: int, y: float }
+fn count(n: int) -> int {
+    var v: vec[bool] = []
+    for i in 0..n { v.push(i % 3 == 0) }
+    var c = 0
+    for k in 0..n { if v[k] { c += 1 } }
+    c
+}
+fn early(n: int) -> int {
+    var v: vec[int] = []
+    for i in 0..n {
+        v.push(i * i)
+        if v.len() > 5 { return v[5] + heap_bytes() }
+    }
+    v.len() + heap_bytes()
+}
+fn rebuilt() -> int {
+    var v: vec[int] = []
+    var sum = 0
+    for round in 0..4 {
+        for i in 0..round { v.push(i) }
+        sum += v.len() * 100 + v.capacity()
+        v = []
+        v.reserve(round * 10)
+        sum += v.capacity()
+    }
+    sum
+}
+fn points() -> float {
+    var v: vec[Point] = []
+    for i in 0..20 { v.push(Point { x: i, y: float(i) / 2.0 }) }
+    v[3].x = 100
+    v[4] = Point { x: 7, y: 0.25 }
+    let last = v.pop()
+    var sum = last.y
+    for p in v { sum += float(p.x) + p.y }
+    v.clear()
+    sum + float(v.len())
+}
+fn passed_on(n: int) -> vec[int] {
+    var v: vec[int] = []
+    for i in 0..n { v.push(i) }
+    var other: vec[int] = []
+    other.push(v.pop())
+    v = other
+    v
+}
+fn main() {
+    print("{count(1000)} {heap_bytes()}")
+    print("{early(3)} {early(9)} {heap_bytes()}")
+    print("{rebuilt()} {heap_bytes()}")
+    print("{points()} {heap_bytes()}")
+    print("{passed_on(5)} {heap_bytes()}")
+}

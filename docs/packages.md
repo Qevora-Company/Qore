@@ -1,8 +1,18 @@
 # Offline packages and bundled standard-library preview
 
-Qore now accepts project directories in the CLI. Create a project with
-`qore new demo`, then `qore run demo` (or `qore check demo`,
-`qore build demo`). The output is `demo/build/demo` or `demo.exe`.
+`qore new demo` asks what to make and creates a project directory:
+
+| Choice | Option | What you get |
+|---|---|---|
+| program | `--program` | a program for the command line |
+| website | `--website` | pages, a form that stores entries, and a `public` folder |
+| api | `--api` | a JSON API with storage and realtime updates over WebSocket |
+
+Without a terminal, as in scripts and agents, it makes a program unless an
+option says otherwise. Then use `qore run demo` (or `qore check demo`,
+`qore test demo`, `qore build demo`). `qore run` starts the program inside the
+project, so that it finds its files. The executable is `demo/build/demo` or
+`demo.exe`; start it from the project directory too.
 Standalone source files are still supported unchanged.
 
 ## Manifest and lock

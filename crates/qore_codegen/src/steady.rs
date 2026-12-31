@@ -23,6 +23,7 @@ fn keeps(function: RuntimeFn, position: usize) -> bool {
         | RuntimeFn::PanicText
         | RuntimeFn::Note(_) => true,
         RuntimeFn::TextAppendText => position == 1,
+        RuntimeFn::Lib(f) => !f.appends(),
         _ => false,
     }
 }
@@ -86,7 +87,7 @@ pub(crate) fn analyze(functions: &[Function]) -> Vec<Vec<Option<Reg>>> {
     sources.into_iter().zip(steady).map(|(s, steady)| s.into_iter().map(|p| p.filter(|&p| steady[p as usize])).collect()).collect()
 }
 
-enum Use {
+pub(crate) enum Use {
     /// The address of a load.
     Address,
     Argument(usize, usize),
@@ -94,7 +95,7 @@ enum Use {
     Other,
 }
 
-fn uses(inst: &Inst, visit: &mut dyn FnMut(Reg, Use)) {
+pub(crate) fn uses(inst: &Inst, visit: &mut dyn FnMut(Reg, Use)) {
     match *inst {
         Inst::ConstInt { .. } | Inst::ConstFloat { .. } | Inst::ConstStr { .. } | Inst::SlotAddr { .. } => {}
         Inst::Load { addr, .. } => visit(addr, Use::Address),

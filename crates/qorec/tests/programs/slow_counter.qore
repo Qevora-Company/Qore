@@ -1,0 +1,28 @@
+// A counter with no other use in its loop runs without an overflow check.
+fn steps(start: int) -> int {
+    var n = start
+    var count = 0
+    while n != 1 {
+        if n % 2 == 0 { n = n / 2 } else { n = n * 3 + 1 }
+        count += 1
+    }
+    count
+}
+// Negative numbers end in other rounds.
+fn negative(start: int) -> int {
+    var n = start
+    var down = 5
+    while n != -1 && n != -5 && n != -17 {
+        if n % 2 == 0 { n = n / 2 } else { n = n * 3 + 1 }
+        down -= 1
+    }
+    down
+}
+fn main() {
+    var total = 0
+    for i in 1..3000 { total += steps(i) }
+    print(total)
+    total = 0
+    for i in -3000..0 { total += negative(i) }
+    print(total)
+}

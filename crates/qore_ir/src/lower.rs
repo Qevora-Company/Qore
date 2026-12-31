@@ -11,6 +11,7 @@ use crate::*;
 use qore_diag::{SourceMap, Span};
 use qore_sema::ast_ops::{BinOp, UnOp};
 use qore_sema::hir::{self, Builtin, ExprKind, LocalKind, Pattern, Stmt, Type};
+use qore_sema::library::Kind;
 use std::collections::HashMap;
 
 #[derive(Clone, Copy)]
@@ -282,8 +283,12 @@ impl<'a> Builder<'a> {
     }
 
     fn runtime(&mut self, function: RuntimeFn, args: Vec<Reg>, returns: bool) -> Option<Reg> {
-        let owner = matches!(function, RuntimeFn::VecNew(_) | RuntimeFn::TextNew | RuntimeFn::HeapClone);
-        let ty = if owner { RegType::Heap } else { RegType::I64 };
+        let ty = match function {
+            RuntimeFn::VecNew(_) | RuntimeFn::TextNew | RuntimeFn::HeapClone => RegType::Heap,
+            RuntimeFn::Lib(f) if f.get().ret == Type::Text => RegType::Heap,
+            RuntimeFn::Lib(f) if f.get().ret == Type::Float => RegType::F64,
+            _ => RegType::I64,
+        };
         let dst = returns.then(|| self.reg(ty));
         self.emit(Inst::Runtime { dst, function, args });
         dst
@@ -774,6 +779,17 @@ impl<'a> Builder<'a> {
             | Builtin::TextAppendText
             | Builtin::Append
             | Builtin::TextEq => return self.heap_builtin(builtin, args, e),
+            Builtin::Lib(function) => {
+                let mut values = Vec::new();
+                for (arg, kind) in args.iter().zip(&function.get().params) {
+                    values.push(self.eval(arg)?);
+                    if *kind == Kind::Str {
+                        values.push(self.int(i64::from(arg.ty == Type::Text)));
+                    }
+                }
+                values.push(self.location(e.span));
+                return self.runtime(RuntimeFn::Lib(function), values, function.get().ret != Type::Unit);
+            }
             _ => {}
         }
         let arg = &args[0];

@@ -3,13 +3,14 @@
   <h1>Qore</h1>
   <p><strong>The Next Core of Computing.</strong></p>
   <p>Human-friendly. Agent-native. Hardware-aware.</p>
-  <p><strong>By Qevora · Pre-alpha · Version 0.1.0</strong></p>
+  <p><strong>By Qevora · Version 1.0.0</strong></p>
 </div>
 
 A compiled programming language by Qevora.
 
-Qore 0.1.0 is an early compiler: it builds small native programs through
-[Cranelift](https://cranelift.dev/), or through C for release builds. It is not production ready; exploratory comparisons are archived in the benchmark reports.
+It builds small native programs through [Cranelift](https://cranelift.dev/), or through C
+for release builds, and it has a web server built in. Version 1.0 is new: it has
+not been used in production yet. [What 1.0 has and lacks](CHANGELOG.md).
 
 ```qore
 struct Player { name: str, wins: int, games: int }
@@ -29,6 +30,31 @@ test "half the games won" {
 }
 ```
 
+## Websites and APIs
+
+```qore
+fn main() {
+    web::listen(8080)
+    while web::next() {
+        if web::get("/") {
+            web::html("<h1>Hello!</h1>")
+        } else if web::get("/api/square/:n") {
+            let n = web::param("n").to_int(0)
+            web::json(json { n: n, square: n * n })
+        } else if web::opened("/chat") {
+            web::reply("Welcome")
+        } else if web::message("/chat") {
+            web::broadcast("/chat", web::body())
+        }
+    }
+}
+```
+
+That is a whole server: pages, a JSON API and a realtime chat, in one executable of
+about 100 KB that needs nothing installed. `qore new` starts you with a choice of three
+projects: a program, a website or an API. [Guide](docs/web.md), [library](docs/library.md)
+and [the race against C#, Rust and Blood](docs/benchmarks.md#web-servers-2026-12-31).
+
 ## Build and run
 
 Requirements: a current stable Rust toolchain, and a C compiler for linking
@@ -40,17 +66,21 @@ The [paired native-build benchmark](benchmarks/results/qore-low-latency-build-20
 measured 32.57 ms versus 184.40 ms baseline on one CPU VM (9 repetitions);
 [three-way results](benchmarks/results/qore-low-latency-rust-blood-20261230.json)
 show Rust and Blood still ahead in the tested runtime workloads.
-Newer [release builds](docs/benchmarks.md#release-builds-2026-12-30) match or beat Rust with the
-same overflow checks on eight small programs. Against Rust's default, which skips those
-checks, Qore is 2.5 times faster on text and 14% slower at worst.
+Newer [release builds](docs/benchmarks.md#qore-rust-blood-and-c-2026-12-31) change that. On
+twelve small programs, Qore was faster than Blood on nine and tied on three, faster than
+C# on eleven and tied on one, and faster than Rust's default on seven, tied on four and
+8% slower on one. Its web server answered the most requests in all eight cases.
 
 `qore run` and `qore build` compile in a fraction of a second. Add `--release` for the
-fastest program: it goes through the C compiler's optimizer, with every safety check kept.
+fastest program: it goes through the C compiler's optimizer, and drops a safety check
+only where it cannot fail in practice.
+`qore build --native` also uses everything this machine's processor offers.
 
 ```sh
 cargo build --locked --release
-./target/release/qore new hello-project
-./target/release/qore run hello-project/main.qore
+./target/release/qore new hello-project          # asks: program, website or api
+./target/release/qore run hello-project
+./target/release/qore new my-api --api && ./target/release/qore run my-api
 ./target/release/qore run examples/hello.qore
 ./target/release/qore run --release examples/video/mandelbrot.qore
 ./target/release/qorec examples/tour.qore -o tour && ./tour
@@ -63,11 +93,10 @@ The native compiler needs no network or AI service. Native build and object outp
 staged before publication, and loaded source files cannot be used as output
 paths. An existing artifact stays intact if a build fails.
 
-Pre-alpha Windows and Linux packages are produced by the CI workflow after
-platform tests and a packaged-toolchain smoke test. Download the matching
-artifact from [Actions](https://github.com/Qevora-Company/Qore/actions).
-Rust is not required to run the packaged compiler, but a local C toolchain
-is still needed to link executables. They are CI artifacts, not stable releases.
+Or download Qore for Linux or Windows from
+[Releases](https://github.com/Qevora-Company/Qore/releases) and unpack it; `qore` is at
+the top. Each package passed the platform tests and a smoke test of its own. It does not
+need Rust, but it does need a C compiler to link programs, as above.
 
 ## Errors that repair themselves
 

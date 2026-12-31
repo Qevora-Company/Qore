@@ -1,0 +1,2 @@
+// expect: E0229
+fn main() { web::listen() }
