@@ -1,9 +1,8 @@
 # Changes
 
-## 1.0.0-rc.1
+## 1.0.0 (2026-12-31)
 
-A candidate for version 1.0. It becomes 1.0 when the owner of the project
-approves it.
+The first version that promises to stay compatible.
 
 New since 0.1:
 

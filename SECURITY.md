@@ -1,6 +1,6 @@
 # Security policy
 
-Qore is pre-alpha; no stable version or security-support SLA is promised.
+Security fixes go into the newest version. There is no guaranteed response time.
 Use the toolchain only within its documented limits and do not run arbitrary
 untrusted native programs on sensitive hosts. The compiler is not itself a
 security sandbox.
