@@ -726,7 +726,7 @@ impl<'a> FunctionWriter<'a> {
             let line = match block.terminator {
                 Terminator::Jump(t) => format!("goto b{t};"),
                 Terminator::Branch { cond, then, otherwise } => {
-                    self.choice(cond, then as usize, otherwise as usize);
+                    self.choice(n, cond, then as usize, otherwise as usize);
                     self.stored_choice(cond, then as usize, otherwise as usize);
                     format!("if ({}) goto b{then}; else goto b{otherwise};", self.value(cond))
                 }
@@ -744,7 +744,7 @@ impl<'a> FunctionWriter<'a> {
     /// `b`. C compilers like to compute both and pick one, which avoids
     /// mispredicted branches, but the overflow checks stop them. Do it here, and
     /// go through the branches after all if any of it could overflow.
-    fn choice(&mut self, cond: Reg, then: usize, otherwise: usize) {
+    fn choice(&mut self, block: usize, cond: Reg, then: usize, otherwise: usize) {
         let (Some(a), Some(b)) = (self.arm(then), self.arm(otherwise)) else { return };
         if a.slot != b.slot || a.next != b.next || then == otherwise || self.constants[cond as usize].is_some() {
             return;
@@ -754,12 +754,13 @@ impl<'a> FunctionWriter<'a> {
         // ones, and two operations cover the negative ones as well.
         let near = ranges.iter().map(|&(slot, _, high)| format!("(uword)s{slot} <= {high}ULL")).collect();
         let all = |&(slot, low, high): &(usize, i64, i64)| {
-            format!("(uword)h{slot} - (uword){} <= {}ULL", int_literal(low), high.wrapping_sub(low) as u64)
+            format!("(uword)s{slot} - (uword){} <= {}ULL", int_literal(low), high.wrapping_sub(low) as u64)
         };
         let mut tests: Vec<Vec<String>> = vec![near];
         if !ranges.is_empty() {
             tests.push(ranges.iter().map(all).collect());
         }
+        let again = self.condition(block, cond);
         let mut hidden: Vec<usize> = ranges.iter().map(|r| r.0).collect();
         hidden.sort_unstable();
         hidden.dedup();
@@ -767,9 +768,13 @@ impl<'a> FunctionWriter<'a> {
             let test = if test.is_empty() { "1".into() } else { test.join(" && ") };
             self.out.push_str("{ ");
             if n > 0 {
-                // Or the compiler makes one test of the two.
+                // Or the compiler makes one test of the two. Making the condition
+                // again saves the usual way from keeping it for the other one.
                 for slot in &hidden {
-                    let _ = write!(self.out, "word h{slot} = s{slot}; HIDE(h{slot}); ");
+                    let _ = write!(self.out, "HIDE(s{slot}); ");
+                }
+                for &inst in &again {
+                    self.inst(inst);
                 }
             }
             let _ = writeln!(self.out, "if (LIKELY({test})) {{");
@@ -946,6 +951,39 @@ impl<'a> FunctionWriter<'a> {
             }
             Outcome::Leaf(..) => store.map_or_else(String::new, |r| self.value(r)),
         }
+    }
+
+    /// The instructions of a block that make its condition, if they are few, can
+    /// run twice, and need nothing else from the block.
+    fn condition(&self, block: usize, cond: Reg) -> Vec<&'a Inst> {
+        let mut wanted = vec![cond];
+        let mut found = Vec::new();
+        let mut stored = false;
+        for inst in self.ir.blocks[block].insts.iter().rev() {
+            match *inst {
+                Inst::Binary { dst, op, lhs, rhs, .. } if wanted.contains(&dst) => {
+                    let divides = matches!(op, BinaryOp::RemI) && self.constants[rhs as usize].is_some_and(|by| by > 0);
+                    if !divides
+                        && !matches!(op, BinaryOp::EqI | BinaryOp::NeI | BinaryOp::LtI | BinaryOp::LeI | BinaryOp::GtI | BinaryOp::GeI)
+                    {
+                        return Vec::new();
+                    }
+                    wanted.extend([lhs, rhs]);
+                    found.push(inst);
+                }
+                Inst::Load { dst, addr, .. } if wanted.contains(&dst) => {
+                    // The variable may not hold the same value any more.
+                    if stored || self.promoted(addr).is_none() {
+                        return Vec::new();
+                    }
+                    found.push(inst);
+                }
+                Inst::Store { .. } => stored = true,
+                _ => {}
+            }
+        }
+        found.reverse();
+        found
     }
 
     /// What a block does, if it only sets a variable to the result of a little

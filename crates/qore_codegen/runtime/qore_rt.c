@@ -415,7 +415,10 @@ static unsigned char *storage_resize(unsigned char *old, size_t old_size, size_t
 }
 #endif
 
-static qore_heap *heap_create(size_t width, const qore_str *at) {
+/* `malloc` tells the compiler that nothing else leads to the new header, so an
+ * append can keep the length in a register. Not inlined, where that would hold
+ * for `pieces` as well. */
+__attribute__((malloc, noinline)) static qore_heap *heap_create(size_t width, const qore_str *at) {
     count_header(at);
     qore_heap *h = (qore_heap *)piece_new(sizeof *h);
     if (!h) heap_fail("heap allocation failed", at);
