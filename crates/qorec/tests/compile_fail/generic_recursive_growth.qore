@@ -1,0 +1,3 @@
+// expect: E0250
+fn grow[T](x: T) -> int { grow::[[T; 1]]([x]) }
+fn main() { print(grow::[int](1)) }

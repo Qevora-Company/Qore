@@ -1,0 +1,3 @@
+// expect: E0204
+mod algorithms { fn id[T](x: T) -> T { x } }
+fn main() { print(algorithms::id::[int](1)) }

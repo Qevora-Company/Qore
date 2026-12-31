@@ -1,0 +1,6 @@
+// expect: E0303
+fn consume(v: &vec[int], x: vec[int]) {}
+fn main() {
+    let v: vec[int] = vec_new()
+    consume(&v, v)
+}

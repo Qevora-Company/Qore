@@ -1,0 +1,28 @@
+fn fill(n: int, seed: int) -> vec[float] {
+    var v: vec[float] = []
+    var x = seed
+    for i in 0..n * n {
+        x = (x * 48271 + 1) % 2147483647
+        v.push(float(x % 1000) / 1000.0)
+    }
+    v
+}
+fn multiply(a: &vec[float], b: &vec[float], c: &mut vec[float], n: int) {
+    for i in 0..n {
+        for k in 0..n {
+            let f = a[i * n + k]
+            for j in 0..n { c[i * n + j] += f * b[k * n + j] }
+        }
+    }
+}
+fn main() {
+    let n = 700
+    let a = fill(n, 7)
+    let b = fill(n, 11)
+    var c: vec[float] = []
+    for i in 0..n * n { c.push(0.0) }
+    multiply(&a, &b, &mut c, n)
+    var sum = 0.0
+    for x in c { sum += x }
+    print("{sum:.3}")
+}

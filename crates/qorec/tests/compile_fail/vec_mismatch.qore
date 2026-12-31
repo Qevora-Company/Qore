@@ -1,0 +1,5 @@
+// expect: E0210
+fn main() {
+    var v: vec[int] = vec_new()
+    vec_push(v, true)
+}

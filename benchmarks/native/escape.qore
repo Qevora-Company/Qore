@@ -1,0 +1,21 @@
+fn escape(cx: float, cy: float) -> int {
+    var x = 0.0
+    var y = 0.0
+    var n = 0
+    while n < 200 && x * x + y * y <= 4.0 {
+        let t = x * x - y * y + cx
+        y = 2.0 * x * y + cy
+        x = t
+        n += 1
+    }
+    n
+}
+fn main() {
+    var total = 0
+    for row in 0..1000 {
+        for col in 0..1200 {
+            total += escape(float(col) / 400.0 - 2.0, float(row) / 400.0 - 1.25)
+        }
+    }
+    print(total)
+}

@@ -1,0 +1,38 @@
+// The Mandelbrot set in terminal colors.
+
+const WIDTH: int = 96
+const HEIGHT: int = 32
+const LIMIT: int = 2000
+
+struct Complex { re: float, im: float }
+
+impl Complex {
+    fn square_plus(&self, c: &Complex) -> Complex {
+        Complex { re: self.re * self.re - self.im * self.im + c.re, im: 2.0 * self.re * self.im + c.im }
+    }
+    fn size(&self) -> float { self.re * self.re + self.im * self.im }
+}
+
+fn steps(c: &Complex) -> int {
+    var z = Complex { re: 0.0, im: 0.0 }
+    for n in 0..LIMIT {
+        if z.size() > 4.0 { return n }
+        z = z.square_plus(c)
+    }
+    LIMIT
+}
+
+fn main() {
+    var total = 0
+    for y in 0..HEIGHT {
+        for x in 0..WIDTH {
+            let c = Complex { re: float(x) / float(WIDTH) * 3.2 - 2.3, im: float(y) / float(HEIGHT) * 2.4 - 1.2 }
+            let n = steps(&c)
+            total += n
+            let color = if n == LIMIT { 16 } else { 17 + (n * 7) % 214 }
+            write("\x1b[48;5;{color}m ")
+        }
+        print("\x1b[0m")
+    }
+    print("{total} steps")
+}

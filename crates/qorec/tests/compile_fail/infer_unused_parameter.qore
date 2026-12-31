@@ -1,0 +1,3 @@
+// expect: E0250
+fn make[T]() { }
+fn main() { make() }

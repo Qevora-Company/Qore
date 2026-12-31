@@ -1,0 +1,59 @@
+{
+  "schema": 1,
+  "measurement": "fresh-process wall time for LSP initialize, open, full-text edit, two symbol requests, shutdown; includes JSON and output",
+  "functions": 1801,
+  "document_bytes": 197609,
+  "reps": 9,
+  "reply_parity": "exact decoded JSON responses across all runs",
+  "compilers": {
+    "baseline": {
+      "commit": "d33e30f0fc8970f07bf27921a72dcf50ab241741",
+      "sha256": "650de7cb4f13b152a00e0839b6fc167fe5ee6d2342028614d75f7c37544a49ed"
+    },
+    "candidate": {
+      "commit": "5ec9eb8185f9928792e07975a53260f550546263",
+      "sha256": "b5cbd9de3ec199ed4d5aaf30aff104a535aaf026b0e66490a989a55c93ab34de"
+    }
+  },
+  "variants": {
+    "baseline": {
+      "median_ms": 804.68972,
+      "min_ms": 590.198832,
+      "max_ms": 1471.413351,
+      "samples_ms": [
+        610.170761,
+        1471.413351,
+        804.68972,
+        1124.669805,
+        768.496305,
+        590.198832,
+        807.831256,
+        613.483975,
+        981.388092
+      ]
+    },
+    "candidate": {
+      "median_ms": 117.47948,
+      "min_ms": 84.636771,
+      "max_ms": 308.443553,
+      "samples_ms": [
+        141.559308,
+        84.636771,
+        166.874249,
+        308.443553,
+        100.403101,
+        111.845169,
+        109.341284,
+        117.47948,
+        167.016224
+      ]
+    }
+  },
+  "provenance": {
+    "baseline_artifact": 18221144989,
+    "candidate_artifact": 18221367418,
+    "baseline_run": 52704771595,
+    "candidate_run": 52705097415,
+    "note": "Both Linux packages independently verified with package_manifest.py. Single shared workspace VM."
+  }
+}

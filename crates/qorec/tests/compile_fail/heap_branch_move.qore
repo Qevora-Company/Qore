@@ -1,0 +1,6 @@
+// expect: E0302
+fn main() {
+    let a = text_new("a")
+    let b = if true { a } else { text_new("b") }
+    print(a)
+}

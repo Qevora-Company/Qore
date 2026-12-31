@@ -1,0 +1,5 @@
+// expect: E0303
+fn both(a: &vec[int], b: int) { }
+fn main() { var v: vec[int] = [1]
+ both(&v, { v.push(2)
+ 1 }) }

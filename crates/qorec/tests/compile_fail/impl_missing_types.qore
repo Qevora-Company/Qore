@@ -1,0 +1,4 @@
+// expect: E0250
+struct Box[T] { x: T }
+impl Box { fn f(&self) { } }
+fn main() { }

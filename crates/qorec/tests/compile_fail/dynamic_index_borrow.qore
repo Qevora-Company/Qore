@@ -1,0 +1,5 @@
+// expect: E0303
+fn update(a: &mut int, b: &mut int) {}
+fn main() { var a = [0, 1]
+ var i = 0
+ update(&mut a[i], &mut a[1]) }

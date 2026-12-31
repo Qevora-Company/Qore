@@ -1,0 +1,2 @@
+// expect: E0228
+fn main() { web::lisen(80) }

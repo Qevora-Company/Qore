@@ -1,0 +1,5 @@
+fn main() {
+    var t = text_new("")
+    for i in 0..20000000 { text_append(t, "ab") }
+    print(len(t))
+}

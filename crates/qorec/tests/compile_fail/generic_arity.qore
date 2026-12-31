@@ -1,0 +1,3 @@
+// expect: E0250
+fn choose[T](x: T) -> T { x }
+fn main() { print(choose::[int, int](1)) }

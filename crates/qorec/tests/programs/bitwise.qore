@@ -1,0 +1,17 @@
+const MASK: int = (0xFF & 0b1111) << 2
+fn main() {
+    var x = 0o12
+    x |= 0x40
+    x ^= 3
+    x &= 0x7F
+    x <<= 1
+    x >>= 2
+    print(MASK)
+    print(x)
+    print(~0)
+    print(-8 >> 2)
+    print(1 << 63)
+    print(1 | 2 & 4)
+    print(3 + 1 << 2)
+    print(7 & 3 == 3)
+}

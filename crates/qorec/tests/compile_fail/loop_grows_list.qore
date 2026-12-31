@@ -1,0 +1,3 @@
+// expect: E0303
+fn main() { var v: vec[int] = [1]
+ for x in v { v.push(x) } }

@@ -1,0 +1,7 @@
+// expect: E0302
+struct P { x: int }
+enum E { A(P), B }
+fn take(e: E) {}
+fn main() { let e = E::A(P { x: 1 })
+ match e { E::A(p) => print(p.x), E::B => {} }
+ take(e) }

@@ -1,0 +1,488 @@
+{
+ "commit": "52b9ab3073602049043abb558ec263771d264428",
+ "machine": "Kaggle CPU notebook, Intel Xeon 2.20 GHz, 4 CPUs",
+ "versions": {
+  "qore": "1.0.0-rc.1",
+  "blood": "0.0.28",
+  "rust": "rustc 1.101.0, axum",
+  "csharp": ".NET SDK 11.0.101, ASP.NET Core",
+  "clang": "18.1.3"
+ },
+ "schema": 1,
+ "cpu": "Intel(R) Xeon(R) CPU @ 2.20GHz",
+ "host": "Linux-6.18.67+-x86_64-with-glibc2.39",
+ "connections": 120,
+ "seconds": 3,
+ "results": {
+  "1 core": {
+   "plaintext": {
+    "blood": {
+     "requests_per_second": 58009,
+     "p50_us": 2164,
+     "p99_us": 3110,
+     "errors": 0,
+     "cpu_seconds": 3.99,
+     "memory_mb": 6.8,
+     "samples": [
+      61309,
+      58009,
+      68947,
+      55121,
+      57592
+     ]
+    },
+    "csharp": {
+     "requests_per_second": 16073,
+     "p50_us": 6749,
+     "p99_us": 15504,
+     "errors": 0,
+     "cpu_seconds": 4.0,
+     "memory_mb": 111.5,
+     "samples": [
+      16073,
+      12630,
+      16794,
+      16524,
+      15329
+     ]
+    },
+    "rust": {
+     "requests_per_second": 51022,
+     "p50_us": 2335,
+     "p99_us": 3219,
+     "errors": 0,
+     "cpu_seconds": 3.99,
+     "memory_mb": 6.0,
+     "samples": [
+      51075,
+      51022,
+      53898,
+      47378,
+      48366
+     ]
+    },
+    "qore": {
+     "requests_per_second": 75523,
+     "p50_us": 1540,
+     "p99_us": 2916,
+     "errors": 0,
+     "cpu_seconds": 3.98,
+     "memory_mb": 3.3,
+     "samples": [
+      60230,
+      79119,
+      75523,
+      68478,
+      77745
+     ]
+    }
+   },
+   "json": {
+    "blood": {
+     "requests_per_second": 52866,
+     "p50_us": 2219,
+     "p99_us": 3500,
+     "errors": 0,
+     "cpu_seconds": 3.99,
+     "memory_mb": 6.8,
+     "samples": [
+      49629,
+      61815,
+      46620,
+      55336,
+      52866
+     ]
+    },
+    "csharp": {
+     "requests_per_second": 15918,
+     "p50_us": 7109,
+     "p99_us": 16609,
+     "errors": 0,
+     "cpu_seconds": 4.0,
+     "memory_mb": 112.1,
+     "samples": [
+      17679,
+      13667,
+      15918,
+      15237,
+      15939
+     ]
+    },
+    "rust": {
+     "requests_per_second": 45388,
+     "p50_us": 2576,
+     "p99_us": 3707,
+     "errors": 0,
+     "cpu_seconds": 4.0,
+     "memory_mb": 6.0,
+     "samples": [
+      47390,
+      41787,
+      45388,
+      46136,
+      45287
+     ]
+    },
+    "qore": {
+     "requests_per_second": 75142,
+     "p50_us": 1531,
+     "p99_us": 2927,
+     "errors": 0,
+     "cpu_seconds": 3.99,
+     "memory_mb": 3.3,
+     "samples": [
+      74261,
+      78119,
+      73353,
+      75142,
+      78975
+     ]
+    }
+   },
+   "post": {
+    "blood": {
+     "requests_per_second": 51430,
+     "p50_us": 2278,
+     "p99_us": 3039,
+     "errors": 0,
+     "cpu_seconds": 4.0,
+     "memory_mb": 6.8,
+     "samples": [
+      50412,
+      51430,
+      57572,
+      48079,
+      58101
+     ]
+    },
+    "csharp": {
+     "requests_per_second": 11243,
+     "p50_us": 10428,
+     "p99_us": 22956,
+     "errors": 0,
+     "cpu_seconds": 4.0,
+     "memory_mb": 118.9,
+     "samples": [
+      11355,
+      9430,
+      11353,
+      10550,
+      11243
+     ]
+    },
+    "rust": {
+     "requests_per_second": 32479,
+     "p50_us": 3645,
+     "p99_us": 5240,
+     "errors": 0,
+     "cpu_seconds": 3.99,
+     "memory_mb": 6.0,
+     "samples": [
+      27671,
+      32627,
+      30189,
+      32973,
+      32479
+     ]
+    },
+    "qore": {
+     "requests_per_second": 68245,
+     "p50_us": 1694,
+     "p99_us": 3248,
+     "errors": 0,
+     "cpu_seconds": 3.99,
+     "memory_mb": 3.4,
+     "samples": [
+      63403,
+      70472,
+      65408,
+      70454,
+      68245
+     ]
+    }
+   },
+   "websocket": {
+    "csharp": {
+     "requests_per_second": 18924,
+     "p50_us": 5796,
+     "p99_us": 13087,
+     "errors": 0,
+     "cpu_seconds": 3.99,
+     "memory_mb": 120.1,
+     "samples": [
+      19581,
+      15999,
+      21657,
+      16033,
+      18924
+     ]
+    },
+    "rust": {
+     "requests_per_second": 21999,
+     "p50_us": 5438,
+     "p99_us": 6567,
+     "errors": 0,
+     "cpu_seconds": 4.0,
+     "memory_mb": 8.9,
+     "samples": [
+      15862,
+      23470,
+      21604,
+      22609,
+      21999
+     ]
+    },
+    "qore": {
+     "requests_per_second": 76026,
+     "p50_us": 1502,
+     "p99_us": 2735,
+     "errors": 0,
+     "cpu_seconds": 3.98,
+     "memory_mb": 3.4,
+     "samples": [
+      75245,
+      79758,
+      77489,
+      74031,
+      76026
+     ]
+    }
+   }
+  },
+  "2 cores": {
+   "plaintext": {
+    "blood": {
+     "requests_per_second": 114331,
+     "p50_us": 988,
+     "p99_us": 2148,
+     "errors": 0,
+     "cpu_seconds": 7.95,
+     "memory_mb": 9.2,
+     "samples": [
+      116132,
+      115350,
+      114331,
+      112490,
+      113032
+     ]
+    },
+    "csharp": {
+     "requests_per_second": 58437,
+     "p50_us": 2002,
+     "p99_us": 4465,
+     "errors": 0,
+     "cpu_seconds": 7.81,
+     "memory_mb": 107.9,
+     "samples": [
+      58322,
+      58955,
+      59044,
+      58437,
+      56455
+     ]
+    },
+    "rust": {
+     "requests_per_second": 77869,
+     "p50_us": 1540,
+     "p99_us": 2441,
+     "errors": 0,
+     "cpu_seconds": 7.92,
+     "memory_mb": 6.7,
+     "samples": [
+      78031,
+      79551,
+      76788,
+      77869,
+      77311
+     ]
+    },
+    "qore": {
+     "requests_per_second": 136684,
+     "p50_us": 751,
+     "p99_us": 1806,
+     "errors": 0,
+     "cpu_seconds": 7.77,
+     "memory_mb": 6.3,
+     "samples": [
+      138057,
+      134631,
+      136684,
+      135533,
+      138656
+     ]
+    }
+   },
+   "json": {
+    "blood": {
+     "requests_per_second": 105279,
+     "p50_us": 1100,
+     "p99_us": 2356,
+     "errors": 0,
+     "cpu_seconds": 7.91,
+     "memory_mb": 9.2,
+     "samples": [
+      105936,
+      105459,
+      100717,
+      105279,
+      103132
+     ]
+    },
+    "csharp": {
+     "requests_per_second": 54014,
+     "p50_us": 2134,
+     "p99_us": 5226,
+     "errors": 0,
+     "cpu_seconds": 7.8,
+     "memory_mb": 115.0,
+     "samples": [
+      55055,
+      54838,
+      54014,
+      53751,
+      53960
+     ]
+    },
+    "rust": {
+     "requests_per_second": 72934,
+     "p50_us": 1631,
+     "p99_us": 2757,
+     "errors": 0,
+     "cpu_seconds": 7.9,
+     "memory_mb": 6.8,
+     "samples": [
+      73350,
+      73688,
+      72934,
+      69436,
+      69772
+     ]
+    },
+    "qore": {
+     "requests_per_second": 136131,
+     "p50_us": 863,
+     "p99_us": 1620,
+     "errors": 0,
+     "cpu_seconds": 7.94,
+     "memory_mb": 6.4,
+     "samples": [
+      136131,
+      135520,
+      136389,
+      135882,
+      139037
+     ]
+    }
+   },
+   "post": {
+    "blood": {
+     "requests_per_second": 100628,
+     "p50_us": 1141,
+     "p99_us": 2328,
+     "errors": 0,
+     "cpu_seconds": 7.97,
+     "memory_mb": 9.2,
+     "samples": [
+      103211,
+      98502,
+      99448,
+      101304,
+      100628
+     ]
+    },
+    "csharp": {
+     "requests_per_second": 45653,
+     "p50_us": 2530,
+     "p99_us": 5497,
+     "errors": 0,
+     "cpu_seconds": 7.76,
+     "memory_mb": 96.2,
+     "samples": [
+      44432,
+      45688,
+      45365,
+      46074,
+      45653
+     ]
+    },
+    "rust": {
+     "requests_per_second": 61788,
+     "p50_us": 1997,
+     "p99_us": 3090,
+     "errors": 0,
+     "cpu_seconds": 7.97,
+     "memory_mb": 6.8,
+     "samples": [
+      61097,
+      60029,
+      63374,
+      61788,
+      63000
+     ]
+    },
+    "qore": {
+     "requests_per_second": 108527,
+     "p50_us": 969,
+     "p99_us": 2312,
+     "errors": 0,
+     "cpu_seconds": 7.96,
+     "memory_mb": 6.4,
+     "samples": [
+      107205,
+      109645,
+      108527,
+      105378,
+      109592
+     ]
+    }
+   },
+   "websocket": {
+    "csharp": {
+     "requests_per_second": 60924,
+     "p50_us": 1893,
+     "p99_us": 4555,
+     "errors": 0,
+     "cpu_seconds": 7.76,
+     "memory_mb": 96.8,
+     "samples": [
+      64044,
+      58905,
+      60924,
+      62146,
+      60036
+     ]
+    },
+    "rust": {
+     "requests_per_second": 47682,
+     "p50_us": 2470,
+     "p99_us": 4156,
+     "errors": 0,
+     "cpu_seconds": 7.93,
+     "memory_mb": 6.8,
+     "samples": [
+      47258,
+      49970,
+      47682,
+      41978,
+      48677
+     ]
+    },
+    "qore": {
+     "requests_per_second": 142816,
+     "p50_us": 715,
+     "p99_us": 1657,
+     "errors": 0,
+     "cpu_seconds": 7.76,
+     "memory_mb": 6.4,
+     "samples": [
+      138656,
+      148427,
+      143833,
+      136203,
+      142816
+     ]
+    }
+   }
+  }
+ }
+}

@@ -1,0 +1,138 @@
+name: CI
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+      - name: Strict formatting
+        id: format
+        run: cargo fmt --all --check
+      # Preserve the failing strict gate; publish only a diagnostic fix patch.
+      - if: failure() && runner.os == 'Linux' && steps.format.outcome == 'failure'
+        run: |
+          cargo fmt --all
+          git diff --binary > formatting.patch
+      - if: failure() && runner.os == 'Linux' && steps.format.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: formatting-patch
+          path: formatting.patch
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: python -m unittest discover -s benchmarks
+      - run: python -m unittest discover -s tools
+      - name: Heap runtime sanitizers
+        if: runner.os == 'Linux'
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer -g tools/test_heap_runtime.c -o heap-runtime-test
+          ASAN_OPTIONS=detect_leaks=1 ./heap-runtime-test
+          printf '#!/bin/sh\nexec cc -fsanitize=address,undefined -fno-omit-frame-pointer "$@"\n' > "$RUNNER_TEMP/qore-sanitized-cc"
+          chmod +x "$RUNNER_TEMP/qore-sanitized-cc"
+          QORE_CC="$RUNNER_TEMP/qore-sanitized-cc" cargo run --locked -p qorec -- crates/qorec/tests/programs/heap_lifetimes.qore -o heap-sanitized
+          ASAN_OPTIONS=detect_leaks=1 ./heap-sanitized
+          QORE_CC="$RUNNER_TEMP/qore-sanitized-cc" cargo run --locked -p qorec -- crates/qorec/tests/programs/heap_transfer.qore -o heap-transfer-sanitized
+          ASAN_OPTIONS=detect_leaks=1 ./heap-transfer-sanitized
+          for name in methods lists text_values inference; do
+            QORE_CC="$RUNNER_TEMP/qore-sanitized-cc" cargo run --locked -p qorec -- "crates/qorec/tests/programs/$name.qore" -o "$name-sanitized"
+            ASAN_OPTIONS=detect_leaks=1 "./$name-sanitized" | diff - "crates/qorec/tests/programs/$name.out"
+          done
+          for expected in crates/qorec/tests/programs/*.out; do
+            source="${expected%.out}.qore"
+            [[ "$source" == */semantics.qore ]] && continue # exits with status 3
+            QORE_CC="$RUNNER_TEMP/qore-sanitized-cc" cargo run --locked -p qorec -- "$source" --release -o release-sanitized
+            ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 ./release-sanitized | diff - "$expected"
+          done
+      - name: Web server sanitizers
+        if: runner.os == 'Linux'
+        run: |
+          QORE_CC="$RUNNER_TEMP/qore-sanitized-cc" ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 cargo test --locked -p qorec --test web
+      - name: Compile and run a native executable
+        shell: bash
+        run: |
+          cargo run --locked -p qorec -- examples/hello.qore -o hello.exe
+          test "$(./hello.exe | tr -d '\r')" = "Hello from Qore!"
+      - name: Extended mutation testing
+        shell: bash
+        run: QORE_FUZZ_ITERATIONS=50000 cargo test --locked --release -p qorec --test robustness
+      - name: Build and smoke-test release package
+        shell: bash
+        run: |
+          cargo build --locked --release -p qore -p qorec -p qore_neural
+          mkdir -p dist
+          ext=""
+          if [[ "$RUNNER_OS" == "Windows" ]]; then ext=".exe"; fi
+          cp "target/release/qore$ext" "target/release/qorec$ext" "target/release/qore-ai$ext" dist/
+          cp -r examples docs README.md LICENSE CONTRIBUTING.md SECURITY.md dist/
+          mkdir -p dist/benchmarks
+          cp benchmarks/model_bench.py benchmarks/coding_trial.py benchmarks/tasks.jsonl benchmarks/titan_cuda.py benchmarks/qwen_full.py benchmarks/qwen_cpu_compare.py benchmarks/qwen_session.py benchmarks/qwen_attention.py benchmarks/language_compare.py benchmarks/latency_compare.py benchmarks/qore_gpu.py dist/benchmarks/
+          cp -r benchmarks/results dist/benchmarks/
+          mkdir -p dist/crates/qore_neural
+          cp -r crates/qore_neural/cuda dist/crates/qore_neural/
+          cd dist
+          python ../tools/lsp_smoke.py "./qore$ext"
+          python benchmarks/coding_trial.py --qore "./qore$ext" --submissions ../benchmarks/trial_reference --participant ci-reference --seed 73019 --output coding-trial.json
+          ./qore$ext lock examples/package-demo
+          ./qore$ext check examples/package-demo
+          test "$(./qore$ext run examples/package-demo | tr -d '\r')" = "$(printf '42\n6')"
+          rm -rf examples/package-demo/build
+          ./qore$ext optimize-report examples/hello.qore > optimizer-report.json
+          python -c 'import json; d=json.load(open("optimizer-report.json")); assert d["schema"]==1 and d["total_slots"]==d["promoted_slots"]+d["stack_slots"]'
+          test "$(./qore$ext run examples/hello.qore | tr -d '\r')" = "Hello from Qore!"
+          ./qore$ext run examples/generics.qore
+          ./qore$ext run examples/heap.qore
+          ./qore$ext run examples/heap_transfer.qore
+          ./qore$ext run examples/generic_types.qore
+          ./qore$ext run examples/video/tour.qore
+          ./qore$ext test examples/video/tour.qore
+          diff <(./qore$ext run examples/video/mandelbrot.qore) <(./qore$ext run --release examples/video/mandelbrot.qore)
+          ./qore$ext fix examples/video/mistakes.qore
+          ./qore$ext run examples/video/mistakes.qore
+          ./qore$ext impact examples/tour.qore --symbol Point > type-impact.json
+          python -c 'import json; d=json.load(open("type-impact.json")); assert d["schema"]==2 and "main" in d["impact"]["affected"]'
+          ./qore$ext context examples/tour.qore --symbol digit --budget-bytes 1024 > context.json
+          ./qore$ext profile examples/hello.qore --iterations 1 > profile.json
+          ./qore$ext verify examples/hello.qore
+          ./qore$ext prove examples/properties.qore --symbol parity --min -128 --max 127 > proof.json
+          ./qore$ext prove examples/properties.qore --symbol triangular --min 0 --max 32 > proof-triangular.json
+          ./qore$ext prove examples/properties.qore --symbol xor_identity --all-bits > proof-all-bits.json
+          ./qore$ext prove examples/properties.qore --symbol checked_increment --symbolic > proof-symbolic.json
+          python -c 'import json; d=json.load(open("proof-symbolic.json")); assert d["status"]=="proved" and d["input_space_exponent"]==64'
+          ./qore$ext prove examples/properties.qore --symbol increment_contract --symbolic --assume safe_increment_input > proof-contract.json
+          python -c 'import json; d=json.load(open("proof-contract.json")); assert d["status"]=="proved" and d["assumption_nonempty"]'
+          printf '%s\n' '{"id":1,"op":"check"}' '{"id":2,"op":"verify"}' | ./qore$ext session examples/hello.qore > session.jsonl
+          ./qore-ai$ext train examples/neural-toy.json neural-smoke.json 200 > neural-training.json
+          ./qore-ai$ext infer neural-smoke.json 0,1,2 3 > neural-inference.json
+          ./qore-ai$ext bench neural-smoke.json 0,1,2,3,0 > neural-benchmark.json
+          rm neural-smoke.json
+          ./qore-ai$ext bench-attention 4096 3 2 > attention-4096.json
+          ./qore-ai$ext bench-attention 16384 3 4 > attention-16384.json
+          ./qore-ai$ext bench-q8 16384 3 4 > attention-q8-16384.json
+          cd ..
+          cp tools/package_manifest.py dist/
+          python tools/package_manifest.py create dist
+          python tools/package_manifest.py verify dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qore-${{ runner.os }}-${{ runner.arch }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2

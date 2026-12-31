@@ -1,0 +1,56 @@
+enum Option[T] { Some(T), None }
+enum Result[T, E] { Ok(T), Err(E) }
+struct Pair[T, U] { a: T, b: U }
+struct Stack[T] { items: [T; 4], size: int }
+
+impl Option[T] {
+    fn unwrap_or(self, other: T) -> T {
+        match self { Option::Some(x) => x, Option::None => other }
+    }
+    fn is_some(&self) -> bool {
+        match clone(self) { Option::Some(_) => true, Option::None => false }
+    }
+}
+
+fn id[T](x: T) -> T { x }
+fn twice[T](x: T) -> Pair[T, T] { Pair { a: clone(x), b: id(x) } }
+fn count[T](list: &vec[T]) -> int { list.len() }
+fn first[T](list: &vec[T]) -> Option[T] {
+    if list.is_empty() { Option::None } else { Option::Some(clone(list[0])) }
+}
+fn halve(n: int) -> Result[int, str] {
+    if n % 2 == 0 { Result::Ok(n / 2) } else { Result::Err("odd") }
+}
+fn quarter(n: int) -> Result[int, str] {
+    let half = halve(n)?
+    halve(half)
+}
+fn swap[A, B](p: Pair[A, B]) -> Pair[B, A] { Pair { a: clone(p.b), b: clone(p.a) } }
+fn repeat[T](x: T, n: int) -> vec[T] {
+    var out: vec[T] = []
+    for i in 0..n { out.push(clone(x)) }
+    out
+}
+
+mod tools {
+    pub struct Tag[T] { value: T }
+    pub fn tag[T](x: T) -> Tag[T] { wrap(x) }
+    fn wrap[T](x: T) -> Tag[T] { Tag { value: x } }
+}
+
+fn main() {
+    print(id(1) + id::[int](2))
+    print(twice(twice("x")))
+    let numbers: vec[int] = [7, 8]
+    print("{count(&numbers)} {first(&numbers)} {first(&numbers).unwrap_or(0)}")
+    let none: vec[str] = []
+    print("{first(&none)} {first(&none).is_some()}")
+    print("{quarter(8)} {quarter(6)} {quarter(3)}")
+    print(swap(swap(Pair { a: 1, b: "b" })))
+    print(tools::tag(tools::tag(2.5)))
+    print(repeat(Pair { a: 1, b: true }, 2))
+    let maybe: Option[float] = Option::None
+    print(maybe.unwrap_or(1.5))
+    let picked = if numbers.len() > 1 { Option::Some(numbers[1]) } else { Option::None }
+    print(picked)
+}

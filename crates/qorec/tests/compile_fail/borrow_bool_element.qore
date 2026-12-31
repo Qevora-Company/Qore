@@ -1,0 +1,4 @@
+// expect: E0260
+fn flip(b: &mut bool) { b = !b }
+fn main() { var v: vec[bool] = [true]
+ flip(&mut v[0]) }

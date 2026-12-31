@@ -1,0 +1,3 @@
+// expect: E0301
+fn bad(v: &vec[int]) -> vec[int] { v }
+fn main() {}

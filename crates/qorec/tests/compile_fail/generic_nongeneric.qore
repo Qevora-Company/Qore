@@ -1,0 +1,2 @@
+// expect: E0250
+fn main() { print::[int](1) }

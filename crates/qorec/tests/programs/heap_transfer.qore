@@ -1,0 +1,73 @@
+// Ownership crosses calls, result branches, and early-exit argument staging.
+enum Outcome { Ok(int), Err(int) }
+fn bad() -> Outcome { Outcome::Err(9) }
+fn make(n: int) -> vec[int] {
+    var v: vec[int] = vec_new()
+    vec_push(v, n)
+    v
+}
+fn identity[T](v: T) -> T { v }
+fn consume(v: vec[int], n: int) -> int {
+    assert(len(v) == 1)
+    vec_get(v, 0) + n
+}
+fn relay(v: vec[int]) -> vec[int] {
+    return v
+}
+fn branch(left: bool) -> text {
+    if left { text_new("left") } else { text_new("right") }
+}
+fn select(n: int) -> text {
+    match n {
+        0 => text_new("zero")
+        _ => text_new("other")
+    }
+}
+fn early_arg() -> Outcome {
+    let v = make(22)
+    let n = consume(v, bad()?)
+    Outcome::Ok(n)
+}
+fn return_arg() -> int {
+    let v = make(7)
+    consume(v, { return 18; 1 })
+}
+fn use_clone(t: &text) -> text { clone(t) }
+fn main() {
+    assert(heap_bytes() == 0)
+    assert(consume(make(42), 1) == 43)
+    assert(heap_bytes() == 0)
+    for i in 0..2000 {
+        let x = identity::[vec[int]](relay(make(i)))
+        assert(consume(x, 1) == i + 1)
+        make(i)
+        let t = branch(i % 2 == 0)
+        let t2 = use_clone(&t)
+        assert(len(t2) >= 4)
+        let m = select(i)
+        assert(len(m) >= 4)
+    }
+    assert(heap_bytes() == 0)
+    match early_arg() {
+        Outcome::Ok(_) => panic("expected error")
+        Outcome::Err(n) => assert(n == 9)
+    }
+    assert(heap_bytes() == 0)
+    assert(return_arg() == 18)
+    assert(heap_bytes() == 0)
+    loop {
+        consume(make(1), { break; 0 })
+    }
+    assert(heap_bytes() == 0)
+    for i in 0..100 {
+        consume(make(i), { continue; 0 })
+    }
+    assert(heap_bytes() == 0)
+    {
+        var t = text_new("before")
+        t = { let inner = text_new("after"); inner }
+        assert(text_eq(t, "after"))
+    }
+    assert(heap_bytes() == 0)
+    print("heap ownership transfers verified")
+}

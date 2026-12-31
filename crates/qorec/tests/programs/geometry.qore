@@ -1,0 +1,5 @@
+pub mod shapes
+
+pub struct Rect { w: int, h: int }
+
+pub fn area(r: &Rect) -> int { r.w * r.h }

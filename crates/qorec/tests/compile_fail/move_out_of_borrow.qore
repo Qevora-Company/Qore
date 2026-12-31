@@ -1,0 +1,5 @@
+// expect: E0301
+struct P { x: int }
+fn take(p: P) {}
+fn f(p: &P) { take(p) }
+fn main() {}

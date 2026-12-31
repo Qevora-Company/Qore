@@ -1,0 +1,114 @@
+struct Big { data: [int; 20], tag: str }
+struct Unit {}
+enum Msg { Text(str, int), Data(Big), Nothing }
+enum Res { Ok(float), Err(int) }
+
+fn change(b: Big) -> Big {
+    var copy = b
+    copy.data[19] = 7
+    copy
+}
+
+fn loud(v: bool, label: str) -> bool {
+    print(label)
+    v
+}
+
+fn half(x: int) -> Res {
+    if x % 2 == 0 { Res::Ok(float(x) / 2.0) } else { Res::Err(x) }
+}
+
+fn quarter(x: int) -> Res {
+    let h = half(x)?
+    let q = half(int(h))?
+    Res::Ok(q)
+}
+
+fn show(r: Res) {
+    match r {
+        Res::Ok(v) => print(v)
+        Res::Err(e) => print(e)
+    }
+}
+
+fn touch(a: &mut [int; 3], i: int) { a[i] += 10 }
+
+fn forward(a: &mut [int; 3]) { touch(a, 2) }
+
+fn first(a: [int; 3]) -> int { a[0] }
+
+fn count(n: int) -> int {
+    var i = 0
+    loop {
+        if i >= n { break }
+        i += 1
+    }
+    i
+}
+
+fn main() -> int {
+    var big = Big { data: [1; 20], tag: "original" }
+    let other = change(clone(big))
+    print(big.data[19])
+    print(other.data[19])
+    print(other.tag)
+
+    let m = Msg::Data(clone(big))
+    big.data[0] = 100
+    match m {
+        Msg::Data(d) => print(d.data[0])
+        _ => print("wrong")
+    }
+    let t = Msg::Text("hi", 3)
+    match t {
+        Msg::Text(s, n) => {
+            print(s)
+            print(n)
+        }
+        _ => {}
+    }
+
+    // Short-circuit evaluation.
+    let a = loud(false, "left") && loud(true, "not printed")
+    let b = loud(true, "left") || loud(true, "not printed")
+    print(a)
+    print(b)
+
+    show(quarter(8))
+    show(quarter(6))
+    show(quarter(7))
+
+    var xs = [1, 2, 3]
+    forward(&mut xs)
+    print(xs[2])
+    print(first(clone(xs)))
+    xs = [xs[2], xs[1], xs[0]]
+    print(xs[0] * 100 + xs[2])
+
+    let u = Unit {}
+    let _ = u
+
+    print(9223372036854775807)
+    print(-9223372036854775808)
+    for i in 9223372036854775806..=9223372036854775807 { print(i) }
+    for i in 5..5 { print(i) }
+    print(1.0 / 0.0)
+    let zero = 0.0
+    let nan = zero / zero
+    print(nan == nan)
+    print(nan != nan)
+    print(100000000000000000000.0)
+    print(count(5))
+
+    var total = 0
+    for i in 0..4 {
+        for j in 0..4 {
+            if j > i { continue }
+            if i == 3 { break }
+            total += 1
+        }
+    }
+    print(total)
+    print("tab:\tend \"quoted\" é")
+    3
+}

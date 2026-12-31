@@ -1,0 +1,18 @@
+[package]
+name = "qorec"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+qore_diag.workspace = true
+qore_syntax.workspace = true
+qore_sema.workspace = true
+qore_ir.workspace = true
+qore_codegen.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

@@ -1,0 +1,61 @@
+struct User { name: str, age: int, score: float }
+struct Nothing { }
+struct Team { lead: User, sizes: [int; 3], state: State }
+enum State { Ready, Busy(int, str), Nested(State2) }
+enum State2 { On, Off }
+struct Box[T] { value: T }
+
+fn greet(name: &text) -> text { "Hello, {name}!" }
+fn label(n: int) -> text { if n > 1 { "many ({n})" } else { "one" } }
+
+fn count(calls: &mut int) -> int {
+    calls += 1
+    write("<{calls}>")
+    calls
+}
+
+fn work() {
+    let name = "Ada"
+    let user = User { name: name, age: 36, score: 9.75 }
+    print("{name} is {user.age} and scored {user.score:.1}")
+    print(user)
+    print(Nothing { })
+    print(Team { lead: clone(user), sizes: [1, 2, 3], state: State::Busy(4, "x") })
+    print("{State::Ready} {State::Nested(State2::Off)}")
+    print("{{braces}} {1 + 2} {true} {-0.5} {"in {name}"}")
+    print("{Box { value: [1.5] }}")
+    write("no newline")
+    print("")
+
+    let who: text = "Grace"
+    print(greet(&who))
+    print("{label(1)}, {label(3)}")
+    var log = "start"
+        .to_text()
+    log.append(" {user.age}")
+    log.append(" end")
+    log.append(who)
+    text_append(log, "!")
+    print("{log} ({log.len()})")
+    log.append(log)
+    print(log.len())
+
+    // Values are computed in order, before anything is written.
+    var calls = 0
+    print("{count(&mut calls)} {count(&mut calls)}")
+
+    print("{who == "Grace"} {greet(&who) == "Hello, Grace!"} {"x" != who} {who == who.clone()}")
+    print("{1.0 / 3.0:.4} {2.5:.0} {1e300 * 1e10:.2}")
+    let list: vec[str] = ["a", "b"]
+    print("{list} {[[1], [2]]}")
+    let empty: vec[int] = []
+    print(empty)
+    print("{30.0} {0.1} {123456.789} {0.00001} {1e15}")
+    print(who.to_text() == who)
+    print(user.to_text().len())
+}
+
+fn main() {
+    work()
+    print(heap_bytes())
+}

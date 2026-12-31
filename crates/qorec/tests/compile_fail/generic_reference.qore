@@ -1,0 +1,6 @@
+// expect: E0250
+fn id[T](x: T) -> T { x }
+fn main() {
+    let n = 1
+    id::[&int](&n)
+}

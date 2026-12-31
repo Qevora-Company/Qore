@@ -1,0 +1,6 @@
+// expect: E0303
+struct P { xs: [int; 2] }
+fn grow(v: &mut vec[P]) -> int { v.push(P { xs: [1, 2] })
+ 0 }
+fn main() { var v: vec[P] = [P { xs: [1, 2] }]
+ print(v[0].xs[grow(&mut v)]) }

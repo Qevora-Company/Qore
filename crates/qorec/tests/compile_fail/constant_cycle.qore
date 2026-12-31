@@ -1,0 +1,4 @@
+// expect: E0206
+const A: int = B
+const B: int = A
+fn main() {}

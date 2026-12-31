@@ -1,0 +1,5 @@
+// expect: heap object capacity limit exceeded
+fn main() {
+    var v: vec[int] = vec_new()
+    heap_reserve(v, 9223372036854775807)
+}

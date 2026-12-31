@@ -1,0 +1,3 @@
+// expect: E0210
+fn main() { let n = 1
+ let s: str = "{n}" }

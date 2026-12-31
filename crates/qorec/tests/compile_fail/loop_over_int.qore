@@ -1,0 +1,2 @@
+// expect: E0225
+fn main() { for i in 3 { print(i) } }

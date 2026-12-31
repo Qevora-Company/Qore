@@ -1,0 +1,29 @@
+// Loop-carried variables, control-flow joins, floats, and a borrowed local.
+fn bump(x: &mut int) { x += 10 }
+fn count(n: int) -> int {
+    var sum = 0
+    var i = 0
+    while i < n {
+        i += 1
+        if i % 2 == 0 { sum += i * 2 } else { sum += i }
+    }
+    sum
+}
+fn main() {
+    print(count(10))
+    var f = 0.5
+    for i in 0..4 {
+        f = f * 2.0 + float(i)
+    }
+    print(int(f))
+    var a = 3
+    bump(&mut a)
+    print(a)
+    var z = 0
+    for i in 0..10 {
+        if i == 2 { continue }
+        if i == 5 { break }
+        z += i
+    }
+    print(z)
+}

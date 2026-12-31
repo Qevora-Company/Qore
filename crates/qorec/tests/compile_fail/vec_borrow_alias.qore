@@ -1,0 +1,6 @@
+// expect: E0303
+fn alias(a: &mut vec[int], b: &vec[int]) {}
+fn main() {
+    var v: vec[int] = vec_new()
+    alias(&mut v, &v)
+}

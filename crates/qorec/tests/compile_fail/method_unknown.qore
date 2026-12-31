@@ -1,0 +1,4 @@
+// expect: E0234
+struct P { x: int }
+impl P { fn size(&self) -> int { self.x } }
+fn main() { print(P { x: 1 }.sise()) }

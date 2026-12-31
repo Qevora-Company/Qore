@@ -1,0 +1,94 @@
+// A JSON API for notes, with realtime updates over WebSocket.
+//
+//   qore run .              start it (add --release for full speed)
+//   curl localhost:8080/notes
+//   curl localhost:8080/notes -d '{"text": "Buy milk"}'
+//
+// Every WebSocket open at ws://localhost:8080/live hears about changes.
+
+fn main() {
+    db::open("notes.db")
+    web::listen(env::get("PORT", "8080").to_int(8080))
+    print("API running on http://localhost:{web::port()}")
+    while web::next() {
+        handle()
+    }
+}
+
+// One request, or one thing that happened on a WebSocket. A request that
+// nothing here answers gets "404 Not Found".
+fn handle() {
+    if web::get("/") {
+        web::json(json { name: "notes", notes: db::get("count").to_int(0) })
+    } else if web::get("/notes") {
+        web::json(all_notes())
+    } else if web::post("/notes") {
+        create()
+    } else if web::get("/notes/:id") {
+        let key = "note {web::param("id")}"
+        if db::has(key) {
+            web::json(db::get(key))
+        } else {
+            fail(404, "there is no such note")
+        }
+    } else if web::delete("/notes/:id") {
+        let id = web::param("id")
+        if db::remove("note {id}") {
+            db::set("count", "{db::get("count").to_int(0) - 1}")
+            web::broadcast("/live", json { event: "deleted", id: id.to_int(0) })
+            web::status(204)
+            web::text("")
+        } else {
+            fail(404, "there is no such note")
+        }
+    } else if web::opened("/live") {
+        web::reply(json { event: "hello", listeners: web::clients("/live") + 1 })
+    } else if web::message("/live") {
+        // Whatever one client says, everyone hears.
+        web::broadcast("/live", json { event: "message", text: web::body() })
+    }
+}
+
+fn create() {
+    let words = web::body().json_get("text")
+    if !valid(&words) {
+        fail(400, "send a \"text\" of 1 to 1000 bytes")
+        return
+    }
+    let id = db::get("last").to_int(0) + 1
+    let note = json { id: id, text: words, created: time::format(time::now()) }
+    db::set("last", "{id}")
+    db::set("count", "{db::get("count").to_int(0) + 1}")
+    db::set("note {id}", note)
+    web::broadcast("/live", json { event: "created", note: json::raw(note) })
+    web::status(201)
+    web::json(note)
+}
+
+fn all_notes() -> text {
+    var list = "[".to_text()
+    for i in 0..db::len() {
+        let key = db::key(i)
+        if key.starts_with("note ") {
+            if list.len() > 1 { list.append(",") }
+            list.append(db::get(key))
+        }
+    }
+    list.append("]")
+    list
+}
+
+fn valid(words: &text) -> bool {
+    let n = words.trim().len()
+    n > 0 && n <= 1000
+}
+
+fn fail(status: int, message: str) {
+    web::status(status)
+    web::json(json { error: message })
+}
+
+test "notes need some text" {
+    assert(valid(&"Buy milk".to_text()))
+    assert(!valid(&"  ".to_text()))
+}

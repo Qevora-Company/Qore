@@ -1,0 +1,5 @@
+// expect: pop from empty vector
+fn main() {
+    var v: vec[int] = vec_new()
+    print(vec_pop(v))
+}

@@ -1,0 +1,5 @@
+// expect: E0202
+struct P { x: int }
+impl P { fn f(&self) { } }
+impl P { fn f(&self) { } }
+fn main() { }

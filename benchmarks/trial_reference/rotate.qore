@@ -1,0 +1,6 @@
+pub fn rotate(xs: &mut [int; 5], k: int) {
+    let shift = k % 5
+    var tmp = [0; 5]
+    for i in 0..5 { tmp[i] = xs[(i + shift) % 5] }
+    for i in 0..5 { xs[i] = tmp[i] }
+}
