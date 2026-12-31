@@ -16,6 +16,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <shellapi.h>
 #include <io.h>
 #ifndef S_IFMT
 #define S_IFMT _S_IFMT
@@ -1119,7 +1120,9 @@ void qore_db_open(STR(path), AT) {
     char *p = path_string(name, at);
     buf old = {0};
     file_info info;
-    if (find_file(p, &info) && !read_file(p, &old)) fail_about("cannot read", name, NULL, at);
+    bool known = find_file(p, &info);
+    (void)known;
+    if (known && !read_file(p, &old)) fail_about("cannot read", name, NULL, at);
     view header = LIT("qore-db 1\n"), s = {old.p ? old.p : "", old.n};
     if (s.n >= header.n && memcmp(s.p, header.p, header.n) == 0) {
         s.p += header.n, s.n -= header.n;
@@ -1150,6 +1153,10 @@ void qore_db_open(STR(path), AT) {
         strcat(strcpy(next, p), ".new");
         FILE *f = open_file(next, "wb");
         if (!f) fail_about("cannot write", name, strerror(errno), at);
+#ifndef _WIN32
+        /* A new store may hold secrets: only its owner can read it. */
+        fchmod(fileno(f), known ? info.st_mode & 0777 : 0600);
+#endif
         fwrite(header.p, 1, header.n, f);
         for (size_t i = 0; i < db.used; i++) {
             db_entry *e = &db.entries[i];
@@ -1157,9 +1164,6 @@ void qore_db_open(STR(path), AT) {
         }
         bool fine = !ferror(f);
         fine = fclose(f) == 0 && fine;
-#ifdef _WIN32
-        if (fine) remove(p);
-#endif
         if (!fine || !move_file(next, p)) fail_about("cannot write", name, strerror(errno), at);
         free(next);
     }

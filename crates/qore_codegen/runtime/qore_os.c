@@ -615,6 +615,31 @@ void qore_process_stop(int64_t id, AT) {
     os_unlock();
 }
 
+int64_t qore_process_open(STR(what), AT) {
+    char *name = path_string(VIEW(what), at);
+#ifdef _WIN32
+    wchar_t *w = wide(name);
+    bool fine = (INT_PTR)ShellExecuteW(NULL, L"open", w, NULL, NULL, SW_SHOWNORMAL) > 32;
+    free(w);
+#else
+    /* Not an option, whatever it looks like. */
+    bool fine = name[0] != '-';
+    if (fine) {
+#ifdef __APPLE__
+        char *args[] = {"open", name, NULL};
+#else
+        char *args[] = {"xdg-open", name, NULL};
+#endif
+        buf output = {0};
+        int64_t status = -1;
+        fine = run_program("", args, LIT(""), &output, &status) && status == 0;
+        free(output.p);
+    }
+#endif
+    free(name);
+    return fine;
+}
+
 /* ----- HTTP ----- */
 
 QORE_LOCAL int64_t http_status;
@@ -801,6 +826,23 @@ static char **wide_arguments(int *count) {
     return arg_values;
 }
 #endif
+
+void qore_env_set(STR(name), STR(value), AT) {
+    view n = VIEW(name), v = VIEW(value);
+    if (!n.n || memchr(n.p, 0, n.n) || memchr(n.p, '=', n.n) || (v.n && memchr(v.p, 0, v.n))) fail_with("invalid environment variable", at);
+    char *a = c_string(n), *b = c_string(v);
+#ifdef _WIN32
+    wchar_t *x = wide(a), *y = wide(b);
+    _wputenv_s(x, y);
+    SetEnvironmentVariableW(x, y);
+    free(x);
+    free(y);
+#else
+    setenv(a, b, 1);
+#endif
+    free(a);
+    free(b);
+}
 
 int64_t qore_env_args(AT) {
     (void)at;

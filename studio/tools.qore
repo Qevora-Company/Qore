@@ -1,0 +1,153 @@
+// Where things are, and the `qore` command.
+
+// With `/`, and without one at the end.
+pub fn plain(path: text) -> text {
+    var out = path.trim()
+    if env::os() == "windows" { out = out.replace("\\", "/") }
+    while out.len() > 1 && out.ends_with("/") && !out.ends_with(":/") { out = out.slice(0, out.len() - 1) }
+    out
+}
+
+fn person() -> text {
+    plain(env::get("USERPROFILE", env::get("HOME", "/tmp")))
+}
+
+// Settings and plugins.
+pub fn home() -> text {
+    let chosen = env::get("QORE_STUDIO_HOME", "")
+    if !chosen.is_empty() { return plain(chosen) }
+    let os = env::os()
+    if os == "windows" { return "{plain(env::get("APPDATA", person()))}/Qore Studio" }
+    if os == "macos" { return "{person()}/Library/Application Support/Qore Studio" }
+    "{env::get("XDG_CONFIG_HOME", "{person()}/.config")}/qore-studio"
+}
+
+// Where new projects go unless the person chooses another folder.
+pub fn projects() -> text {
+    let documents = "{person()}/Documents"
+    if file::is_folder(documents) { "{documents}/Qore" } else { "{person()}/Qore" }
+}
+
+// The folder with this program, which the setup fills.
+fn beside() -> text {
+    let path = env::program()
+    path.slice(0, path.len() - path.part("/", path.parts("/") - 1).len() - 1)
+}
+
+// The files of the window.
+pub fn assets() -> text {
+    let installed = "{beside()}/studio/public"
+    if file::is_folder(installed) { installed } else { "{env::folder()}/public" }
+}
+
+fn own(path: str, otherwise: str) -> text {
+    let found = "{beside()}/{path}"
+    if file::exists(found) { found } else { otherwise.to_text() }
+}
+
+pub fn qore() -> text {
+    let chosen = env::get("QORE", "")
+    if !chosen.is_empty() { return chosen }
+    if env::os() == "windows" { own("qore.exe", "qore.exe") } else { own("qore", "qore") }
+}
+
+pub fn git() -> text {
+    if env::os() == "windows" { own("git/cmd/git.exe", "git.exe") } else { "git".to_text() }
+}
+
+pub fn version() -> text {
+    let out = process::run("", qore(), "--version", "").trim()
+    if process::result() == 0 { out.replace("qore ", "") } else { text_new("") }
+}
+
+// "website", "api", "program" or "folder", from what is inside.
+pub fn kind(path: &text) -> text {
+    if !file::exists("{path}/qore.json") { return "folder".to_text() }
+    let main = if file::exists("{path}/main.qore") { file::read("{path}/main.qore") } else { text_new("") }
+    if main.contains("web::html(") || main.contains("web::files(") { return "website".to_text() }
+    if main.contains("web::listen(") { return "api".to_text() }
+    "program".to_text()
+}
+
+// A window without the bars of a browser. The number of its program, or 0 if
+// the page opened in the usual browser instead.
+pub fn open_window(address: text, home: text) -> int {
+    let os = env::os()
+    var places = text_new("")
+    if os == "windows" {
+        for name in ["ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"] {
+            let base = plain(env::get(name, "C:/Program Files"))
+            places.append("{base}/Microsoft/Edge/Application/msedge.exe\n{base}/Google/Chrome/Application/chrome.exe\n")
+        }
+    } else if os == "macos" {
+        places.append("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome\n/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge\n")
+    } else {
+        for name in ["google-chrome", "chromium", "chromium-browser", "microsoft-edge", "brave-browser"] { places.append("/usr/bin/{name}\n") }
+    }
+    for i in 0..places.parts("\n") {
+        let browser = places.part("\n", i)
+        if !browser.is_empty() && file::exists(browser) {
+            let options = "--no-first-run\n--no-default-browser-check\n--disable-background-mode\n--window-size=1440,900"
+            let id = process::start("", browser, "--app={address}\n--user-data-dir={home}/window\n{options}")
+            if id > 0 { return id }
+        }
+    }
+    if !process::open(address) { print("Open {address} in a browser.") }
+    0
+}
+
+// Diagnostics of the program that `file` belongs to, as a JSON list.
+pub fn check(root: &text, name: text) -> text {
+    let out = process::run(root, qore(), "check\n{entry(root, &name)}\n--message-format\njson", "")
+    var list = text_new("[")
+    var other = text_new("")
+    for i in 0..out.parts("\n") {
+        let line = out.part("\n", i).trim()
+        if line.starts_with("{{") && line.is_json() {
+            if list.len() > 1 { list.append(",") }
+            list.append(line)
+        } else if !line.is_empty() {
+            other.append(line)
+            other.append("\n")
+        }
+    }
+    list.append("]")
+    json { errors: json::raw(list), other: other, status: process::result() }
+}
+
+// A project starts at its main file. Other folders are loose files.
+fn entry(root: &text, name: &text) -> text {
+    let manifest = "{root}/qore.json"
+    if file::exists(manifest) {
+        let main = file::read(manifest).json_get("entry")
+        if !main.is_empty() { return main }
+    }
+    clone(name)
+}
+
+pub fn fix(root: &text, name: text, guess: bool) -> text {
+    let more = if guess { "\n--guess" } else { "" }
+    let out = process::run(root, qore(), "fix\n{entry(root, &name)}{more}", "")
+    json { status: process::result(), output: out }
+}
+
+// Run, test or build. The window hears what it prints.
+pub fn start(root: &text, body: &text) -> int {
+    let mode = body.json_get("mode")
+    if mode == "command" {
+        let command = body.json_get("command")
+        if env::os() == "windows" { return process::start(root, "cmd.exe", "/d\n/c\n{command}") }
+        return process::start(root, "sh", "-c\n{command}")
+    }
+    env::set("PORT", body.json_get("port"))
+    let target = if file::exists("{root}/qore.json") { ".".to_text() } else { body.json_get("file") }
+    if mode == "release" { return process::start(root, qore(), "run\n{target}\n--release") }
+    if mode == "build" { return process::start(root, qore(), "build\n{target}\n--release") }
+    if mode == "test" { return process::start(root, qore(), "test\n{target}") }
+    process::start(root, qore(), "run\n{target}")
+}
+
+// A small page for the usual browser.
+pub fn note(title: str, words: str) -> text {
+    file::read("{assets()}/note.html").replace("[title]", title.html()).replace("[words]", words.html())
+}

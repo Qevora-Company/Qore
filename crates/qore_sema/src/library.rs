@@ -193,6 +193,7 @@ const TABLE: &[(&str, &str)] = &[
     ("process::running(id: int) -> bool", "Whether it still runs."),
     ("process::status(id: int) -> int", "Wait until it ends. Its exit status, or -1 if it was stopped."),
     ("process::stop(id: int)", "Stop it, and what it started."),
+    ("process::open(what: str) -> bool", "Show a web page, file or folder in the program that the person uses for it."),
     ("http::get(url: str) -> text", "Fetch a page or file with `http` or `https`. Uses the `curl` that Windows, macOS and most Linux systems have."),
     ("http::post(url: str, body: str) -> text", "Send a body, such as JSON, and wait for the answer."),
     ("http::send(method: str, url: str, headers: str, body: str) -> text", "Any request. Each line of `headers` is one, as in `Accept: text/html`."),
@@ -200,6 +201,7 @@ const TABLE: &[(&str, &str)] = &[
     ("http::error() -> text", "Why there was no answer. Empty if there was one."),
     // The rest of the world.
     ("env::get(name: str, otherwise: str) -> text", "An environment variable, or `otherwise`."),
+    ("env::set(name: str, value: str)", "Change an environment variable for this program and those it starts."),
     ("env::args() -> int", "How many arguments the program was started with."),
     ("env::arg(index: int) -> text", "One of them, counted from 0. Empty if there is none."),
     ("env::program() -> text", "Where this program is, as a full path with `/`."),

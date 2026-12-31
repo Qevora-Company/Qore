@@ -314,6 +314,14 @@ fn find_cc(candidates: &[&str]) -> Result<std::ffi::OsString, Error> {
     if let Some(cc) = std::env::var_os("QORE_CC") {
         return Ok(cc);
     }
+    // The Windows setup puts a compiler next to `qore`.
+    let bundled = std::env::current_exe().ok().and_then(|exe| {
+        let clang = exe.parent()?.join("cc").join("bin").join(if cfg!(windows) { "clang.exe" } else { "clang" });
+        clang.is_file().then(|| clang.into_os_string())
+    });
+    if let Some(cc) = bundled {
+        return Ok(cc);
+    }
     candidates
         .iter()
         .find(|c| Command::new(c).arg("--version").output().is_ok_and(|o| o.status.success()))
@@ -374,23 +382,67 @@ pub fn write_object(root: &Path, output: &Path) -> Result<(), Error> {
     publish(&staged, output)
 }
 
+/// How a program for Windows looks to the person who starts it. Other systems
+/// have nothing like it, and ignore it.
+#[derive(Debug, Clone, Default)]
+pub struct Look {
+    /// No console window. The program makes its own, or shows a web page.
+    pub window: bool,
+    /// An `.ico` file.
+    pub icon: Option<PathBuf>,
+}
+
+impl Look {
+    /// What to add to the command that links.
+    fn arguments(&self, cc: &std::ffi::OsStr, temp: &TempDir) -> Result<Vec<std::ffi::OsString>, Error> {
+        let mut out = Vec::new();
+        if !cfg!(windows) {
+            return Ok(out);
+        }
+        let ask = |argument: &str| Command::new(cc).arg(argument).output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+        let microsoft = ask("-dumpmachine").is_ok_and(|target| target.contains("msvc"));
+        if self.window {
+            out.extend(if microsoft { vec!["-Wl,/SUBSYSTEM:WINDOWS,/ENTRY:mainCRTStartup".into()] } else { vec!["-mwindows".into()] });
+        }
+        if let Some(icon) = &self.icon {
+            let icon = icon.canonicalize().map_err(|e| Error::Other(format!("cannot open icon `{}`: {e}", icon.display())))?;
+            std::fs::copy(&icon, temp.path().join("icon.ico")).map_err(|e| Error::Other(e.to_string()))?;
+            std::fs::write(temp.path().join("icon.rc"), "1 ICON \"icon.ico\"\n").map_err(|e| Error::Other(e.to_string()))?;
+            // `windres` comes with GCC and with the Clang that the setup installs.
+            let beside = Path::new(cc).with_file_name("windres.exe");
+            let windres = if beside.is_file() { beside.into_os_string() } else { "windres".into() };
+            let made = Command::new(windres).current_dir(temp.path()).args(["icon.rc", "-O", "coff", "-o", "icon.o"]).output();
+            match made {
+                Ok(o) if o.status.success() => out.push(temp.path().join("icon.o").into_os_string()),
+                Ok(o) => return Err(Error::Other(format!("cannot add the icon:\n{}", String::from_utf8_lossy(&o.stderr)))),
+                Err(e) => return Err(Error::Other(format!("cannot run `windres` to add the icon: {e}"))),
+            }
+        }
+        Ok(out)
+    }
+}
+
 /// Compile `root` to a native executable at `output`.
 pub fn build(root: &Path, output: &Path) -> Result<(), Error> {
     build_with(root, output, Mode::Quick)
 }
 
 pub fn build_with(root: &Path, output: &Path, mode: Mode) -> Result<(), Error> {
+    build_as(root, output, mode, &Look::default())
+}
+
+pub fn build_as(root: &Path, output: &Path, mode: Mode, look: &Look) -> Result<(), Error> {
     let module = module_for_output(root, output)?;
     match mode {
         Mode::Quick => {
             let object = CraneliftBackend.emit_object(&module).map_err(Error::Other)?;
             let temp = output_temp(output)?;
-            publish(&link(&object, &module, &temp)?, output)
+            publish(&link(&object, &module, &temp, look)?, output)
         }
         Mode::Release | Mode::Native => {
             let source = qore_codegen::c::emit(&module).map_err(Error::Other)?;
             let temp = output_temp(output)?;
-            publish(&compile_c(&source, &temp, mode, libraries(&module))?, output)
+            publish(&compile_c(&source, &temp, mode, look, libraries(&module))?, output)
         }
     }
 }
@@ -412,7 +464,7 @@ pub fn library(wanted: Option<&str>) -> String {
 /// System libraries that the program needs besides the C library.
 fn libraries(module: &qore_ir::Module) -> &'static [&'static str] {
     if cfg!(windows) && qore_codegen::uses_library(module) {
-        &["-lws2_32"]
+        &["-lws2_32", "-lshell32"]
     } else if !cfg!(windows) && qore_codegen::uses_tasks(module) {
         &["-pthread"]
     } else {
@@ -429,7 +481,7 @@ fn clang_version(cc: &std::ffi::OsStr) -> Option<u32> {
 }
 
 /// Compile generated C. The executable is inside `temp`.
-fn compile_c(source: &str, temp: &TempDir, mode: Mode, libraries: &[&str]) -> Result<PathBuf, Error> {
+fn compile_c(source: &str, temp: &TempDir, mode: Mode, look: &Look, libraries: &[&str]) -> Result<PathBuf, Error> {
     let path = temp.path().join("program.c");
     let executable = temp.path().join(if cfg!(windows) { "program.exe" } else { "program" });
     std::fs::write(&path, source).map_err(|e| Error::Other(e.to_string()))?;
@@ -457,6 +509,7 @@ fn compile_c(source: &str, temp: &TempDir, mode: Mode, libraries: &[&str]) -> Re
         .arg(&path)
         .arg("-o")
         .arg(&executable)
+        .args(look.arguments(&cc, temp)?)
         .args(libraries)
         .output()
         .map_err(|e| Error::Other(format!("cannot run `{}`: {e}", cc.to_string_lossy())))?;
@@ -467,12 +520,13 @@ fn compile_c(source: &str, temp: &TempDir, mode: Mode, libraries: &[&str]) -> Re
 }
 
 /// Link an object file with the runtime. The executable is inside `temp`.
-fn link(object: &[u8], module: &qore_ir::Module, temp: &TempDir) -> Result<PathBuf, Error> {
+fn link(object: &[u8], module: &qore_ir::Module, temp: &TempDir, look: &Look) -> Result<PathBuf, Error> {
     let object_path = temp.path().join(if cfg!(windows) { "program.obj" } else { "program.o" });
     let executable = temp.path().join(if cfg!(windows) { "program.exe" } else { "program" });
     let io = |e: std::io::Error| Error::Other(e.to_string());
     std::fs::write(&object_path, object).map_err(io)?;
     let cc = linker()?;
+    let look = look.arguments(&cc, temp)?;
     let link = |runtime_path: &Path| {
         Command::new(&cc)
             .arg("-O2")
@@ -480,6 +534,7 @@ fn link(object: &[u8], module: &qore_ir::Module, temp: &TempDir) -> Result<PathB
             .arg(runtime_path)
             .arg("-o")
             .arg(&executable)
+            .args(&look)
             .args(libraries(module))
             .output()
             .map_err(|e| Error::Other(format!("cannot run `{}`: {e}", cc.to_string_lossy())))
