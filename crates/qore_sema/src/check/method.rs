@@ -5,7 +5,8 @@ use crate::library::{self, Kind};
 
 /// Methods of the built-in types, for suggestions.
 const NUMBER: &[&str] = &["abs", "min", "max", "to_text"];
-const VEC: &[&str] = &["push", "pop", "get", "set", "len", "is_empty", "clear", "reserve", "capacity", "clone", "to_text", "to_json"];
+const VEC: &[&str] =
+    &["push", "pop", "get", "set", "len", "is_empty", "clear", "reserve", "capacity", "clone", "map", "filter", "to_text", "to_json"];
 const TEXT: &[&str] = &["append", "len", "is_empty", "clear", "reserve", "capacity", "clone", "to_text", "to_json"];
 
 /// Names that other languages use for Qore's types and functions.
@@ -132,7 +133,7 @@ impl Checker<'_> {
     pub(super) fn vec_repeat(&mut self, elem: &Type, value: &ast::Expr, count: &ast::Expr, span: Span) -> Expr {
         let value = self.value(value, Some(elem));
         self.expect_type(elem, &value.ty, value.span);
-        if self.program.is_move(&value.ty) {
+        if self.program.is_aggregate(&value.ty) || value.ty.is_heap() {
             return self.error("E0223", value.span, "only copyable values can be repeated");
         }
         let count = self.expr(count, Some(&Type::Int));
@@ -247,10 +248,17 @@ impl Checker<'_> {
             Type::Task(_) => &["wait", "done"],
             _ => &["clone", "to_text", "to_json"],
         };
+        if let (Type::Struct(id), None) = (&receiver.ty, builtins.iter().find(|b| **b == name.name)) {
+            let field = self.program.structs[*id].fields.iter().find(|f| f.name == name.name && matches!(f.ty, Type::Fn(..)));
+            if let Some(f) = field.cloned() {
+                let value = Expr { ty: f.ty, span: name.span, kind: ExprKind::Field(Box::new(receiver), f.offset) };
+                return self.call_value(value, &name.name, args, span);
+            }
+        }
         if builtins.contains(&name.name.as_str()) {
             let count = match name.name.as_str() {
                 "set" => 2,
-                "push" | "get" | "reserve" | "append" | "min" | "max" => 1,
+                "push" | "get" | "reserve" | "append" | "min" | "max" | "map" | "filter" => 1,
                 _ => 0,
             };
             if args.len() != count {
@@ -274,6 +282,9 @@ impl Checker<'_> {
         if let Type::Task(result) = &receiver.ty {
             let (b, ty) = if name == "wait" { (Builtin::TaskWait, (**result).clone()) } else { (Builtin::TaskDone, Type::Bool) };
             return Expr { ty, span, kind: ExprKind::Builtin(b, vec![receiver]) };
+        }
+        if matches!(name, "map" | "filter") {
+            return self.each_through(receiver, name == "map", &args[0], span);
         }
         let b = match name {
             "len" => Builtin::Len,

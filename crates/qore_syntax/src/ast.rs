@@ -3,7 +3,7 @@
 use qore_diag::Span;
 use serde::Serialize;
 
-pub const AST_SCHEMA_VERSION: u32 = 6;
+pub const AST_SCHEMA_VERSION: u32 = 7;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Ident {
@@ -112,6 +112,12 @@ pub enum TypeExpr {
         args: Vec<TypeExpr>,
         span: Span,
     },
+    /// `fn(A, &B) -> R`.
+    Fn {
+        params: Vec<TypeExpr>,
+        ret: Option<Box<TypeExpr>>,
+        span: Span,
+    },
 }
 
 impl TypeExpr {
@@ -122,6 +128,7 @@ impl TypeExpr {
             | TypeExpr::Ref { span, .. }
             | TypeExpr::Vec { span, .. }
             | TypeExpr::Task { span, .. }
+            | TypeExpr::Fn { span, .. }
             | TypeExpr::Apply { span, .. } => *span,
         }
     }
@@ -242,6 +249,16 @@ pub enum ExprKind {
     Try(Box<Expr>),
     /// `spawn f(..)`: run the call at the same time as the rest.
     Spawn(Box<Expr>),
+    /// `|a, b: int| a + b`.
+    Closure(Box<Closure>),
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Closure {
+    /// The types may be left out if the place that takes it says them.
+    pub params: Vec<(Ident, Option<TypeExpr>)>,
+    pub ret: Option<TypeExpr>,
+    pub body: Expr,
 }
 
 #[derive(Debug, Clone, Serialize)]

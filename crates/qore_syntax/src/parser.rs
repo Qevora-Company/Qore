@@ -409,6 +409,11 @@ impl Parser {
             let mutable = self.mut_marker();
             let inner = Box::new(self.type_expr()?);
             TypeExpr::Ref { mutable, inner, span: start.to(self.prev_span()) }
+        } else if self.eat("fn") {
+            self.expect("(")?;
+            let params = self.list(")", |p| p.type_expr())?;
+            let ret = if self.eat("->") { Some(Box::new(self.type_expr()?)) } else { None };
+            TypeExpr::Fn { params, ret, span: start.to(self.prev_span()) }
         } else if self.eat("[") {
             self.nested += 1;
             let elem = Box::new(self.type_expr()?);
@@ -783,6 +788,7 @@ impl Parser {
                     }
                 }
             }
+            TokenKind::Punct("|" | "||") => ExprKind::Closure(Box::new(self.closure()?)),
             // `spawn` is contextual: it is only special before a name.
             TokenKind::Ident(word) if word == "spawn" && self.spawns() => {
                 self.bump();
@@ -816,6 +822,30 @@ impl Parser {
             _ => return Err(self.error("expected an expression")),
         };
         Ok(Expr { kind, span: start.to(self.prev_span()) })
+    }
+
+    /// `|a, b: int| a + b`, or `|a| -> int { .. }`.
+    fn closure(&mut self) -> PResult<Closure> {
+        self.enter()?;
+        let mut params = Vec::new();
+        if !self.eat("||") {
+            self.expect("|")?;
+            params = self.list("|", |p| {
+                let name = p.ident()?;
+                let ty = if p.eat(":") { Some(p.type_expr()?) } else { None };
+                Ok((name, ty))
+            })?;
+        }
+        let ret = if self.eat("->") { Some(self.type_expr()?) } else { None };
+        let body = if ret.is_some() {
+            let b = self.block()?;
+            let span = b.span;
+            Expr { kind: ExprKind::Block(b), span }
+        } else {
+            self.expr()?
+        };
+        self.depth -= 1;
+        Ok(Closure { params, ret, body })
     }
 
     fn if_expr(&mut self) -> PResult<Expr> {

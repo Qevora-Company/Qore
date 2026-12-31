@@ -1,7 +1,12 @@
 name: CI
 on:
   push:
+    branches: [main]
   pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -31,7 +36,7 @@ jobs:
           name: formatting-patch
           path: formatting.patch
       - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked
+      - run: cargo test --locked --no-fail-fast
       - run: python -m unittest discover -s benchmarks
       - run: python -m unittest discover -s tools
       - name: Heap runtime sanitizers

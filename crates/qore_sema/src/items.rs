@@ -210,6 +210,7 @@ pub fn layout(structs: &mut [StructDef], enums: &mut [EnumDef], spans: &[(Type, 
             }
             let n = match ty {
                 Type::Int | Type::Float | Type::Bool | Type::Str | Type::Vec(_) | Type::Text | Type::Task(_) => 1,
+                Type::Fn(..) => 1 + CAPTURE_WORDS,
                 Type::Unit | Type::Never | Type::Error => 0,
                 Type::Array(e, n) => self.words(e, depth + 1)?.saturating_mul(*n),
                 Type::Struct(id) => self.named((false, *id), depth)?,

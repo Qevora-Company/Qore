@@ -206,6 +206,10 @@ impl Edges {
                 self.types.insert(self.structs + id);
             }
             Type::Array(elem, _) | Type::Vec(elem) | Type::Task(elem) => self.ty(elem),
+            Type::Fn(f) => {
+                f.params.iter().for_each(|p| self.ty(&p.0));
+                self.ty(&f.ret);
+            }
             _ => {}
         }
     }

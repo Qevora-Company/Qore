@@ -1,0 +1,110 @@
+// Functions as values, and closures that capture copies.
+
+struct Point { x: int, y: int }
+struct Button { label: str, press: fn(int) -> int }
+enum Step { Skip, Do(fn(int) -> int) }
+
+fn double(n: int) -> int { n * 2 }
+fn show(p: &Point) -> text { "{p.x},{p.y}" }
+
+fn twice(f: fn(int) -> int, n: int) -> int { f(f(n)) }
+fn adder(by: int) -> fn(int) -> int { |n| n + by }
+fn change(f: fn(&mut int), n: &mut int) { f(n) }
+
+fn fold[T, A](list: &vec[T], start: A, f: fn(A, T) -> A) -> A {
+    var out = start
+    for x in list { out = f(out, x) }
+    out
+}
+
+fn count_if[T](list: &vec[T], wanted: fn(&T) -> bool) -> int {
+    var n = 0
+    for i in 0..list.len() { if wanted(&list[i]) { n += 1 } }
+    n
+}
+
+// Any list, in any order.
+fn sort[T](list: &mut vec[T], before: fn(&T, &T) -> bool) {
+    for i in 1..list.len() {
+        var j = i
+        while j > 0 && before(&list[j], &list[j - 1]) {
+            let moved = clone(list[j])
+            list[j] = clone(list[j - 1])
+            list[j - 1] = moved
+            j -= 1
+        }
+    }
+}
+
+fn numbers() -> vec[int] { [5, 3, 9, 1, 7] }
+
+fn early() -> int {
+    let f = |n: int| -> int {
+        if n > 3 { return 100 }
+        for i in 0..10 { if i == n { return i * 10 } }
+        0
+    }
+    f(5) + f(2)
+}
+
+fn main() {
+    print(twice(double, 5))
+    print(twice(|n| n * n, 3))
+    let add = adder(10)
+    print(add(1))
+    print(twice(add, 1))
+    print(early())
+
+    // A closure keeps a copy from when it was made.
+    var rate = 3
+    let times = |n: int| n * rate
+    rate = 100
+    print(times(5))
+    let origin = Point { x: 1, y: 2 }
+    let name = "far"
+    let scale = 1.5
+    let far = |p: &Point| p.x > origin.x && name.len() == 3 && float(p.y) > scale
+    print(far(Point { x: 5, y: 9 }))
+    print(origin.x)
+
+    let numbers = numbers()
+    print(numbers.map(|n| n * 2))
+    print(numbers.filter(|n| n > 4))
+    print(numbers.map(|n| Point { x: n, y: rate }).filter(|p| p.x > 5).map(|p| p.x + p.y))
+    print(numbers.map(double).map(|n| float(n) / 4.0))
+    print(fold(&numbers, 0, |sum, n| sum + n))
+    print(fold(&numbers, 1.0, |a, n| a * float(n)))
+    print(count_if(&numbers, |n| n % 3 == 0))
+
+    var points = numbers.map(|n| Point { x: n, y: 10 - n })
+    sort(&mut points, |a, b| a.x < b.x)
+    print(points)
+    sort(&mut points, |a, b| a.y < b.y)
+    print(points.map(|p| p.x))
+    print(show(&points[0]))
+    let written = show
+    print(written(&points[1]))
+
+    let b = Button { label: "ok", press: |n| n + rate }
+    print("{b.label} {b.press(1)}")
+    let steps = [Step::Do(double), Step::Skip, Step::Do(|n| n - 1)]
+    var n = 4
+    for s in steps {
+        n = match clone(s) { Step::Do(f) => f(n), Step::Skip => n }
+    }
+    print(n)
+    let table: vec[fn(int) -> int] = [double, adder(1), |n| 0 - n]
+    for f in table { write("{f(8)} ") }
+    print("")
+
+    var total = 1
+    change(|x| { x += 41 }, &mut total)
+    print(total)
+    let greet = |who: text| -> text { "hello {who}" }
+    print(greet(text_new("you")))
+    let nothing = || print("called")
+    nothing()
+    // A closure in a closure.
+    let outer = |a: int| { let inner = |b: int| a * 10 + b + rate; inner(1) + inner(2) }
+    print(outer(3))
+}

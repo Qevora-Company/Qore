@@ -828,6 +828,12 @@ impl<'a> Builder<'a> {
                         pending.push(addr);
                     }
                 }
+                // Function values are copied, not moved, so the callee gets its own.
+                hir::Arg::Value(v) if matches!(v.ty, Type::Fn(..)) => {
+                    let addr = self.temp(self.program.words(&v.ty));
+                    self.into(v, addr);
+                    out.push(addr);
+                }
                 hir::Arg::Value(v) => {
                     let Some(value) = self.eval(v) else {
                         self.scopes.pop();
