@@ -305,7 +305,7 @@ QORE_INLINE void *piece_new(size_t size) {
 }
 
 QORE_INLINE void piece_free(void *p, size_t size) {
-    if (p && size <= QORE_SMALL && size % 8 == 0 && size && pieces[size / 8].count < QORE_KEEP) {
+    if (p && size <= QORE_SMALL && size % 8 == 0 && size && pieces[size / 8].count + 1 <= QORE_KEEP) {
         memcpy(p, &pieces[size / 8].first, sizeof(void *));
         pieces[size / 8].first = p;
         pieces[size / 8].count++;
