@@ -417,6 +417,14 @@ fn libraries(module: &qore_ir::Module) -> &'static [&'static str] {
     }
 }
 
+/// The main version, if this is clang.
+fn clang_version(cc: &std::ffi::OsStr) -> Option<u32> {
+    let out = Command::new(cc).arg("--version").output().ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let version = text.split("clang version ").nth(1)?;
+    version.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+}
+
 /// Compile generated C. The executable is inside `temp`.
 fn compile_c(source: &str, temp: &TempDir, mode: Mode, libraries: &[&str]) -> Result<PathBuf, Error> {
     let path = temp.path().join("program.c");
@@ -436,6 +444,11 @@ fn compile_c(source: &str, temp: &TempDir, mode: Mode, libraries: &[&str]) -> Re
     }
     if mode == Mode::Native {
         command.arg(if cfg!(target_arch = "x86_64") { "-march=native" } else { "-mcpu=native" });
+        if clang_version(&cc).is_some_and(|version| version < 20) {
+            // Clang 18 reads the wrong elements in loops like `if i & 1 == 1
+            // { v[i] = 5 } else { v[i] = v[i + 1] }` when it may use masked loads.
+            command.args(["-mllvm", "-enable-if-conversion=0"]);
+        }
     }
     let result = command
         .arg(&path)

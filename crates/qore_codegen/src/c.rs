@@ -16,7 +16,7 @@
 use crate::counted::{self, Counted, Fixed, Linear};
 use crate::cranelift::{constant_ints, mersenne_mask, width, Check, MAX_FRAME_BYTES};
 use crate::{slots, steady};
-use qore_ir::{BinaryOp, Element, Function, Inst, Kind, Module, Reg, RegType, RuntimeFn, Scalar, Terminator, UnaryOp};
+use qore_ir::{BinaryOp, Block, Element, Function, Inst, Kind, Module, Reg, RegType, RuntimeFn, Scalar, Terminator, UnaryOp};
 use std::fmt::Write;
 
 /// Flags the generated code needs. Contracting `a * b + c` into one operation
@@ -356,6 +356,25 @@ struct Arm {
     range: Option<(usize, i64, i64)>,
 }
 
+/// Nested choices that all end in setting the same list element, or in leaving it
+/// as it is.
+enum Outcome {
+    /// Nothing but the value to store, if any.
+    Leaf(usize, Option<Reg>),
+    Fork(usize, Reg, Box<Outcome>, Box<Outcome>),
+}
+
+/// What the outcomes of one choice have in common.
+struct Common {
+    /// The loop whose test up front covers every index.
+    id: usize,
+    /// The elements of the list, and the index as a variable and what is added.
+    place: Option<(Reg, String, usize, i64)>,
+    next: Option<usize>,
+    operations: usize,
+    stores: usize,
+}
+
 /// Lists that never leave the function that creates them need no separate
 /// header on the heap, and loops can keep their length in a register.
 struct LocalLists {
@@ -623,6 +642,7 @@ impl<'a> FunctionWriter<'a> {
                 Terminator::Jump(t) => format!("goto b{t};"),
                 Terminator::Branch { cond, then, otherwise } => {
                     self.choice(cond, then as usize, otherwise as usize);
+                    self.stored_choice(cond, then as usize, otherwise as usize);
                     format!("if ({}) goto b{then}; else goto b{otherwise};", self.value(cond))
                 }
                 Terminator::Return(Some(v)) => format!("return {};", self.value(v)),
@@ -667,6 +687,159 @@ impl<'a> FunctionWriter<'a> {
         let _ = writeln!(self.out, "if (LIKELY(fits)) {{ s{} = PICK({c}, {x}, {y}); goto b{}; }} }}", a.slot, a.next);
         // Without this, the compiler merges both ways and branches again.
         let _ = writeln!(self.out, "HIDE({c});");
+    }
+
+    /// `if a { v[i] = x } else if b { v[i] = y }`, the heart of many tables that are
+    /// filled step by step. Which way it goes is often hard to predict, so compute
+    /// every value, pick one, and store it. Leaving the element alone becomes
+    /// storing what it already holds. As in `choice`, go through the branches if
+    /// anything could overflow. It has to be known that the index is in range,
+    /// so this only happens in loops that are tested up front.
+    fn stored_choice(&mut self, cond: Reg, then: usize, otherwise: usize) {
+        let Some(id) = self.stored_loop(then).or_else(|| self.stored_loop(otherwise)) else { return };
+        let mut common = Common { id, place: None, next: None, operations: 0, stores: 0 };
+        let Some(a) = self.outcome(then, &mut common, 0) else { return };
+        let Some(b) = self.outcome(otherwise, &mut common, 0) else { return };
+        let nested = [&a, &b].iter().any(|o| matches!(o, Outcome::Fork(..)));
+        let (Some((_, data, slot, plus)), Some(next)) = (common.place, common.next) else { return };
+        if !nested || common.stores < 2 || self.constants[cond as usize].is_some() {
+            return;
+        }
+        let element = format!("*element({data}, s{slot} + ({plus}), 1)");
+        let _ = writeln!(self.out, "if (fast{id}) {{ _Bool bad = 0;");
+        let covered = self.covered.replace(id);
+        let (x, y) = (self.write_outcome(&a, &element), self.write_outcome(&b, &element));
+        self.covered = covered;
+        let _ = writeln!(self.out, "if (LIKELY(!bad)) {{ {element} = PICK({}, {x}, {y}); goto b{next}; }} }}", self.value(cond));
+        let _ = writeln!(self.out, "HIDE({});", self.value(cond));
+    }
+
+    /// The loop that covers the last instruction of a block, if that sets an element.
+    fn stored_loop(&self, block: usize) -> Option<usize> {
+        let last = self.ir.blocks[block].insts.len().checked_sub(1)?;
+        let Inst::Runtime { function: RuntimeFn::VecSet(Element::Word), .. } = self.ir.blocks[block].insts[last] else { return None };
+        self.counted.accesses.get(&(block, last)).copied()
+    }
+
+    /// Where a block leads if it does nothing itself.
+    fn behind(&self, mut block: usize) -> usize {
+        for _ in 0..4 {
+            match self.ir.blocks[block].terminator {
+                Terminator::Jump(to) if self.ir.blocks[block].insts.is_empty() => block = to as usize,
+                _ => break,
+            }
+        }
+        block
+    }
+
+    fn outcome(&self, mut block: usize, common: &mut Common, depth: usize) -> Option<Outcome> {
+        const MAX_DEPTH: usize = 3;
+        const MAX_OPERATIONS: usize = 8;
+        block = self.behind(block);
+        let Block { insts, terminator, .. } = &self.ir.blocks[block];
+        let mut meet = |next: usize| *common.next.get_or_insert(next) == next;
+        let (insts, store) = match *terminator {
+            Terminator::Jump(next) if self.stored_loop(block) == Some(common.id) => {
+                let (Inst::Runtime { args, .. }, insts) = insts.split_last()? else { return None };
+                let (slot, plus) = self.position(insts, args[1], common.id)?;
+                let place = (args[0], self.data(args[0]), slot, plus);
+                let known = common.place.get_or_insert_with(|| place.clone());
+                let same = (&known.1, known.2, known.3) == (&place.1, slot, plus);
+                if !same || !meet(self.behind(next as usize)) || self.ir.regs[args[2] as usize] != RegType::I64 {
+                    return None;
+                }
+                common.stores += 1;
+                (insts, Some(args[2]))
+            }
+            Terminator::Branch { .. } if depth < MAX_DEPTH && self.harmless(block, insts, common.id).is_some() => (&insts[..], None),
+            _ => return meet(block).then_some(Outcome::Leaf(block, None)),
+        };
+        common.operations += self.harmless(block, insts, common.id)?;
+        if common.operations > MAX_OPERATIONS {
+            return None;
+        }
+        match *terminator {
+            Terminator::Branch { cond, then, otherwise } => {
+                let a = self.outcome(then as usize, common, depth + 1)?;
+                let b = self.outcome(otherwise as usize, common, depth + 1)?;
+                Some(Outcome::Fork(block, cond, a.into(), b.into()))
+            }
+            _ => Some(Outcome::Leaf(block, store)),
+        }
+    }
+
+    /// An index as a variable plus a constant.
+    fn position(&self, insts: &[Inst], index: Reg, id: usize) -> Option<(usize, i64)> {
+        insts.iter().find_map(|inst| match *inst {
+            Inst::Load { dst, addr, .. } if dst == index => Some((self.promoted(addr)?, 0)),
+            Inst::Binary { dst, op, lhs, rhs, .. } if dst == index && self.counted.sums[dst as usize] == Some(id) => {
+                let by = self.constants[rhs as usize]?;
+                let (slot, plus) = self.position(insts, lhs, id)?;
+                match op {
+                    BinaryOp::AddI => Some((slot, plus.checked_add(by)?)),
+                    BinaryOp::SubI => Some((slot, plus.checked_sub(by)?)),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+    }
+
+    /// How many operations the first instructions of a block are, if they are cheap and can run without need.
+    fn harmless(&self, block: usize, insts: &[Inst], id: usize) -> Option<usize> {
+        use BinaryOp::*;
+        let mut operations = 0;
+        for (at, inst) in insts.iter().enumerate() {
+            match *inst {
+                Inst::ConstInt { .. } | Inst::ConstStr { .. } | Inst::SlotAddr { .. } => {}
+                Inst::Load { dst, addr, .. } if self.promoted(addr).is_some() || self.lists[dst as usize].is_some() => {}
+                Inst::Binary { op: AddI | SubI | MulI | BitAndI | BitOrI | BitXorI | EqI | NeI | LtI | LeI | GtI | GeI, .. } => {
+                    operations += 1;
+                }
+                Inst::Runtime { function: RuntimeFn::VecGet(Element::Word), ref args, dst: Some(_) }
+                    if self.counted.accesses.get(&(block, at)) == Some(&id) && self.ir.regs[args[1] as usize] == RegType::I64 =>
+                {
+                    operations += 1;
+                }
+                _ => return None,
+            }
+        }
+        Some(operations)
+    }
+
+    /// Compute one outcome, and return the value to store.
+    fn write_outcome(&mut self, outcome: &Outcome, element: &str) -> String {
+        let (block, store) = match *outcome {
+            Outcome::Leaf(_, None) => return element.into(),
+            Outcome::Leaf(block, store) => (block, store),
+            Outcome::Fork(block, ..) => (block, None),
+        };
+        let ir = self.ir;
+        let insts = &ir.blocks[block].insts;
+        for inst in &insts[..insts.len() - usize::from(store.is_some())] {
+            match *inst {
+                Inst::Binary { dst, op: op @ (BinaryOp::AddI | BinaryOp::SubI | BinaryOp::MulI), lhs, rhs, .. }
+                    if self.counted.sums[dst as usize] != self.covered =>
+                {
+                    let name = match op {
+                        BinaryOp::SubI => "sub",
+                        BinaryOp::MulI => "mul",
+                        _ => "add",
+                    };
+                    let _ = writeln!(self.out, "bad |= __builtin_{name}_overflow({}, {}, &r{dst});", self.value(lhs), self.value(rhs));
+                }
+                _ => self.inst(inst),
+            }
+        }
+        match outcome {
+            Outcome::Fork(_, cond, a, b) => {
+                let (x, y) = (self.write_outcome(a, element), self.write_outcome(b, element));
+                // Hidden, or the compiler branches again.
+                let _ = writeln!(self.out, "word pick{block} = PICK({}, {x}, {y}); HIDE(pick{block});", self.value(*cond));
+                format!("pick{block}")
+            }
+            Outcome::Leaf(..) => store.map_or_else(String::new, |r| self.value(r)),
+        }
     }
 
     /// What a block does, if it only sets a variable to the result of a little
