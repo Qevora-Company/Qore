@@ -7,12 +7,13 @@
 .window{position:absolute;left:50%;top:calc(50% - 20px);width:var(--w);aspect-ratio:1360/800;margin:calc(var(--w)*-.294) 0 0 calc(var(--w)*-.5);transform-style:preserve-3d;
  transform:perspective(2600px) translate3d(calc(var(--away)*var(--dx,25vw)),calc(var(--away)*var(--dy,7svh)),0) scale(calc(1 - var(--away)*var(--shrink,.3))) rotateX(calc(var(--away)*52deg)) rotateZ(calc(var(--away)*-34deg))}
 .layer{position:absolute;inset:0;transform-style:preserve-3d;transform:translateZ(calc(var(--away)*var(--z)*var(--lift,1px)))}
-.layer img{position:absolute;inset:0;width:100%;height:100%;clip-path:inset(var(--t) var(--r) var(--b) var(--l))}
-.layer:before{content:"";position:absolute;inset:var(--t) var(--r) var(--b) var(--l);box-shadow:0 0 0 1px #4a505b,-30px 40px 60px #000;opacity:var(--away)}
+.layer img{position:absolute;inset:0;width:100%;height:100%;clip-path:inset(var(--t) var(--r) var(--b) var(--l) round calc(var(--w)*.008))}
+.layer:before{content:"";position:absolute;inset:var(--t) var(--r) var(--b) var(--l);border-radius:calc(var(--w)*.008);box-shadow:0 0 0 1px #4a505b,-30px 40px 60px #000;opacity:var(--away)}
 .layer span{position:absolute;left:var(--l);bottom:calc(100% - var(--t) + 8px);font:600 clamp(13px,1.35vw,20px)/1 var(--head);color:#fff;opacity:calc(var(--away)*3 - 1.6);white-space:nowrap}
-.top{--t:0%;--r:0%;--b:94.2%;--l:0%;--z:40}.rail{--t:5.8%;--r:96.3%;--b:3.2%;--l:0%;--z:0}
-.layer.files{--t:5.8%;--r:77.8%;--b:3.2%;--l:3.7%;--z:90}.code{--t:5.8%;--r:39.1%;--b:29.4%;--l:22.2%;--z:170}
-.output{--t:70.6%;--r:39.1%;--b:3.2%;--l:22.2%;--z:60}.live{--t:5.8%;--r:0%;--b:3.2%;--l:60.9%;--z:270}.status{--t:96.8%;--r:0%;--b:0%;--l:0%;--z:0}
+.base{opacity:calc(var(--p,0)*25 - 24)}.base:before{display:none}.layer.base img{clip-path:none}
+.top{--t:0%;--r:0%;--b:94.4%;--l:0%;--z:40}.rail{--t:5.8%;--r:96.3%;--b:3.7%;--l:0%;--z:0}
+.layer.files{--t:6%;--r:77.8%;--b:3.6%;--l:3.8%;--z:90}.code{--t:6%;--r:40.9%;--b:29.5%;--l:22.8%;--z:170}
+.output{--t:71.5%;--r:40.9%;--b:3.6%;--l:22.8%;--z:60}.live{--t:6%;--r:.6%;--b:3.6%;--l:59.7%;--z:270}.status{--t:96.6%;--r:0%;--b:0%;--l:0%;--z:0}
 .layer.output span{bottom:auto;top:calc(100% - var(--b) + 8px)}
 .under{position:absolute;left:16px;right:16px;bottom:14px;text-align:center;color:#a3abb7;font-size:15px;opacity:calc(var(--p,0)*5 - 4)}
 @media(prefers-reduced-motion:no-preference){.layer{animation:land .9s calc(var(--z)*1.6ms) both cubic-bezier(.2,.9,.3,1)}@keyframes land{from{opacity:0;translate:0 0 420px}}}
@@ -73,7 +74,7 @@
  .tale .own{display:block;aspect-ratio:1/1;margin-inline:-8px;width:auto}
  /* A whole screenshot is too small to read here, so each shows the part that matters. */
  .own img{width:calc(100%*var(--s));max-width:none;transform:translate(calc(var(--x)*-1%),calc(var(--y)*-1%))}
- .own.start{--s:1.72;--x:17;--y:3;aspect-ratio:6/5}.own.parts{--s:1.8;--x:44.4;--y:0}.own.api{--s:1.9;--x:47.3;--y:0;aspect-ratio:4/3}.own.find{--s:1.9;--x:24;--y:0;aspect-ratio:5/4}.own.github{--s:1.8;--x:0;--y:3}
+ .own.start{--s:1.36;--x:14.5;--y:9;aspect-ratio:11/8}.own.parts{--s:1.8;--x:44.4;--y:0}.own.requests{--s:1.9;--x:47.3;--y:3;aspect-ratio:6/5}.own.knows{--s:1.9;--x:22.5;--y:6;aspect-ratio:6/5}.own.github{--s:1.8;--x:0;--y:3}
  .versus{margin-inline:-8px;width:auto}.versus .face{aspect-ratio:4/5}.face img{width:215%;max-width:none;transform:translate(-26%,-1%)}
  .versus .was{aspect-ratio:auto}
  .look{margin-inline:-8px;width:auto!important}

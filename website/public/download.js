@@ -81,15 +81,15 @@ const get = $("get");
 if (phone) {
   get.href = "#files"; get.textContent = "See the downloads";
   $("others").remove();
-  $("about").textContent = "Version 1.0.1, free and open source. It runs on a computer with Windows, macOS or Linux, not on a phone.";
+  $("about").textContent = "Version 1.1, free and open source. It runs on a computer with Windows, macOS or Linux, not on a phone.";
 } else if (yours === "mac") {
   get.href = "#files"; get.textContent = "Download for Mac";
   $("others").textContent = "Windows and Linux";
-  $("about").textContent = "Version 1.0.1, 7 MB. Free and open source, for Apple and Intel chips.";
+  $("about").textContent = "Version 1.1, 7 MB. Free and open source, for Apple and Intel chips.";
 } else if (yours === "linux") {
   get.href = document.querySelector('[data-os="linux"] .wide').href; get.textContent = "Download for Linux";
   $("others").textContent = "Windows and Mac";
-  $("about").textContent = "Version 1.0.1, 8 MB. Free and open source, for Ubuntu 24.04, Debian 13 or something as new.";
+  $("about").textContent = "Version 1.1, 8 MB. Free and open source, for Ubuntu 24.04, Debian 13 or something as new.";
 }
 // The file is on its way; now show what to do with it.
 get.addEventListener("click", () => { if (get.hash !== "#files") setTimeout(() => $("files").scrollIntoView(), 600); });
