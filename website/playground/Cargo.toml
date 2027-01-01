@@ -1,0 +1,26 @@
+[package]
+name = "qore_playground"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+qore_diag = { path = "../../crates/qore_diag" }
+qore_syntax = { path = "../../crates/qore_syntax" }
+qore_sema = { path = "../../crates/qore_sema" }
+qore_ir = { path = "../../crates/qore_ir" }
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# Kept out of the compiler's own workspace, so the site cannot change its build.
+[workspace]

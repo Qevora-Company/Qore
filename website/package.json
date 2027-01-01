@@ -1,0 +1,7 @@
+{
+  "name": "qore-website",
+  "private": true,
+  "type": "module",
+  "scripts": { "build": "./build.sh", "test": "node test.mjs" },
+  "devDependencies": { "esbuild": "0.25.10", "three": "0.180.0" }
+}
