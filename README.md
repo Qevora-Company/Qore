@@ -105,6 +105,9 @@ Newer [release builds](docs/benchmarks.md#qore-rust-blood-and-c-2026-12-31) chan
 twelve small programs, Qore was faster than Blood on nine and tied on three, faster than
 C# on eleven and tied on one, and faster than Rust's default on seven, tied on four and
 8% slower on one. Its web server answered the most requests in all eight cases.
+A [newer race](docs/benchmarks.md#qore-and-rust-with-lists-inside-lists-2027-01-01) against
+Rust adds three programs with lists and text inside structs: of fifteen, Qore was faster
+on eight, tied on six and 12% slower on one.
 
 `qore run` and `qore build` compile in a fraction of a second. Add `--release` for the
 fastest program: it goes through the C compiler's optimizer, and drops a safety check

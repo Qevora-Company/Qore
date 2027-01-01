@@ -66,9 +66,7 @@ static bool same(view a, view b) {
 }
 
 static qore_heap *new_text(view v, AT) {
-    qore_heap *h = heap_create(1, at);
-    if (v.n) append_chars(h, v.p, v.n, at);
-    return h;
+    return heap_create_filled(1, v.p, v.n, at);
 }
 
 static void append_view(qore_heap *h, view v, AT) {

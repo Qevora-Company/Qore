@@ -476,6 +476,46 @@ a release build may turn the calls into a loop.
 GCC (`QORE_CC=gcc`) notices that `fib` repeats its own work and finishes it in
 about 2 ms, but it is slower than clang on `matrix` and `nbody`.
 
+### Qore and Rust, with lists inside lists (2027-01-01)
+
+The same twelve programs as below and three new ones that Qore could not run before,
+because they keep `text` and lists inside structs and lists. Measured in a shared cloud
+machine: Xeon at 2.10 GHz, 4 CPUs, clang 18.1.3, rustc 1.100.1. Medians of seven
+interleaved runs, Qore with `--release`. Blood and C# were not installed there, and have
+no version of the new programs yet.
+
+| Workload | Qore | Rust | Rust, checked | Qore / Rust |
+|---|---:|---:|---:|---:|
+| collatz | 370 ms | 390 ms | 580 ms | 0.95 |
+| escape | 174 ms | 171 ms | 172 ms | 1.01 |
+| fib | 160 ms | 213 ms | 327 ms | 0.75 |
+| gcd | 372 ms | 374 ms | 374 ms | 0.99 |
+| heat | 93 ms | 95 ms | 95 ms | 0.98 |
+| lcs | 154 ms | 581 ms | 521 ms | 0.27 |
+| life: 40 steps of the Game of Life in a list of lists | 202 ms | 206 ms | 197 ms | 0.98 |
+| matrix | 116 ms | 119 ms | 272 ms | 0.97 |
+| nbody | 233 ms | 249 ms | 248 ms | 0.94 |
+| people: 200,000 lines split into structs with names, then sorted | 76 ms | 68 ms | 69 ms | 1.12 |
+| report | 58 ms | 172 ms | 172 ms | 0.34 |
+| sieve | 91 ms | 116 ms | 125 ms | 0.79 |
+| sort | 366 ms | 368 ms | 382 ms | 1.00 |
+| text | 37 ms | 67 ms | 68 ms | 0.56 |
+| trees: trees of structs that hold lists | 83 ms | 89 ms | 89 ms | 0.92 |
+
+Counting anything within 5% as a tie, Qore was faster than Rust's default on eight, tied
+on six and 12% slower on `people`. `collatz` and `nbody` lie right at that limit, and were
+ties in a run before. Rust's version of `people` looks at the parts of a line where they
+are. Qore's `lines` and `split` copy every part, because a Qore list cannot hold borrowed
+text.
+
+At first `trees` took 81% longer than Rust and `people` 96%. Two changes helped all
+programs with many small values: small lists and texts now come from a memory pool for
+each thread, and a copied text takes one piece of memory instead of two.
+
+[Raw report](../benchmarks/results/qore-rust-15-20270101.json). Reproduce:
+
+    python benchmarks/native_compare.py --qore target/release/qore --repeat 7
+
 ### Qore, Rust, Blood and C# (2026-12-31)
 
 Twelve programs, written the same way in Qore, Rust, Blood 0.0.28 and C#, on a Kaggle

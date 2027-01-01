@@ -18,6 +18,8 @@
 * `match` on something borrowed borrows its parts instead of refusing.
 * `split`, `lines`, `words` and `join` turn text into lists and back, and `sort` sorts
   lists of numbers and texts.
+* **Small lists and texts are much cheaper.** A program that builds trees takes about half
+  the time it did. [Against Rust](docs/benchmarks.md#qore-and-rust-with-lists-inside-lists-2027-01-01)
 
 Still missing: answers of an AI word by word, picture files and sound files in games,
 and WebAssembly with the compiler of the Windows setup.
