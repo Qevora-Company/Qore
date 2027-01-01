@@ -50,7 +50,7 @@ fn page(folder: &text) -> text {
         checks.append("<dt>{name.html()}</dt><dd><code>{sum.html()}</code></dd>\n")
     }
     var out = file::read("page.html")
-    out = out.replace("[version]", env::get("VERSION", "1.0.1"))
+    out = out.replace("[version]", env::get("VERSION", "1.1.0"))
     out = out.replace("[setup size]", size(folder, "qore-setup.exe"))
     out = out.replace("[rows]", rows)
     out.replace("[checks]", checks)

@@ -10,7 +10,7 @@ For a new release, with its files and `SHA256SUMS.txt` in `<release>`:
 
 ```sh
 qore build main.qore -o write-page
-VERSION=1.0.1 ./write-page build <release>
+VERSION=1.1.0 ./write-page build <release>
 python3 gather.py <release> site
 npx wrangler deploy
 ```
