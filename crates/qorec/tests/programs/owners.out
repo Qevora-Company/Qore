@@ -1,0 +1,31 @@
+bbccca/new/ccc/bb-a-bb-ccc-x-ccc 5
+error: long is too long
+error: long is too long
+error: long is too long
+held ["0", "more"]
+held ["5", "more"]
+Shelf { label: "top", items: [Item { name: "lamp", count: 7 }, Item { name: "cups", count: 1 }, Item { name: "pen", count: 3 }], spare: [Item { name: "pen", count: 0 }, Item { name: "lamp", count: 7 }] }
+Shelf { label: "", items: [Item { name: "only", count: 1 }], spare: [Item { name: "pen", count: 0 }, Item { name: "lamp", count: 7 }] } 3
+true
+[]
+b
+none
+some
+boxed
+Item { name: "opt", count: 1 }
+a=[null,1.5,"hi"];b=c="deep";;
+a=[null,1.5,"hi"];b=c="deep";;
+new old ["new old", "end"]
+1
+[None, Some("between"), Some("two")]
+two between .
+L 1 Item { name: "s", count: 1 }
+back L
+["p1", "q2"]
+[Item { name: "q", count: 2 }]
+[1, 1]
+["a"]
+kept
+2
+[[".", ".", "."], [".", ".", "#"]]
+[[".",".","."],[".",".","#"]]

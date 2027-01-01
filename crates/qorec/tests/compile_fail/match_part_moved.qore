@@ -1,0 +1,4 @@
+// expect: E0301
+enum E { A(text), B }
+fn take(e: &E) -> text { match e { E::A(t) => t, E::B => "" } }
+fn main() {}

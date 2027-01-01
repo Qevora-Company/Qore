@@ -1,0 +1,4 @@
+// expect: E0302
+struct P { name: text, age: int }
+fn main() { let p = P { name: "a", age: 1 }
+ for i in 0..2 { let n = p.name } }

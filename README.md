@@ -161,7 +161,7 @@ parameters, generic functions, structs and enums with native monomorphization, a
 The scoped heap preview supports typed growable vectors and mutable UTF-8
 text, automatic lexical cleanup and explicit cloning. Run
 `qore run examples/heap.qore` for a native demonstration. Owners may be borrowed, transferred across function calls and returned by
-value; they cannot yet be nested in aggregates. Run
+value, and structs, enums, arrays and other lists can hold them. Run
 `qore run examples/heap_transfer.qore` to exercise ownership transfer and
 early-exit cleanup.
 

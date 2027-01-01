@@ -1,0 +1,3 @@
+// expect: E0303
+fn main() { var v: vec[text] = ["b", "a"]
+ for t in v { v.sort() } }

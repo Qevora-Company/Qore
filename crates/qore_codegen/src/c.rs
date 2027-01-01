@@ -1162,6 +1162,10 @@ impl<'a> FunctionWriter<'a> {
                 self.line(&line);
             }
             Inst::Copy { dst, src, words } => self.copy(&self.pointer(dst), &self.pointer(src), words),
+            // May be the owner of a list later on.
+            Inst::Fill { dst, value, count } if self.constants[value as usize] == Some(0) => {
+                let _ = writeln!(self.out, "__builtin_memset({}, 0, {});", self.pointer(dst), u64::from(count) * 8);
+            }
             Inst::Fill { dst, value, count } => {
                 let line = format!("fill({}, {}, {count});", self.pointer(dst), self.bits(value));
                 self.line(&line);
@@ -1244,6 +1248,14 @@ impl<'a> FunctionWriter<'a> {
         self.line(&line);
     }
 
+    /// The same for an element that is a word of memory, like register `r`.
+    fn word_element(&self, heap: Reg, index: &str, r: Reg) -> String {
+        match self.ir.regs[r as usize] {
+            RegType::Heap => format!("*(qore_heap **)element({}, {index}, 1)", self.data(heap)),
+            _ => self.element(heap, index, Element::Word),
+        }
+    }
+
     /// Where element `index` of `heap` lives, as an lvalue or an address.
     fn element(&self, heap: Reg, index: &str, element: Element) -> String {
         let data = self.data(heap);
@@ -1257,7 +1269,7 @@ impl<'a> FunctionWriter<'a> {
     fn load_element(&self, dst: Reg, heap: Reg, index: &str, element: Element) -> String {
         let at = self.element(heap, index, element);
         match element {
-            Element::Word => self.typed(dst, at),
+            Element::Word => self.typed(dst, self.word_element(heap, index, dst)),
             _ => at,
         }
     }
@@ -1269,6 +1281,7 @@ impl<'a> FunctionWriter<'a> {
                 let _ = writeln!(self.out, "{at} = {};", self.value(value));
             }
             Element::Word => {
+                let at = self.word_element(heap, index, value);
                 let _ = writeln!(self.out, "{at} = {};", self.bits(value));
             }
             Element::Words(words) => self.copy(&at, &self.pointer(value), words),
@@ -1367,7 +1380,7 @@ impl<'a> FunctionWriter<'a> {
                     let n = parts.len();
                     match kind {
                         Kind::Int | Kind::Float | Kind::Bool => parts.push(values[n].clone()),
-                        Kind::Out => parts.push(heap(n)),
+                        Kind::Out | Kind::Words | Kind::List => parts.push(heap(n)),
                         Kind::Str => {
                             parts.push(format!("(const void *)({})", values[n]));
                             parts.push(values[n + 1].clone());

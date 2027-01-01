@@ -1,0 +1,3 @@
+// expect: E0219
+fn main() { let v: vec[int] = [2, 1]
+ v.sort() }

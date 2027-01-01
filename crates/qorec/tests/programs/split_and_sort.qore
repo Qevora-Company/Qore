@@ -1,0 +1,65 @@
+// Texts taken apart into lists, put together again, and sorted lists.
+struct Row { name: text, score: float }
+
+fn parse(line: &text) -> Row {
+    let parts = line.split(",")
+    Row { name: parts[0].trim(), score: parts[1].trim().to_float(0.0) }
+}
+
+fn main() {
+    let data: text = "Ada, 3.5\nGrace, 9\r\n\nLinus, 1.25\n"
+    var rows: vec[Row] = []
+    for line in data.lines() {
+        if line.is_empty() { continue }
+        rows.push(parse(line))
+    }
+    print(rows)
+    var names = rows.map(|r: &Row| clone(r.name))
+    names.sort()
+    print(names.join(" < "))
+    print("a  b\tc ".words())
+    print("".split(",").len() + "".lines().len() + "  ".words().len())
+    print("x--y--".split("--"))
+    var words = "the quick brown fox jumps over the lazy dog the".split(" ")
+    words.sort()
+    print(words.join(" "))
+    var scores = [2.5, -1.0, 0.0, 1e300, -7.25, 3.0]
+    var list: vec[float] = []
+    for s in scores { list.push(s) }
+    list.sort()
+    print(list)
+    for size in 0..40 { check(size) }
+    check(700)
+    check(1023)
+    check(5000)
+    check(200000)
+    var big: vec[int] = [3, -9223372036854775807 - 1, 9223372036854775807, 0, -1, 256, -256]
+    big.sort()
+    print(big)
+    var texts: vec[text] = []
+    var x = 7
+    for i in 0..3000 {
+        x = (x * 1103515245 + 12345) % 2147483648
+        texts.push("{x % 1000}")
+    }
+    texts.sort()
+    for i in 1..texts.len() { assert(texts[i - 1].len() > 0) }
+    print("{texts[0]} {texts[2999]}")
+}
+
+fn check(size: int) {
+    var list: vec[int] = []
+    var x = size + 1
+    var sum = 0
+    for i in 0..size {
+        x = (x * 1103515245 + 12345) % 2147483648
+        let v = if i % 3 == 0 { 0 - x * 4096 } else { x % 5000 }
+        list.push(v)
+        sum += v
+    }
+    list.sort()
+    var after = 0
+    for v in list { after += v }
+    assert(after == sum)
+    for i in 1..list.len() { assert(list[i - 1] <= list[i]) }
+}

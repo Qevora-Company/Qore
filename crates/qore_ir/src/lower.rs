@@ -20,21 +20,38 @@ enum Home {
     Pointer(Reg),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Owner {
     Local(usize),
-    // An argument evaluated before the rest of a call. A later argument can
-    // return, break, continue or propagate an error before ownership transfers.
-    Pending(Reg),
+    // An argument evaluated before the rest of a call, or a struct that is
+    // being filled. What follows can return, break, continue or propagate an
+    // error before ownership transfers.
+    Pending(Reg, Type),
 }
+
+/// Functions that the compiler adds. They come after those of the program.
+#[derive(Clone, PartialEq)]
+enum Extra {
+    /// The entry point of a task that runs this function.
+    Task(usize),
+    /// Free what a value owns. Takes the handle of a list, and the address of
+    /// anything else, where nothing is left.
+    Drop(Type),
+    /// The same for the elements of a list, which is empty afterwards.
+    Clear(Type),
+    /// Takes the handle of a list and returns a copy, or the address of a
+    /// value that was copied word by word, and copies what its handles own.
+    Clone(Type),
+}
+
+/// Where a value is that a call borrows and nothing else owns.
+type Temporary = (Reg, Type);
 
 #[derive(Default)]
 struct Strings {
     list: Vec<String>,
     index: HashMap<String, usize>,
-    /// Functions that some task runs, in the order of their entry points,
-    /// which come after the functions of the program.
-    spawned: Vec<usize>,
+    extra: Vec<Extra>,
 }
 
 impl Strings {
@@ -51,10 +68,31 @@ impl Strings {
 pub fn lower(program: &hir::Program, sources: &SourceMap) -> Module {
     let mut strings = Strings::default();
     let mut functions: Vec<_> = program.functions.iter().map(|f| Builder::function(program, sources, &mut strings, f)).collect();
-    for id in std::mem::take(&mut strings.spawned) {
-        functions.push(Builder::task(program, sources, &mut strings, id));
+    // Each may ask for more.
+    let mut next = 0;
+    while let Some(extra) = strings.extra.get(next).cloned() {
+        next += 1;
+        functions.push(match extra {
+            Extra::Task(id) => Builder::task(program, sources, &mut strings, id),
+            Extra::Drop(ty) => Builder::drop_function(program, sources, &mut strings, &ty),
+            Extra::Clear(ty) => Builder::clear_function(program, sources, &mut strings, &ty),
+            Extra::Clone(ty) => Builder::clone_function(program, sources, &mut strings, &ty),
+        });
     }
-    Module { functions, strings: strings.list, main: program.main }
+    let parts = program.structs.iter().flat_map(|s| &s.fields).map(|f| &f.ty);
+    let parts = parts.chain(program.enums.iter().flat_map(|e| &e.variants).flat_map(|v| &v.fields).map(|f| &f.0));
+    let locals = program.functions.iter().flat_map(|f| f.locals.iter().map(|l| &l.ty).chain([&f.ret]));
+    let added = strings.extra.iter().any(|e| !matches!(e, Extra::Task(_)));
+    let nested_owners = added || parts.clone().any(|t| program.owns(t)) || locals.clone().any(|t| holds_owners(program, t));
+    Module { functions, strings: strings.list, main: program.main, nested_owners }
+}
+
+/// Whether a list or array has elements that own memory.
+fn holds_owners(program: &hir::Program, ty: &Type) -> bool {
+    match ty {
+        Type::Vec(t) | Type::Array(t, _) => program.owns(t),
+        _ => false,
+    }
 }
 
 struct Builder<'a> {
@@ -67,6 +105,11 @@ struct Builder<'a> {
     /// (break target, continue target, enclosing scope depth)
     loops: Vec<(BlockId, BlockId, usize)>,
     owned: Vec<bool>,
+    types: Vec<Type>,
+    /// Locals that stand for a place elsewhere.
+    borrowed: Vec<bool>,
+    /// Ways out of a scope in the middle of it, so far.
+    exits: usize,
     scopes: Vec<Vec<Owner>>,
     result_pointer: Option<Reg>,
 }
@@ -112,6 +155,9 @@ impl<'a> Builder<'a> {
             homes: Vec::new(),
             loops: Vec::new(),
             owned: Vec::new(),
+            types: Vec::new(),
+            borrowed: Vec::new(),
+            exits: 0,
             scopes: Vec::new(),
             result_pointer: None,
         };
@@ -162,13 +208,233 @@ impl<'a> Builder<'a> {
             }
             at += words;
         }
-        let known = self.strings.spawned.iter().position(|&f| f == id);
-        let index = known.unwrap_or_else(|| {
-            self.strings.spawned.push(id);
-            self.strings.spawned.len() - 1
-        });
+        let entry = self.extra(Extra::Task(id));
         let site = self.location(span);
-        self.runtime(RuntimeFn::TaskStart(self.program.functions.len() + index), vec![block, site], true)
+        self.runtime(RuntimeFn::TaskStart(entry), vec![block, site], true)
+    }
+
+    /// The index of a function that the compiler adds.
+    fn extra(&mut self, wanted: Extra) -> usize {
+        let known = self.strings.extra.iter().position(|e| *e == wanted);
+        let index = known.unwrap_or_else(|| {
+            self.strings.extra.push(wanted);
+            self.strings.extra.len() - 1
+        });
+        self.program.functions.len() + index
+    }
+
+    // ----- freeing and copying what a value owns -----
+
+    /// Run `body` with the address of each element of a list.
+    fn each_element(&mut self, list: Reg, ty: &Type, body: impl FnOnce(&mut Self, Reg)) {
+        let end = self.runtime(RuntimeFn::HeapLen, vec![list], true).expect("a length");
+        let site = self.string("");
+        let element = element(self.program, ty);
+        self.count(end, |b, i| {
+            let at = b.runtime(RuntimeFn::VecAddr(element), vec![list, i, site], true).expect("an address");
+            body(b, at);
+        });
+    }
+
+    /// Run `body` with every number below `end`.
+    fn count(&mut self, end: Reg, body: impl FnOnce(&mut Self, Reg)) {
+        let span = Span::default();
+        let slot = self.slot(1);
+        let counter = self.slot_addr(slot);
+        let zero = self.int(0);
+        self.emit(Inst::Store { addr: counter, offset: 0, value: zero });
+        let head = self.block();
+        self.jump_to(head);
+        let i = self.load(counter, 0, RegType::I64);
+        let more = self.binary(BinaryOp::LtI, i, end, RegType::I64, span);
+        let (inner, exit) = self.branch(more);
+        self.current = inner;
+        body(self, i);
+        let one = self.int(1);
+        let next = self.binary(BinaryOp::AddI, i, one, RegType::I64, span);
+        self.emit(Inst::Store { addr: counter, offset: 0, value: next });
+        self.terminate(Terminator::Jump(head));
+        self.current = exit;
+    }
+
+    /// Run `body` with the address and type of each part of the value at
+    /// `addr` that owns memory. Fields of an enum share their memory with
+    /// those of other variants, so they are copied to a place of their own, and
+    /// back if `back` is set.
+    fn each_part(&mut self, addr: Reg, ty: &Type, back: bool, mut body: impl FnMut(&mut Self, Reg, &Type)) {
+        let program = self.program;
+        match ty {
+            Type::Struct(id) => {
+                for f in program.structs[*id].fields.iter().filter(|f| program.owns(&f.ty)) {
+                    let at = self.offset(addr, f.offset);
+                    body(self, at, &f.ty);
+                }
+            }
+            Type::Array(elem, len) => {
+                let end = self.int(i64::from(*len));
+                let site = self.strings.intern("");
+                let (len, elem_words) = (*len, program.words(elem));
+                self.count(end, |b, index| {
+                    let at = b.reg(RegType::I64);
+                    b.emit(Inst::ElemAddr { dst: at, base: addr, index, len, elem_words, site });
+                    body(b, at, elem);
+                });
+            }
+            Type::Enum(id) => {
+                let tag = self.load(addr, 0, RegType::I64);
+                let done = self.block();
+                for (n, variant) in program.enums[*id].variants.iter().enumerate() {
+                    if !variant.fields.iter().any(|f| program.owns(&f.0)) {
+                        continue;
+                    }
+                    let expected = self.int(n as i64);
+                    let same = self.binary(BinaryOp::EqI, tag, expected, RegType::I64, Span::default());
+                    let (yes, no) = self.branch(same);
+                    self.current = yes;
+                    for (ty, offset) in variant.fields.iter().filter(|f| program.owns(&f.0)) {
+                        let words = program.words(ty);
+                        let at = self.offset(addr, *offset);
+                        let own = self.temp(words);
+                        self.emit(Inst::Copy { dst: own, src: at, words });
+                        body(self, own, ty);
+                        if back {
+                            self.emit(Inst::Copy { dst: at, src: own, words });
+                        }
+                    }
+                    self.terminate(Terminator::Jump(done));
+                    self.current = no;
+                }
+                self.jump_to(done);
+            }
+            _ => {}
+        }
+    }
+
+    fn drop_function(program: &'a hir::Program, sources: &'a SourceMap, strings: &'a mut Strings, ty: &Type) -> Function {
+        let mut b = Builder::new(program, sources, strings, format!("drop {}", program.type_name(ty)));
+        if let Type::Vec(elem) = ty {
+            let list = b.param(RegType::Heap);
+            // Nothing is left where the list was moved away.
+            let (some, none) = b.branch(list);
+            b.current = some;
+            b.each_element(list, ty, |b, at| b.drop_element(at, elem));
+            b.runtime(RuntimeFn::HeapDrop, vec![list], false);
+            b.jump_to(none);
+        } else {
+            let addr = b.param(RegType::I64);
+            b.each_part(addr, ty, false, |b, at, ty| b.drop_addr(at, ty));
+            if matches!(ty, Type::Enum(_)) {
+                b.zero(addr, program.words(ty));
+            }
+        }
+        b.terminate(Terminator::Return(None));
+        b.out
+    }
+
+    fn clear_function(program: &'a hir::Program, sources: &'a SourceMap, strings: &'a mut Strings, ty: &Type) -> Function {
+        let mut b = Builder::new(program, sources, strings, format!("clear {}", program.type_name(ty)));
+        let list = b.param(RegType::Heap);
+        if let Type::Vec(elem) = ty {
+            b.each_element(list, ty, |b, at| b.drop_element(at, elem));
+        }
+        b.runtime(RuntimeFn::HeapClear, vec![list], false);
+        b.terminate(Terminator::Return(None));
+        b.out
+    }
+
+    fn clone_function(program: &'a hir::Program, sources: &'a SourceMap, strings: &'a mut Strings, ty: &Type) -> Function {
+        let mut b = Builder::new(program, sources, strings, format!("clone {}", program.type_name(ty)));
+        if let Type::Vec(elem) = ty {
+            b.out.ret = Some(RegType::Heap);
+            let (list, site) = (b.param(RegType::Heap), b.param(RegType::I64));
+            let copy = b.runtime(RuntimeFn::HeapClone, vec![list, site], true);
+            b.each_element(copy.expect("a list"), ty, |b, at| b.clone_addr(at, elem, site));
+            b.terminate(Terminator::Return(copy));
+        } else {
+            let (addr, site) = (b.param(RegType::I64), b.param(RegType::I64));
+            b.each_part(addr, ty, true, |b, at, ty| b.clone_addr(at, ty, site));
+            b.terminate(Terminator::Return(None));
+        }
+        b.out
+    }
+
+    fn zero(&mut self, addr: Reg, words: u32) {
+        let value = self.int(0);
+        self.emit(Inst::Fill { dst: addr, value, count: words });
+    }
+
+    /// Free a list or text.
+    fn drop_value(&mut self, handle: Reg, ty: &Type) {
+        if holds_owners(self.program, ty) {
+            let function = self.extra(Extra::Drop(ty.clone()));
+            self.emit(Inst::Call { dst: None, function, args: vec![handle] });
+        } else {
+            self.runtime(RuntimeFn::HeapDrop, vec![handle], false);
+        }
+    }
+
+    /// Free what the value at `addr` owns, and leave nothing there.
+    fn drop_addr(&mut self, addr: Reg, ty: &Type) {
+        if ty.is_heap() {
+            let handle = self.load(addr, 0, RegType::Heap);
+            self.drop_value(handle, ty);
+            let zero = self.null();
+            self.emit(Inst::Store { addr, offset: 0, value: zero });
+        } else if self.program.owns(ty) {
+            let function = self.extra(Extra::Drop(ty.clone()));
+            self.emit(Inst::Call { dst: None, function, args: vec![addr] });
+        }
+    }
+
+    /// The same for an element whose list ends with it.
+    fn drop_element(&mut self, addr: Reg, ty: &Type) {
+        if ty.is_heap() {
+            let handle = self.load(addr, 0, RegType::Heap);
+            self.drop_value(handle, ty);
+        } else {
+            self.drop_addr(addr, ty);
+        }
+    }
+
+    fn clone_value(&mut self, handle: Reg, ty: &Type, site: Reg) -> Reg {
+        if holds_owners(self.program, ty) {
+            let function = self.extra(Extra::Clone(ty.clone()));
+            let dst = self.reg(RegType::Heap);
+            self.emit(Inst::Call { dst: Some(dst), function, args: vec![handle, site] });
+            dst
+        } else {
+            self.runtime(RuntimeFn::HeapClone, vec![handle, site], true).expect("a list")
+        }
+    }
+
+    /// Turn the copied words at `addr` into a value of its own.
+    fn clone_addr(&mut self, addr: Reg, ty: &Type, site: Reg) {
+        if ty.is_heap() {
+            let handle = self.load(addr, 0, RegType::Heap);
+            let value = self.clone_value(handle, ty, site);
+            self.emit(Inst::Store { addr, offset: 0, value });
+        } else if self.program.owns(ty) {
+            let function = self.extra(Extra::Clone(ty.clone()));
+            self.emit(Inst::Call { dst: None, function, args: vec![addr, site] });
+        }
+    }
+
+    /// Fill the memory at `dst` in several steps. If one of them leaves the
+    /// function or loop, what is there by then is freed.
+    fn fill(&mut self, dst: Reg, ty: &Type, steps: impl FnOnce(&mut Self)) {
+        if !self.program.owns(ty) {
+            return steps(self);
+        }
+        let (block, at, exits) = (self.current as usize, self.out.blocks[self.current as usize].insts.len(), self.exits);
+        self.scopes.push(vec![Owner::Pending(dst, ty.clone())]);
+        steps(self);
+        self.scopes.pop();
+        if self.exits != exits {
+            let value = self.reg(RegType::I64);
+            let count = self.program.words(ty);
+            let empty = [Inst::ConstInt { dst: value, value: 0 }, Inst::Fill { dst, value, count }];
+            self.out.blocks[block].insts.splice(at..at, empty);
+        }
     }
 
     /// Wait for a task and put its result into `dst`, or return it.
@@ -215,7 +481,9 @@ impl<'a> Builder<'a> {
                 Home::Slot(slot)
             };
             b.homes.push(home);
-            b.owned.push(local.ty.is_heap() && !by_ref);
+            b.owned.push(program.owns(&local.ty) && !by_ref);
+            b.types.push(local.ty.clone());
+            b.borrowed.push(by_ref);
         }
         for (slot, value) in scalar_params {
             let addr = b.slot_addr(slot);
@@ -223,8 +491,9 @@ impl<'a> Builder<'a> {
         }
         // Nullable owner slots are initialized once, even when their lexical
         // declarations lie in an untaken branch. Moving clears the source slot.
+        // Structs become owners when their declaration is reached.
         for id in f.params..b.owned.len() {
-            if b.owned[id] {
+            if b.owned[id] && f.locals[id].ty.is_heap() {
                 let addr = b.local_addr(id);
                 let zero = b.null();
                 b.emit(Inst::Store { addr, offset: 0, value: zero });
@@ -366,7 +635,7 @@ impl<'a> Builder<'a> {
     fn runtime(&mut self, function: RuntimeFn, args: Vec<Reg>, returns: bool) -> Option<Reg> {
         let ty = match function {
             RuntimeFn::VecNew(_) | RuntimeFn::TextNew | RuntimeFn::HeapClone => RegType::Heap,
-            RuntimeFn::Lib(f) if f.get().ret == Type::Text => RegType::Heap,
+            RuntimeFn::Lib(f) if f.get().ret.is_heap() => RegType::Heap,
             RuntimeFn::Lib(f) if f.get().ret == Type::Float => RegType::F64,
             _ => RegType::I64,
         };
@@ -389,7 +658,7 @@ impl<'a> Builder<'a> {
             .stmts
             .iter()
             .filter_map(|s| match s {
-                Stmt::Let(id, _) if self.owned[*id] => Some(Owner::Local(*id)),
+                Stmt::Let(id, _) if self.owned[*id] && self.types[*id].is_heap() => Some(Owner::Local(*id)),
                 _ => None,
             })
             .collect();
@@ -409,28 +678,33 @@ impl<'a> Builder<'a> {
         self.scopes.pop();
     }
 
-    fn drop_addr(&mut self, addr: Reg) {
-        let handle = self.load(addr, 0, RegType::Heap);
-        self.runtime(RuntimeFn::HeapDrop, vec![handle], false);
-        let zero = self.null();
-        self.emit(Inst::Store { addr, offset: 0, value: zero });
+    fn drop_scopes(&mut self, depth: usize) {
+        let owners: Vec<_> = self.scopes[depth..].iter().rev().flat_map(|scope| scope.iter().rev().cloned()).collect();
+        for owner in owners {
+            match owner {
+                Owner::Local(id) => {
+                    let addr = self.local_addr(id);
+                    self.drop_addr(addr, &self.types[id].clone());
+                }
+                Owner::Pending(addr, ty) => self.drop_addr(addr, &ty),
+            }
+        }
     }
 
-    fn drop_scopes(&mut self, depth: usize) {
-        let owners: Vec<_> = self.scopes[depth..].iter().rev().flat_map(|scope| scope.iter().rev().copied()).collect();
-        for owner in owners {
-            let addr = match owner {
-                Owner::Local(id) => self.local_addr(id),
-                Owner::Pending(addr) => addr,
-            };
-            self.drop_addr(addr);
-        }
+    /// Leave all scopes from `depth` on, in the middle of them.
+    fn exit_scopes(&mut self, depth: usize) {
+        self.exits += 1;
+        self.drop_scopes(depth);
     }
 
     fn discard(&mut self, e: &hir::Expr) {
         if let Some(value) = self.eval(e) {
-            if e.ty.is_heap() && !matches!(e.kind, ExprKind::Local(_)) {
-                self.runtime(RuntimeFn::HeapDrop, vec![value], false);
+            if is_place(e) {
+                // Still where it was.
+            } else if e.ty.is_heap() {
+                self.drop_value(value, &e.ty);
+            } else {
+                self.drop_addr(value, &e.ty);
             }
         }
     }
@@ -446,20 +720,23 @@ impl<'a> Builder<'a> {
         match s {
             Stmt::Let(id, init) => {
                 let dst = self.local_addr(*id);
-                if self.owned[*id] {
+                if self.owned[*id] && init.ty.is_heap() {
                     if let Some(value) = self.eval(init) {
-                        self.drop_addr(dst);
+                        self.drop_addr(dst, &init.ty);
                         self.emit(Inst::Store { addr: dst, offset: 0, value });
                     }
                 } else {
                     self.into(init, dst);
+                    if self.owned[*id] {
+                        self.scopes.last_mut().expect("a block").push(Owner::Local(*id));
+                    }
                 }
             }
             Stmt::Assign { target, op, value } => {
                 let source = self.eval(value);
                 if let (ExprKind::Index(vector, index), None) = (&target.kind, op) {
                     let element = element(self.program, &vector.ty);
-                    if matches!(vector.ty, Type::Vec(_)) && !matches!(element, Element::Words(_)) {
+                    if matches!(vector.ty, Type::Vec(_)) && !matches!(element, Element::Words(_)) && !target.ty.is_heap() {
                         let Some(index) = self.eval(index) else { return };
                         let site = self.location(target.span);
                         let Some(handle) = self.eval(vector) else { return };
@@ -468,15 +745,24 @@ impl<'a> Builder<'a> {
                         return;
                     }
                 }
-                let addr = self.place(target);
                 let Some(mut source) = source else { return };
+                let owns = self.program.owns(&target.ty);
+                // Finding the place can leave the function.
+                let waits = owns && !matches!(target.kind, ExprKind::Local(_));
+                if waits {
+                    self.hold(source, &target.ty);
+                }
+                let addr = self.place(target);
+                if waits {
+                    self.scopes.pop();
+                }
                 if let Some(op) = op {
                     let ty = reg_type(self.program, &target.ty);
                     let old = self.load(addr, 0, ty);
                     source = self.binary(arithmetic(*op, ty), old, source, ty, value.span);
                 }
-                if target.ty.is_heap() {
-                    self.drop_addr(addr);
+                if owns {
+                    self.drop_addr(addr, &target.ty);
                 }
                 if self.program.is_aggregate(&target.ty) {
                     let words = self.program.words(&target.ty);
@@ -525,7 +811,7 @@ impl<'a> Builder<'a> {
                 self.terminate(Terminator::Branch { cond: more, then: inner, otherwise: exit });
                 self.current = inner;
                 if let Some((item, element)) = each {
-                    if self.program.is_aggregate(&element.ty) {
+                    if self.program.is_aggregate(&element.ty) || element.ty.is_heap() {
                         let at = self.place(element);
                         self.homes[*item] = Home::Pointer(at);
                     } else {
@@ -553,35 +839,49 @@ impl<'a> Builder<'a> {
             }
             Stmt::Break => {
                 if let Some(&(exit, _, depth)) = self.loops.last() {
-                    self.drop_scopes(depth);
+                    self.exit_scopes(depth);
                     self.leave(Terminator::Jump(exit));
                 }
             }
             Stmt::Continue => {
                 if let Some(&(_, next, depth)) = self.loops.last() {
-                    self.drop_scopes(depth);
+                    self.exit_scopes(depth);
                     self.leave(Terminator::Jump(next));
                 }
             }
             Stmt::Return(value) => {
-                let result = match (value, self.result_pointer) {
+                match (value, self.result_pointer) {
                     (Some(v), Some(out)) => {
-                        let temp = self.temp(self.program.words(&v.ty));
-                        self.into(v, temp);
                         let words = self.program.words(&v.ty);
+                        let temp = self.temp(words);
+                        self.into(v, temp);
+                        // A part of another result may be there, so free that first.
+                        self.exit_scopes(0);
                         self.emit(Inst::Copy { dst: out, src: temp, words });
-                        None
+                        self.leave(Terminator::Return(None));
                     }
-                    (Some(v), None) => self.eval(v),
-                    (None, _) => None,
-                };
-                self.drop_scopes(0);
-                self.leave(Terminator::Return(result));
+                    (v, _) => {
+                        let result = v.as_ref().and_then(|v| self.eval(v));
+                        self.exit_scopes(0);
+                        self.leave(Terminator::Return(result));
+                    }
+                }
             }
         }
     }
 
     // ----- expressions -----
+
+    /// Free `value` if the function or loop is left before the next
+    /// `scopes.pop()`.
+    fn hold(&mut self, value: Reg, ty: &Type) {
+        let mut addr = value;
+        if ty.is_heap() {
+            addr = self.temp(1);
+            self.emit(Inst::Store { addr, offset: 0, value });
+        }
+        self.scopes.push(vec![Owner::Pending(addr, ty.clone())]);
+    }
 
     /// Address of a place. Non-places are materialized into a temporary.
     fn place(&mut self, e: &hir::Expr) -> Reg {
@@ -650,9 +950,9 @@ impl<'a> Builder<'a> {
             ExprKind::Index(vector, index) if matches!(vector.ty, Type::Vec(_)) => {
                 Some(self.vector_access(vector, index, e.span, RuntimeFn::VecGet, ty))
             }
-            ExprKind::Local(_) | ExprKind::Move(_) | ExprKind::Field(..) | ExprKind::Index(..) => {
-                let addr = self.place(e);
-                if e.ty.is_heap() && matches!(e.kind, ExprKind::Move(_)) {
+            ExprKind::Local(_) | ExprKind::Move(_) | ExprKind::Take(_) | ExprKind::Field(..) | ExprKind::Index(..) => {
+                let addr = self.place(if let ExprKind::Take(part) = &e.kind { part } else { e });
+                if e.ty.is_heap() && matches!(e.kind, ExprKind::Move(_) | ExprKind::Take(_)) {
                     let value = self.load(addr, 0, ty);
                     let zero = self.null();
                     self.emit(Inst::Store { addr, offset: 0, value: zero });
@@ -712,7 +1012,7 @@ impl<'a> Builder<'a> {
                 let (regs, borrowed) = self.arguments(args)?;
                 let dst = (!matches!(e.ty, Type::Unit | Type::Never)).then(|| self.reg(ty));
                 self.emit(Inst::Call { dst, function: *function, args: regs });
-                borrowed.into_iter().for_each(|addr| self.drop_addr(addr));
+                borrowed.into_iter().for_each(|(addr, ty)| self.drop_addr(addr, &ty));
                 dst
             }
             ExprKind::Spawn(function, args) => self.spawn(*function, args, e.span),
@@ -740,27 +1040,38 @@ impl<'a> Builder<'a> {
         let aggregate = self.program.is_aggregate(&e.ty);
         match &e.kind {
             ExprKind::StructLit(fields) => {
-                for (offset, value) in fields {
-                    let at = self.offset(dst, *offset);
-                    self.into(value, at);
-                }
+                self.fill(dst, &e.ty, |b| {
+                    for (offset, value) in fields {
+                        let at = b.offset(dst, *offset);
+                        b.into(value, at);
+                    }
+                });
             }
-            ExprKind::Variant(tag, fields) if aggregate => {
-                let tag = self.int(*tag as i64);
-                self.emit(Inst::Store { addr: dst, offset: 0, value: tag });
+            ExprKind::Variant(tag, fields) if aggregate => self.fill(dst, &e.ty, |b| {
+                let tag = b.int(*tag as i64);
+                b.emit(Inst::Store { addr: dst, offset: 0, value: tag });
+                let shared = b.program.owns(&e.ty);
                 for (offset, value) in fields {
-                    let at = self.offset(dst, *offset);
-                    self.into(value, at);
+                    let at = b.offset(dst, *offset);
+                    if shared {
+                        // Other variants keep other types of values here.
+                        let words = b.program.words(&value.ty);
+                        let own = b.temp(words);
+                        b.into(value, own);
+                        b.emit(Inst::Copy { dst: at, src: own, words });
+                    } else {
+                        b.into(value, at);
+                    }
                 }
-            }
-            ExprKind::Array(elems) => {
+            }),
+            ExprKind::Array(elems) => self.fill(dst, &e.ty, |b| {
                 let mut at = 0;
                 for value in elems {
-                    let addr = self.offset(dst, at);
-                    self.into(value, addr);
-                    at += self.program.words(&value.ty);
+                    let addr = b.offset(dst, at);
+                    b.into(value, addr);
+                    at += b.program.words(&value.ty);
                 }
-            }
+            }),
             ExprKind::Repeat(value, count) => {
                 if let Some(value) = self.eval(value) {
                     self.emit(Inst::Fill { dst, value, count: *count });
@@ -771,13 +1082,20 @@ impl<'a> Builder<'a> {
                 let Some((args, borrowed)) = self.arguments(args) else { return };
                 regs.extend(args);
                 self.emit(Inst::Call { dst: None, function: *function, args: regs });
-                borrowed.into_iter().for_each(|addr| self.drop_addr(addr));
+                borrowed.into_iter().for_each(|(addr, ty)| self.drop_addr(addr, &ty));
             }
             ExprKind::If { .. } | ExprKind::Match { .. } | ExprKind::Block(_) => self.control(e, Some(dst)),
             ExprKind::Try { .. } if aggregate => {
                 self.try_expr(e, Some(dst));
             }
-            ExprKind::Builtin(Builtin::Clone, args) if aggregate => self.into(&args[0], dst),
+            ExprKind::Builtin(Builtin::Clone, args) if aggregate => {
+                self.into(&args[0], dst);
+                // A temporary is its own already.
+                if is_place(&args[0]) && self.program.owns(&e.ty) {
+                    let site = self.location(e.span);
+                    self.clone_addr(dst, &e.ty, site);
+                }
+            }
             ExprKind::Builtin(Builtin::TaskWait, args) if aggregate => {
                 self.wait(&args[0], e, Some(dst));
             }
@@ -789,9 +1107,12 @@ impl<'a> Builder<'a> {
                 }
             }
             _ if aggregate => {
-                let src = self.place(e);
+                let src = self.place(if let ExprKind::Take(part) = &e.kind { part } else { e });
                 let words = self.program.words(&e.ty);
                 self.emit(Inst::Copy { dst, src, words });
+                if matches!(e.kind, ExprKind::Move(_) | ExprKind::Take(_)) && self.program.owns(&e.ty) {
+                    self.zero(src, words);
+                }
             }
             _ => {
                 if let Some(value) = self.eval(e) {
@@ -801,20 +1122,20 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// Also returns where borrowed heap temporaries are. The caller frees
+    /// Also returns where borrowed temporaries that own memory are. The caller frees
     /// them after the call.
-    fn arguments(&mut self, args: &[hir::Arg]) -> Option<(Vec<Reg>, Vec<Reg>)> {
+    fn arguments(&mut self, args: &[hir::Arg]) -> Option<(Vec<Reg>, Vec<Temporary>)> {
         let mut out = Vec::new();
         let mut pending = Vec::new();
         let mut borrowed = Vec::new();
         self.scopes.push(Vec::new());
         for a in args {
             match a {
-                hir::Arg::Value(v) | hir::Arg::Ref { place: v, .. } if v.ty.is_heap() && !matches!(v.kind, ExprKind::Local(_)) => {
+                hir::Arg::Value(v) | hir::Arg::Ref { place: v, .. } if v.ty.is_heap() && !is_place(v) => {
                     let addr = self.temp(1);
                     let zero = self.null();
                     self.emit(Inst::Store { addr, offset: 0, value: zero });
-                    self.scopes.last_mut().expect("argument scope").push(Owner::Pending(addr));
+                    self.scopes.last_mut().expect("argument scope").push(Owner::Pending(addr, v.ty.clone()));
                     let Some(value) = self.eval(v) else {
                         self.scopes.pop();
                         return None;
@@ -822,10 +1143,19 @@ impl<'a> Builder<'a> {
                     self.emit(Inst::Store { addr, offset: 0, value });
                     if matches!(a, hir::Arg::Ref { .. }) {
                         out.push(addr);
-                        borrowed.push(addr);
+                        borrowed.push((addr, v.ty.clone()));
                     } else {
                         out.push(value);
                         pending.push(addr);
+                    }
+                }
+                hir::Arg::Value(v) | hir::Arg::Ref { place: v, .. } if self.program.owns(&v.ty) && !is_place(v) => {
+                    let addr = self.temp(self.program.words(&v.ty));
+                    self.into(v, addr);
+                    self.scopes.last_mut().expect("argument scope").push(Owner::Pending(addr, v.ty.clone()));
+                    out.push(addr);
+                    if matches!(a, hir::Arg::Ref { .. }) {
+                        borrowed.push((addr, v.ty.clone()));
                     }
                 }
                 // Function values are copied, not moved, so the callee gets its own.
@@ -927,7 +1257,7 @@ impl<'a> Builder<'a> {
                 let value = self.eval(arg)?;
                 if arg.ty.is_heap() {
                     let site = self.location(e.span);
-                    self.runtime(RuntimeFn::HeapClone, vec![value, site], true)
+                    Some(self.clone_value(value, &arg.ty, site))
                 } else {
                     Some(value)
                 }
@@ -997,8 +1327,22 @@ impl<'a> Builder<'a> {
         for arg in &args[..args.len() - 1] {
             values.push(self.eval(arg)?);
         }
-        let element = element(self.program, &args.last()?.ty);
-        let handle = self.eval(args.last()?)?;
+        let list = args.last()?;
+        let element = element(self.program, &list.ty);
+        // Finding the list can leave the function.
+        let given = args.len().checked_sub(2).map(|n| &args[n]).filter(|a| self.program.owns(&a.ty) && !is_place(a));
+        let waits = given.filter(|_| matches!(builtin, VecPush | VecSet) && !matches!(list.kind, ExprKind::Local(_)));
+        if let Some(given) = waits {
+            self.hold(*values.last()?, &given.ty);
+        }
+        let handle = self.eval(list)?;
+        if waits.is_some() {
+            self.scopes.pop();
+        }
+        let owned = holds_owners(self.program, &list.ty).then(|| match &list.ty {
+            Type::Vec(t) | Type::Array(t, _) => (**t).clone(),
+            _ => Type::Error,
+        });
         match builtin {
             VecPush | VecSet => {
                 let value = values.pop()?;
@@ -1006,7 +1350,15 @@ impl<'a> Builder<'a> {
                     (RuntimeFn::VecPush(element), vec![handle, value, site])
                 } else if let Element::Words(words) = element {
                     let dst = self.runtime(RuntimeFn::VecAddr(element), vec![handle, values[0], site], true)?;
+                    if let Some(ty) = owned {
+                        self.drop_addr(dst, &ty);
+                    }
                     self.emit(Inst::Copy { dst, src: value, words });
+                    return None;
+                } else if let Some(ty) = owned {
+                    let addr = self.runtime(RuntimeFn::VecAddr(element), vec![handle, values[0], site], true)?;
+                    self.drop_addr(addr, &ty);
+                    self.emit(Inst::Store { addr, offset: 0, value });
                     return None;
                 } else {
                     (RuntimeFn::VecSet(element), vec![handle, values[0], value, site])
@@ -1024,6 +1376,11 @@ impl<'a> Builder<'a> {
                 Some(dst)
             }
             HeapReserve => self.runtime(RuntimeFn::HeapReserve, vec![handle, values[0], site], false),
+            HeapClear if owned.is_some() => {
+                let function = self.extra(Extra::Clear(list.ty.clone()));
+                self.emit(Inst::Call { dst: None, function, args: vec![handle] });
+                None
+            }
             HeapClear => self.runtime(RuntimeFn::HeapClear, vec![handle], false),
             HeapCapacity => self.runtime(RuntimeFn::HeapCapacity, vec![handle], true),
             TextAppend => self.runtime(RuntimeFn::TextAppend, vec![handle, values[0], site], false),
@@ -1076,8 +1433,11 @@ impl<'a> Builder<'a> {
     }
 
     fn match_expr(&mut self, scrutinee: &hir::Expr, arms: &[hir::Arm], dst: Option<Reg>) {
-        let Some(value) = self.eval(scrutinee) else { return };
         let aggregate = self.program.is_aggregate(&scrutinee.ty);
+        // What an arm does not take out of an owned value is freed at once.
+        let owned = self.program.owns(&scrutinee.ty) && !is_place(scrutinee);
+        let value = if aggregate && is_place(scrutinee) { Some(self.place(scrutinee)) } else { self.eval(scrutinee) };
+        let Some(value) = value else { return };
         let tag = if aggregate && matches!(scrutinee.ty, Type::Enum(_)) { self.load(value, 0, RegType::I64) } else { value };
         let done = self.block();
         for arm in arms {
@@ -1097,8 +1457,11 @@ impl<'a> Builder<'a> {
                 self.current = body;
                 next
             });
+            let mut owners = Vec::new();
             match &arm.pattern {
+                Pattern::Bind(local) if self.borrowed[*local] => self.homes[*local] = Home::Pointer(value),
                 Pattern::Bind(local) => {
+                    owners.extend(self.owned[*local].then_some(Owner::Local(*local)));
                     let at = self.local_addr(*local);
                     if aggregate {
                         let words = self.program.words(&scrutinee.ty);
@@ -1107,23 +1470,43 @@ impl<'a> Builder<'a> {
                         self.emit(Inst::Store { addr: at, offset: 0, value });
                     }
                 }
-                Pattern::Variant(_, binds) => {
+                Pattern::Variant(tag, binds) => {
+                    if let (true, Type::Enum(id)) = (owned, &scrutinee.ty) {
+                        for (ty, offset) in &self.program.enums[*id].variants[*tag].fields {
+                            if self.program.owns(ty) && !binds.iter().any(|b| b.0 == *offset) {
+                                let words = self.program.words(ty);
+                                let own = self.temp(words);
+                                let src = self.offset(value, *offset);
+                                self.emit(Inst::Copy { dst: own, src, words });
+                                self.drop_addr(own, ty);
+                            }
+                        }
+                    }
                     for &(offset, local) in binds {
-                        let at = self.local_addr(local);
                         let src = self.offset(value, offset);
+                        if self.borrowed[local] {
+                            self.homes[local] = Home::Pointer(src);
+                            continue;
+                        }
+                        owners.extend(self.owned[local].then_some(Owner::Local(local)));
+                        let at = self.local_addr(local);
                         // The local's type is that of the payload field.
                         let words = self.local_words(local);
                         self.emit(Inst::Copy { dst: at, src, words });
                     }
                 }
+                _ if owned && aggregate => self.drop_addr(value, &scrutinee.ty),
                 _ => {}
             }
+            self.scopes.push(owners);
             match dst {
                 Some(dst) => self.into(&arm.body, dst),
                 None => {
                     self.discard(&arm.body);
                 }
             }
+            self.drop_scopes(self.scopes.len() - 1);
+            self.scopes.pop();
             self.terminate(Terminator::Jump(done));
             // Exhaustiveness guarantees that nothing falls past the last arm.
             self.current = match next {
@@ -1154,6 +1537,8 @@ impl<'a> Builder<'a> {
         self.current = failed;
         let (err_ty, from) = self.program.enums[source_enum].variants[*err_tag].fields[0].clone();
         let to = self.program.enums[*ret_enum].variants[*ret_err_tag].fields[0].1;
+        // A part of another result may be there, so free that first.
+        self.exit_scopes(0);
         if let Some(out) = self.result_pointer {
             let new_tag = self.int(*ret_err_tag as i64);
             self.emit(Inst::Store { addr: out, offset: 0, value: new_tag });
@@ -1162,7 +1547,6 @@ impl<'a> Builder<'a> {
             let words = self.program.words(&err_ty);
             self.emit(Inst::Copy { dst, src, words });
         }
-        self.drop_scopes(0);
         self.terminate(Terminator::Return(None));
 
         self.current = ok;
@@ -1176,6 +1560,15 @@ impl<'a> Builder<'a> {
             }
             None => Some(self.load(source, offset, reg_type(self.program, &e.ty))),
         }
+    }
+}
+
+/// Whether a value stays where it is when it is read.
+fn is_place(e: &hir::Expr) -> bool {
+    match &e.kind {
+        ExprKind::Local(_) => true,
+        ExprKind::Field(base, _) | ExprKind::Index(base, _) => is_place(base),
+        _ => false,
     }
 }
 

@@ -64,8 +64,8 @@ pub(crate) fn wasm_runtime_c(ir: &qore_ir::Module) -> Result<String, String> {
     if uses_tasks(ir) {
         return Err("`spawn` does not work in WebAssembly".into());
     }
-    const WORKS: [&str; 11] =
-        ["text::", "_json::", "json::", "math::", "random::", "game::", "time::", "ai::teach", "ai::guess", "ai::sure", "db::"];
+    const WORKS: [&str; 12] =
+        ["text::", "_list::", "_json::", "json::", "math::", "random::", "game::", "time::", "ai::teach", "ai::guess", "ai::sure", "db::"];
     for inst in ir.functions.iter().flat_map(|f| &f.blocks).flat_map(|b| &b.insts) {
         let qore_ir::Inst::Runtime { function: qore_ir::RuntimeFn::Lib(f), .. } = inst else { continue };
         let name = f.get().name;

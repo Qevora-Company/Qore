@@ -265,14 +265,10 @@ impl<'a> Checker<'a> {
                 self.error("E0250", *span, "type arguments require a generic struct or enum");
                 Type::Error
             }
-            ast::TypeExpr::Vec { elem, span } => {
-                let elem = self.resolve_type(module, elem);
-                if elem.is_heap() {
-                    self.error("E0260", *span, "a `vec` cannot hold `vec` or `text` yet");
-                    return Type::Error;
-                }
-                Type::Vec(Box::new(elem))
-            }
+            ast::TypeExpr::Vec { elem, .. } => match self.resolve_type(module, elem) {
+                Type::Error => Type::Error,
+                elem => Type::Vec(Box::new(elem)),
+            },
             ast::TypeExpr::Task { elem, .. } => match self.resolve_type(module, elem) {
                 Type::Error => Type::Error,
                 elem => Type::Task(Box::new(elem)),
@@ -292,10 +288,6 @@ impl<'a> Checker<'a> {
             }
             ast::TypeExpr::Array { elem, len, .. } => {
                 let elem = self.resolve_type(module, elem);
-                if elem.is_heap() {
-                    self.error("E0260", t.span(), "heap owners cannot be stored in arrays");
-                    return Type::Error;
-                }
                 let n = match self.consts.eval(&self.items, module, len) {
                     Ok(Value::Int(n)) if (0..=i64::from(MAX_TYPE_WORDS)).contains(&n) => n as u32,
                     Ok(_) => {
@@ -334,9 +326,6 @@ impl<'a> Checker<'a> {
                     self.error("E0202", f.name.span, format!("duplicate field `{}`", f.name.name));
                 }
                 let ty = self.resolve_type(&module, &f.ty);
-                if ty.is_heap() {
-                    self.error("E0260", f.ty.span(), "heap owners cannot be stored in structs");
-                }
                 defs.push(FieldDef { name: f.name.name.clone(), public: true, ty, offset: 0 });
             }
             self.program.structs.push(StructDef { name, fields: defs, words: 0 });
@@ -354,17 +343,7 @@ impl<'a> Checker<'a> {
                 if !seen.insert(&v.name.name) {
                     self.error("E0202", v.name.span, format!("duplicate variant `{}`", v.name.name));
                 }
-                let fields = v
-                    .fields
-                    .iter()
-                    .map(|t| {
-                        let ty = self.resolve_type(&module, t);
-                        if ty.is_heap() {
-                            self.error("E0260", t.span(), "heap owners cannot be stored in enums");
-                        }
-                        (ty, 0)
-                    })
-                    .collect();
+                let fields = v.fields.iter().map(|t| (self.resolve_type(&module, t), 0)).collect();
                 defs.push(VariantDef { name: v.name.name.clone(), fields });
             }
             if defs.is_empty() {
@@ -545,11 +524,6 @@ impl<'a> Checker<'a> {
                 if target.ty != Type::Error {
                     self.require_mutable(&target, "assign to");
                 }
-                if target.ty.is_heap()
-                    && !matches!(target.kind, ExprKind::Local(id) if !matches!(self.locals[id].kind, LocalKind::Ref { .. }))
-                {
-                    self.error("E0260", target.span, "a borrowed heap owner cannot be rebound; mutate its contents instead");
-                }
                 let value = self.value(value, Some(&target.ty));
                 self.expect_type(&target.ty, &value.ty, value.span);
                 if let Some(op) = op {
@@ -651,13 +625,29 @@ impl<'a> Checker<'a> {
         self.consume(out)
     }
 
+    /// A field of a variable, from which it can be moved.
+    fn is_own_field(&self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Field(base, _) => match base.kind {
+                ExprKind::Local(id) => !matches!(self.locals[id].kind, LocalKind::Ref { .. }),
+                _ => self.is_own_field(base),
+            },
+            _ => false,
+        }
+    }
+
     fn consume(&mut self, mut out: Expr) -> Expr {
         if self.program.is_move(&out.ty) && is_place(&out) {
             match out.kind {
                 ExprKind::Local(id) if !matches!(self.locals[id].kind, LocalKind::Ref { .. }) => out.kind = ExprKind::Move(id),
+                _ if self.is_own_field(&out) => {
+                    let place = Expr { ty: out.ty.clone(), span: out.span, kind: out.kind };
+                    return Expr { ty: out.ty, span: out.span, kind: ExprKind::Take(Box::new(place)) };
+                }
                 _ => {
-                    let m = format!("cannot move a `{}` out of a borrow, field or element", self.name(&out.ty));
+                    let m = format!("cannot move a `{}` out of a borrow or element", self.name(&out.ty));
                     self.errors.push(wrap(Diagnostic::new("E0301", out.span, m), "copy it with `clone`", "clone"));
+                    return out;
                 }
             }
         }
@@ -665,11 +655,16 @@ impl<'a> Checker<'a> {
             && !matches!(
                 out.kind,
                 ExprKind::Move(_)
+                    | ExprKind::Take(_)
+                    | ExprKind::Try { .. }
                     | ExprKind::Call(..)
                     | ExprKind::If { .. }
                     | ExprKind::Match { .. }
                     | ExprKind::Block(_)
-                    | ExprKind::Builtin(Builtin::VecNew | Builtin::TextNew | Builtin::Clone | Builtin::TaskWait | Builtin::Lib(_), _)
+                    | ExprKind::Builtin(
+                        Builtin::VecNew | Builtin::VecPop | Builtin::TextNew | Builtin::Clone | Builtin::TaskWait | Builtin::Lib(_),
+                        _
+                    )
             )
         {
             return self.error("E0260", out.span, "heap values must be moved, constructed or returned as owned values");
@@ -745,9 +740,6 @@ impl<'a> Checker<'a> {
                 let Some(elem) = elem_ty else {
                     return self.error("E0222", span, "cannot infer the element type of an empty array");
                 };
-                if elem.is_heap() {
-                    return self.error("E0260", span, "heap owners cannot be stored in arrays");
-                }
                 if elem == Type::Unit {
                     return self.error("E0216", span, "cannot make an array of `()`");
                 }
@@ -784,7 +776,10 @@ impl<'a> Checker<'a> {
                 let base = self.expr(base, None);
                 match &base.ty {
                     Type::Struct(id) => match self.program.structs[*id].fields.iter().find(|f| f.name == field.name) {
-                        Some(f) => done(f.ty.clone(), ExprKind::Field(Box::new(base.clone()), f.offset)),
+                        Some(f) => {
+                            let (ty, offset) = (f.ty.clone(), f.offset);
+                            self.part(base, ty, span, |base| ExprKind::Field(Box::new(base), offset))
+                        }
                         None => {
                             let m = format!("`{}` has no field `{}`", self.name(&base.ty), field.name);
                             let fields = self.program.structs[*id].fields.iter().map(|f| f.name.as_str());
@@ -804,11 +799,10 @@ impl<'a> Checker<'a> {
                 let index = self.expr(index, Some(&Type::Int));
                 self.expect_type(&Type::Int, &index.ty, index.span);
                 match &base.ty {
-                    Type::Vec(elem) => {
+                    Type::Vec(elem) | Type::Array(elem, _) => {
                         let elem = (**elem).clone();
-                        self.with_owner(base, elem, |_, base, ty| Expr { ty, span, kind: ExprKind::Index(Box::new(base), Box::new(index)) })
+                        self.part(base, elem, span, |base| ExprKind::Index(Box::new(base), Box::new(index)))
                     }
-                    Type::Array(elem, _) => done((**elem).clone(), ExprKind::Index(Box::new(base.clone()), Box::new(index))),
                     Type::Error => done(Type::Error, ExprKind::Unit),
                     other => {
                         let m = format!("cannot index `{}`", self.name(other));
@@ -1070,17 +1064,16 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Heap receivers must be stable named slots, never raw addresses into a
-    /// vector. Operands are evaluated before the handle is read, so they
-    /// cannot leave a stale pointer after a reallocation or owner move.
+    /// Operands are evaluated before the handle is read from its place, so
+    /// they cannot leave a stale pointer after a reallocation or owner move.
     fn heap_operation(&mut self, b: Builtin, receiver: Expr, args: &[ast::Expr], span: Span) -> Expr {
         use Builtin::*;
         if matches!(receiver.ty, Type::Error | Type::Never) {
             return Expr { ty: Type::Error, ..receiver };
         }
         let mutates = matches!(b, VecPush | VecSet | VecPop | HeapReserve | HeapClear | TextAppend | TextAppendText);
-        if !receiver.ty.is_heap() || (mutates && !matches!(receiver.kind, ExprKind::Local(_))) {
-            return self.error("E0260", receiver.span, "heap operation needs a named vector or text owner");
+        if !receiver.ty.is_heap() || (mutates && !is_place(&receiver)) {
+            return self.error("E0260", receiver.span, "this needs a `vec` or `text` that is in a variable, field or element");
         }
         if mutates {
             self.require_mutable(&receiver, "mutate");
@@ -1118,17 +1111,14 @@ impl<'a> Checker<'a> {
             HeapCapacity => Type::Int,
             _ => Type::Unit,
         };
-        self.with_owner(receiver, ty, |c, receiver, ty| {
-            // Like `v[i]`: a struct stays in the vector until it is cloned.
-            let kind = match operands.pop() {
-                Some(index) if b == VecGet && c.program.is_aggregate(&ty) => ExprKind::Index(Box::new(receiver), Box::new(index)),
-                last => {
-                    operands.extend(last);
-                    operands.push(receiver);
-                    ExprKind::Builtin(b, operands)
-                }
-            };
-            Expr { ty, span, kind }
+        if b == VecGet && (self.program.is_aggregate(&ty) || ty.is_heap()) {
+            // Like `v[i]`: it stays in the vector until it is cloned.
+            let Some(index) = operands.pop() else { return Expr { ty: Type::Error, ..receiver } };
+            return self.part(receiver, ty, span, |list| ExprKind::Index(Box::new(list), Box::new(index)));
+        }
+        self.with_owner(receiver, ty, |_, receiver, ty| {
+            operands.push(receiver);
+            Expr { ty, span, kind: ExprKind::Builtin(b, operands) }
         })
     }
 
@@ -1398,9 +1388,14 @@ impl<'a> Checker<'a> {
         let mut catch_all = false;
         let mut seen: Vec<Pattern> = Vec::new();
         let mut binds_move = false;
+        // Parts of something that cannot be moved are borrowed.
+        let borrowed = match scrutinee.kind {
+            ExprKind::Local(id) => matches!(self.locals[id].kind, LocalKind::Ref { .. }),
+            _ => is_place(&scrutinee),
+        };
         for arm in arms {
             self.scopes.push(HashMap::new());
-            let pattern = self.pattern(&arm.pattern, &ty, &mut binds_move);
+            let pattern = self.pattern(&arm.pattern, &ty, borrowed, &mut binds_move);
             let duplicate = seen.iter().any(|p| match (p, &pattern) {
                 (Pattern::Int(a), Pattern::Int(b)) => a == b,
                 (Pattern::Bool(a), Pattern::Bool(b)) => a == b,
@@ -1450,14 +1445,9 @@ impl<'a> Checker<'a> {
             self.error("E0401", span, "match is not exhaustive; add a `_` arm");
         }
         // Binding a move-type payload consumes the scrutinee.
-        if binds_move && is_place(&scrutinee) {
-            match scrutinee.kind {
-                ExprKind::Local(id) if !matches!(self.locals[id].kind, LocalKind::Ref { .. }) => scrutinee.kind = ExprKind::Move(id),
-                _ => {
-                    let d = Diagnostic::new("E0301", scrutinee.span, "cannot move out of a borrow, field or element in `match`")
-                        .with_note("match on `clone(..)` instead");
-                    self.errors.push(d);
-                }
+        if binds_move && !borrowed {
+            if let ExprKind::Local(id) = scrutinee.kind {
+                scrutinee.kind = ExprKind::Move(id);
             }
         }
         let all_never = !out.is_empty() && out.iter().all(|a| a.body.ty == Type::Never);
@@ -1465,7 +1455,8 @@ impl<'a> Checker<'a> {
         Expr { ty, span, kind: ExprKind::Match { scrutinee: Box::new(scrutinee), arms: out } }
     }
 
-    fn pattern(&mut self, p: &ast::Pattern, ty: &Type, binds_move: &mut bool) -> Pattern {
+    fn pattern(&mut self, p: &ast::Pattern, ty: &Type, borrowed: bool, binds_move: &mut bool) -> Pattern {
+        let kind = |c: &Self, ty: &Type| if borrowed && c.program.is_move(ty) { LocalKind::Ref { mutable: false } } else { LocalKind::Let };
         let mismatch = |c: &mut Self| {
             if *ty != Type::Error {
                 let m = format!("pattern does not match `{}`", c.name(ty));
@@ -1477,7 +1468,8 @@ impl<'a> Checker<'a> {
             ast::PatternKind::Wildcard => Pattern::Any,
             ast::PatternKind::Binding(name) => {
                 *binds_move |= self.program.is_move(ty);
-                Pattern::Bind(self.declare(name, ty.clone(), LocalKind::Let))
+                let kind = kind(self, ty);
+                Pattern::Bind(self.declare(name, ty.clone(), kind))
             }
             ast::PatternKind::Int { negative, magnitude } => {
                 let v = if *negative { 0i64.checked_sub_unsigned(*magnitude) } else { i64::try_from(*magnitude).ok() };
@@ -1513,7 +1505,8 @@ impl<'a> Checker<'a> {
                                 self.error("E0202", name.span, format!("`{}` is bound twice", name.name));
                             }
                             *binds_move |= self.program.is_move(&fty);
-                            binds.push((offset, self.declare(name, fty, LocalKind::Let)));
+                            let kind = kind(self, &fty);
+                            binds.push((offset, self.declare(name, fty, kind)));
                         }
                         _ => {
                             self.error("E0402", sub.span, "nested patterns are not supported yet; bind a name or use `_`");

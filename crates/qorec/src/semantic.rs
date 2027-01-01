@@ -253,7 +253,11 @@ fn visit_expr(expr: &Expr, edges: &mut Edges) {
                 }
             }
         }
-        ExprKind::Field(base, _) | ExprKind::Repeat(base, _) | ExprKind::Unary(_, base) | ExprKind::Try { value: base, .. } => {
+        ExprKind::Field(base, _)
+        | ExprKind::Take(base)
+        | ExprKind::Repeat(base, _)
+        | ExprKind::Unary(_, base)
+        | ExprKind::Try { value: base, .. } => {
             visit_expr(base, edges);
         }
         ExprKind::Index(left, right) | ExprKind::Binary(_, left, right) => {

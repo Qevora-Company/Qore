@@ -1,0 +1,4 @@
+// expect: E0301
+fn eat(t: text) {}
+fn main() { let words: vec[text] = ["a"]
+ for w in words { eat(w) } }

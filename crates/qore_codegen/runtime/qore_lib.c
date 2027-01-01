@@ -337,6 +337,184 @@ qore_heap *qore_text_part(STR(self), STR(separator), int64_t index, AT) {
     }
 }
 
+/* An element of a `vec[text]`. Eight bytes also where addresses are shorter. */
+typedef struct {
+    _Alignas(8) qore_heap *text;
+} word_slot;
+
+static void push_text(qore_heap *list, view v, AT) {
+    qore_heap *text = new_text(v, at);
+    reserve_elements(list, list->len + 1, at);
+    ((word_slot *)list->data)[list->len++].text = text;
+}
+
+qore_heap *qore_text_split(STR(self), STR(separator), AT) {
+    view s = VIEW(self), w = VIEW(separator);
+    if (!w.n) fail_with("the separator is empty", at);
+    qore_heap *list = heap_create(sizeof(word_slot), at);
+    const char *p;
+    while ((p = find_bytes(s, w))) {
+        size_t n = (size_t)(p - s.p);
+        push_text(list, (view){s.p, n}, at);
+        s.p = p + w.n;
+        s.n -= n + w.n;
+    }
+    push_text(list, s, at);
+    return list;
+}
+
+qore_heap *qore_text_lines(STR(self), AT) {
+    view s = VIEW(self);
+    qore_heap *list = heap_create(sizeof(word_slot), at);
+    while (s.n) {
+        const char *p = memchr(s.p, '\n', s.n);
+        size_t n = p ? (size_t)(p - s.p) : s.n;
+        push_text(list, (view){s.p, n && s.p[n - 1] == '\r' ? n - 1 : n}, at);
+        n += p != NULL;
+        s.p += n;
+        s.n -= n;
+    }
+    return list;
+}
+
+qore_heap *qore_text_words(STR(self), AT) {
+    view s = VIEW(self);
+    qore_heap *list = heap_create(sizeof(word_slot), at);
+    for (size_t i = 0; i < s.n;) {
+        while (i < s.n && is_space(s.p[i])) i++;
+        size_t start = i;
+        while (i < s.n && !is_space(s.p[i])) i++;
+        if (i > start) push_text(list, (view){s.p + start, i - start}, at);
+    }
+    return list;
+}
+
+qore_heap *qore__list_join(const qore_heap *list, STR(between), AT) {
+    const word_slot *words = (const word_slot *)list->data;
+    qore_heap *h = heap_create(1, at);
+    for (size_t i = 0; i < list->len; i++) {
+        if (i) append_view(h, VIEW(between), at);
+        append_view(h, view_of(words[i].text, 1), at);
+    }
+    return h;
+}
+
+static void *sort_room(size_t n, AT) {
+    void *p = malloc(n * 8);
+    if (!p) fail_with("heap allocation failed", at);
+    return p;
+}
+
+/* What compiled programs keep numbers in. To C, `long` is another type. */
+typedef long long list_word;
+
+static void sort_words(list_word *list, size_t n, AT) {
+    enum { SMALL = 32, MANY = 1024 };
+    if (n < MANY) {
+        list_word room[MANY], *from = list, *to = room;
+        for (size_t start = 0; start < n; start += SMALL) {
+            size_t end = start + SMALL < n ? start + SMALL : n;
+            for (size_t i = start + 1; i < end; i++) {
+                list_word x = list[i];
+                size_t j = i;
+                for (; j > start && list[j - 1] > x; j--) list[j] = list[j - 1];
+                list[j] = x;
+            }
+        }
+        for (size_t run = SMALL; run < n; run *= 2) {
+            for (size_t start = 0; start < n; start += 2 * run) {
+                size_t a = start, middle = start + run < n ? start + run : n, b = middle;
+                size_t end = middle + run < n ? middle + run : n, out = start;
+                while (a < middle && b < end) {
+                    bool second = from[b] < from[a];
+                    to[out++] = second ? from[b] : from[a];
+                    b += second;
+                    a += !second;
+                }
+                while (a < middle) to[out++] = from[a++];
+                while (b < end) to[out++] = from[b++];
+            }
+            list_word *other = from;
+            from = to;
+            to = other;
+        }
+        if (from != list) memcpy(list, from, n * 8);
+        return;
+    }
+    /* By one byte after the other, from the lowest. Most numbers are small, so
+     * most of the higher bytes are equal and cost nothing. */
+    size_t (*counts)[256] = calloc(8, sizeof *counts);
+    if (!counts) fail_with("heap allocation failed", at);
+    bool sorted = true;
+    for (size_t i = 0; i < n; i++) {
+        uint64_t x = (uint64_t)list[i] ^ (1ULL << 63);
+        for (int byte = 0; byte < 8; byte++) counts[byte][x >> (8 * byte) & 255]++;
+        sorted &= !i || list[i - 1] <= list[i];
+    }
+    if (!sorted) {
+        list_word *room = sort_room(n, at), *from = list, *to = room;
+        for (int byte = 0; byte < 8; byte++) {
+            size_t *count = counts[byte], before = 0;
+            if (count[((uint64_t)from[0] ^ (1ULL << 63)) >> (8 * byte) & 255] == n) continue;
+            for (int i = 0; i < 256; i++) {
+                size_t here = count[i];
+                count[i] = before;
+                before += here;
+            }
+            for (size_t i = 0; i < n; i++) {
+                uint64_t x = (uint64_t)from[i] ^ (1ULL << 63);
+                to[count[x >> (8 * byte) & 255]++] = from[i];
+            }
+            list_word *other = from;
+            from = to;
+            to = other;
+        }
+        if (from != list) memcpy(list, from, n * 8);
+        free(room);
+    }
+    free(counts);
+}
+
+void qore__list_sort_int(qore_heap *list, AT) {
+    sort_words((list_word *)list->data, list->len, at);
+}
+
+/* The bits of numbers sort like an `int` once those of negative ones are
+ * turned around. What is not a number goes to one of the ends. */
+void qore__list_sort_float(qore_heap *list, AT) {
+    list_word *bits = (list_word *)list->data;
+    for (size_t i = 0; i < list->len; i++) bits[i] ^= (list_word)((uint64_t)(bits[i] >> 63) >> 1);
+    sort_words(bits, list->len, at);
+    for (size_t i = 0; i < list->len; i++) bits[i] ^= (list_word)((uint64_t)(bits[i] >> 63) >> 1);
+}
+
+static bool text_before(const word_slot *a, const word_slot *b) {
+    view x = view_of(a->text, 1), y = view_of(b->text, 1);
+    int order = memcmp(x.p, y.p, x.n < y.n ? x.n : y.n);
+    return order < 0 || (!order && x.n < y.n);
+}
+
+/* In the order of their bytes, which is also that of Unicode. */
+void qore__list_sort_text(qore_heap *list, AT) {
+    size_t n = list->len;
+    if (n < 2) return;
+    word_slot *own = (word_slot *)list->data, *room = sort_room(n, at), *from = own, *to = room;
+    for (size_t run = 1; run < n; run *= 2) {
+        for (size_t start = 0; start < n; start += 2 * run) {
+            size_t a = start, middle = start + run < n ? start + run : n, b = middle;
+            size_t end = middle + run < n ? middle + run : n, out = start;
+            while (a < middle && b < end) to[out++] = text_before(&from[b], &from[a]) ? from[b++] : from[a++];
+            while (a < middle) to[out++] = from[a++];
+            while (b < end) to[out++] = from[b++];
+        }
+        word_slot *other = from;
+        from = to;
+        to = other;
+    }
+    if (from != own) memcpy(own, from, n * sizeof *own);
+    free(room);
+}
+
 static bool parse_int(view v, int64_t *out) {
     bool negative = v.n && v.p[0] == '-';
     size_t i = v.n && (v.p[0] == '-' || v.p[0] == '+');

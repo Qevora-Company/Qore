@@ -11,7 +11,7 @@ pub use lower::lower;
 pub use qore_sema::library::{Kind, Lib};
 use serde::Serialize;
 
-pub const IR_SCHEMA_VERSION: u32 = 6;
+pub const IR_SCHEMA_VERSION: u32 = 7;
 
 pub type Reg = u32;
 pub type BlockId = u32;
@@ -22,7 +22,8 @@ pub enum RegType {
     I64,
     F64,
     /// The owner of a `text` or `vec`, or null. Memory that holds one never
-    /// holds anything else.
+    /// holds anything else, except that `Copy` moves it and `Fill` with zero
+    /// makes it null.
     Heap,
 }
 
@@ -268,4 +269,6 @@ pub struct Module {
     pub functions: Vec<Function>,
     pub strings: Vec<String>,
     pub main: usize,
+    /// Whether structs, enums, arrays or lists hold owners of other lists.
+    pub nested_owners: bool,
 }

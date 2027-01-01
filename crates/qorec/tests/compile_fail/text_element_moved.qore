@@ -1,0 +1,3 @@
+// expect: E0301
+fn main() { let words: vec[text] = ["a"]
+ let w = words[0] }

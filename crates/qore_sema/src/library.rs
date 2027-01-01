@@ -17,6 +17,10 @@ pub enum Kind {
     Str,
     /// The `text` to add to. Always last.
     Out,
+    /// A `vec[text]`, which is only read.
+    Words,
+    /// A list whose elements it may move. Always last.
+    List,
 }
 
 #[derive(Debug)]
@@ -52,7 +56,7 @@ impl Lib {
 
     /// Whether the function changes its last argument.
     pub fn appends(self) -> bool {
-        self.get().params.last() == Some(&Kind::Out)
+        matches!(self.get().params.last(), Some(Kind::Out | Kind::List))
     }
 }
 
@@ -77,6 +81,8 @@ fn parse(signature: &'static str, about: &'static str) -> Function {
             "float" => Kind::Float,
             "bool" => Kind::Bool,
             "out" => Kind::Out,
+            "words" => Kind::Words,
+            "list" => Kind::List,
             _ => Kind::Str,
         })
         .collect();
@@ -85,6 +91,7 @@ fn parse(signature: &'static str, about: &'static str) -> Function {
         "float" => Type::Float,
         "bool" => Type::Bool,
         "text" => Type::Text,
+        "vec[text]" => Type::Vec(Box::new(Type::Text)),
         _ => Type::Unit,
     };
     Function { name, signature, about, params, ret, symbol: format!("qore_{}", name.replace("::", "_")) }
@@ -94,6 +101,11 @@ const TABLE: &[(&str, &str)] = &[
     // Used by `to_json` and `json { .. }`.
     ("_json::text(value: str, to: out)", ""),
     ("_json::float(value: float, to: out)", ""),
+    // Methods of lists.
+    ("_list::join(words: words, between: str) -> text", ""),
+    ("_list::sort_int(list: list)", ""),
+    ("_list::sort_float(list: list)", ""),
+    ("_list::sort_text(list: list)", ""),
     // Methods of `text` and `str`.
     ("text::contains(self, what: str) -> bool", "Whether `what` is somewhere in it."),
     ("text::starts_with(self, what: str) -> bool", "Whether it starts with `what`."),
@@ -105,6 +117,9 @@ const TABLE: &[(&str, &str)] = &[
     ("text::lower(self) -> text", "With A to Z made small."),
     ("text::upper(self) -> text", "With a to z made capital."),
     ("text::replace(self, what: str, with: str) -> text", "With every `what` replaced."),
+    ("text::split(self, separator: str) -> vec[text]", "The parts between separators, as a list."),
+    ("text::lines(self) -> vec[text]", "Its lines, without their line breaks."),
+    ("text::words(self) -> vec[text]", "The parts between spaces and line breaks. None of them is empty."),
     ("text::parts(self, separator: str) -> int", "How many parts there are between separators."),
     ("text::part(self, separator: str, index: int) -> text", "One part, counted from 0. Empty if there is none."),
     ("text::to_int(self, otherwise: int) -> int", "The number it holds, or `otherwise`."),
@@ -304,7 +319,7 @@ mod tests {
         for f in all() {
             assert_eq!(Lib::find(f.name).unwrap().get().signature, f.signature, "{} is declared twice", f.name);
             assert_eq!(f.signature.contains("->"), f.ret != Type::Unit, "{}", f.name);
-            assert!(f.params.iter().rev().skip(1).all(|k| *k != Kind::Out), "{}", f.name);
+            assert!(f.params.iter().rev().skip(1).all(|k| !matches!(k, Kind::Out | Kind::List)), "{}", f.name);
         }
     }
 }

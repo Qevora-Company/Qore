@@ -1,0 +1,5 @@
+// expect: E0302
+fn main() { let row = [1, 2]
+ let rows: vec[vec[int]] = [[1], [2]]
+ let all = [rows]
+ print(rows) }

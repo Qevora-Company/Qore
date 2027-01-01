@@ -14,6 +14,9 @@ Made from `crates/qore_sema/src/library.rs` by `qore library`. A `str` parameter
 - `.lower() -> text`: With A to Z made small.
 - `.upper() -> text`: With a to z made capital.
 - `.replace(what: str, with: str) -> text`: With every `what` replaced.
+- `.split(separator: str) -> vec[text]`: The parts between separators, as a list.
+- `.lines() -> vec[text]`: Its lines, without their line breaks.
+- `.words() -> vec[text]`: The parts between spaces and line breaks. None of them is empty.
 - `.parts(separator: str) -> int`: How many parts there are between separators.
 - `.part(separator: str, index: int) -> text`: One part, counted from 0. Empty if there is none.
 - `.to_int(otherwise: int) -> int`: The number it holds, or `otherwise`.

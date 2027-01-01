@@ -1,5 +1,0 @@
-// expect: E0260
-fn main() {
-    let v: vec[int] = vec_new()
-    let a = [v]
-}

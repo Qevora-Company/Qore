@@ -1,0 +1,29 @@
+Hi, Ada!
+Person { name: "Ada L", age: 36, tags: ["math", "code"] }
+{"name":"Ada L","age":36,"tags":["math","code"]}
+Grace Ada L ["math", "code"] 2
+["navy", "cobol"]
+cobol
+0
+Zed:9 Bea:20 Ada L:36 
+Ada L
+Temp
+7
+["Zed", "Bea"]
+[Person { name: "Bea", age: 20, tags: [] }]
+one two three three
+[]
+size 33
+all 4
+5
+Person { name: "ab+cde", age: 5, tags: ["ab", "cde"] }
+error: no name
+error: no name
+[[0, 0, 0, 9], [0, 0, 5]]
+120
+Customer { person: Person { name: "Cy", age: 3, tags: [] }, address: Address { city: "Giza", zip: 2 }, orders: [[1], [2, 3, 4]] }
+["x", "y"]
+n0
+n2
+true
+0

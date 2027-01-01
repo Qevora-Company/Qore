@@ -1,0 +1,5 @@
+// expect: E0236
+struct P { name: text }
+fn main() { let p = P { name: "a" }
+ let f = || p.name.len()
+ print(f()) }

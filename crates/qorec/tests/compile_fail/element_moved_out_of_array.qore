@@ -1,0 +1,3 @@
+// expect: E0301
+fn main() { let a = [text_new("a"), text_new("b")]
+ let t = a[0] }

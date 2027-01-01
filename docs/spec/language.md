@@ -84,7 +84,7 @@ braces, including one with strings in it, on one line. `{x:.2}` writes a `float`
 with that many decimals, up to 17. `{{` and `}}` are plain braces. Values are
 computed from left to right before anything is written. Structs, enums, arrays
 and vectors are written as `Point { x: 1.0, y: 2.0 }`, `Some(3)` and
-`[1, 2]`; a `str` inside them is quoted, without escapes. `print`, `write` and
+`[1, 2]`; a `str` or `text` inside them is quoted, without escapes. `print`, `write` and
 `append` write the parts directly, without building a `text` first.
 
 `\x1b` and the like in a string are ASCII characters by their hexadecimal code.
@@ -107,11 +107,18 @@ A struct named `json` in the program takes the place of this form.
 ## Ownership and borrowing
 
 * `int`, `float`, `bool`, `str` and enums without payloads are **copied**.
-* Structs, arrays and enums with payloads are **moved** when used by value
-  (bound, assigned, passed, returned, stored, or matched with a binding that
-  takes a moved payload). Using a moved variable is an error until it is
+* `text`, `vec`, structs, arrays and enums with payloads are **moved** when used
+  by value (bound, assigned, passed, returned, stored, or matched with a binding
+  that takes a moved payload). Using a moved variable is an error until it is
   assigned again.
-* A move out of a field, element or borrow is an error. `clone(x)` copies.
+* A field can be moved out of a variable, as in `let n = person.name`. Then
+  `person` as a whole cannot be used until the field is assigned again; its other
+  fields can.
+* A move out of an element or a borrow is an error. `clone(x)` copies all that `x`
+  holds.
+* `match` on a borrow, field or element borrows the payloads that would move, so
+  `match self { Shape::Named(t) => t.len(), .. }` works for `&self`. What is
+  matched cannot change until the arm is done.
 * A parameter of type `&T` or `&mut T` borrows. The caller writes `&x` or
   `&mut x`; a reference parameter can be passed on by name. A temporary value
   can be passed for a `&T` as it is; it lives until the call returns.
@@ -199,7 +206,7 @@ cannot be compared or printed. Making and calling one allocates nothing.
 
 `list.map(f)` makes a new list from what `f` returns for each element, and
 `list.filter(f)` keeps the elements for which `f` returns `true`. Both borrow
-structs: `players.filter(|p| p.wins > 3)`.
+structs, texts and lists: `players.filter(|p| p.wins > 3)`.
 
 ## Tasks
 
@@ -291,12 +298,13 @@ lowered integer/boolean subset over a stated finite input domain.
 ## Scoped heap collections and text
 
 ```qore
-struct Player { name: str, score: int }
+struct Player { name: text, score: int, tags: vec[text] }
 
 fn main() {
     var players: vec[Player] = []
-    players.push(Player { name: "Ada", score: 3 })
+    players.push(Player { name: "Ada", score: 3, tags: ["new"] })
     players[0].score += 1
+    players[0].name.append(" L.")
     for p in players { print("{p.name}: {p.score}") }
 
     let zeros: vec[int] = [0; players.len() * 10]
@@ -306,11 +314,16 @@ fn main() {
 }
 ```
 
-`vec[T]` is a growable, heap-backed vector of anything but `vec` and `text`.
+`vec[T]` is a growable, heap-backed vector of any type, `text` and other vectors
+included. A struct or enum can hold a `vec` of itself, which makes trees.
 `[a, b]`, `[]` and `[value; count]` build one where a `vec` is expected; that
-count may be computed at run time. `v[i]` reads, assigns and borrows elements
+count may be computed at run time, and every element is a copy of its own, so
+`[[0; width]; height]` is a table. `v[i]` reads, assigns and borrows elements
 like those of an array, except that an element of a `vec[bool]` cannot be
-borrowed. A struct stays in the vector until it is cloned or popped. The
+borrowed. A struct, text or list stays in the vector until it is cloned or popped.
+`v.sort()` sorts numbers from small to large and texts by their bytes, and
+`v.join(", ")` makes one `text` of a `vec[text]`; `split`, `lines` and `words` of a
+`text` go the other way. The
 functions `vec_new()`, `vec_push(v, x)`, `vec_set(v, i, x)`, `vec_get(v, i)` and
 `vec_pop(v)` do the same as the literals and methods. No call can grow, shrink
 or replace a vector while one of its elements is borrowed. Bounds and empty-pop
@@ -323,13 +336,12 @@ append), `text_eq(t, str)`, `print(t)`, and `write(t)` are supported.
 Both types are move-only, with explicit deep `clone`. They may be bound
 or moved into local owners, passed by value to a function, returned by
 value, or borrowed through `&` / `&mut` parameters, including generic functions. Mutating built-ins take a named mutable owner
-or mutable borrowed parameter; a borrowed owner cannot be rebound.
+or mutable borrowed parameter, or a field or element of one.
 Other operands are evaluated before the receiver's handle is loaded.
-Owners can be produced by conditionals, match arms (on non-heap values),
-blocks and function calls. They cannot be embedded in arrays, structs or
-enums or matched directly in this preview. Heap built-ins that change their
-owner require a named one or a borrowed parameter. Constructed and returned values can
-be discarded safely. The compiler clears moved slots and releases owners
+Owners can be produced by conditionals, match arms, blocks and function calls,
+and kept in structs, enums, arrays and lists, which free them. A `text` cannot be
+matched directly. A closure cannot capture an owner. Constructed and returned
+values can be discarded safely. The compiler clears moved slots and releases owners
 on normal scope exit, break, continue, return and error propagation with
 `?`. During argument evaluation, previously evaluated owned arguments are
 staged in temporary owner slots until the actual call transfers them to the
@@ -348,9 +360,9 @@ is not formally verified.
 
 ## Not in 1.1.0
 
-General heap ownership (nested owners), trait bounds and traits,
-`use`, other integer widths, C or Rust interop, `async`, channels between tasks,
-WebAssembly and cross-compilation.
+Owners inside structs, enums, arrays and lists, and WebAssembly came after it.
+Still missing: trait bounds and traits, `use`, other integer widths, C or Rust
+interop, `async`, channels between tasks and cross-compilation.
 
 ### Disjoint borrows and verification contracts
 

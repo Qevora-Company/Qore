@@ -150,7 +150,7 @@ impl Checker<'_> {
         }
         let ty = value.ty.clone();
         match &ty {
-            Type::Str if quoted && !w.json => {
+            Type::Str | Type::Text if quoted && !w.json => {
                 w.put_str("\"", span);
                 w.put(value, None);
                 w.put_str("\"", span);
@@ -208,7 +208,8 @@ impl Checker<'_> {
                     }
                     for (i, (ty, offset)) in variant.fields.iter().enumerate() {
                         inner.put_str(if i == 0 { open } else { comma }, span);
-                        let local = self.temp(ty.clone(), LocalKind::Let, span);
+                        let kind = if self.program.is_move(ty) { LocalKind::Ref { mutable: false } } else { LocalKind::Let };
+                        let local = self.temp(ty.clone(), kind, span);
                         binds.push((*offset, local));
                         self.show(Expr { ty: ty.clone(), span, kind: ExprKind::Local(local) }, decimals, true, &mut inner, depth + 1);
                     }

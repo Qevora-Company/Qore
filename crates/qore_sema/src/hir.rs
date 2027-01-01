@@ -19,7 +19,7 @@ pub enum Type {
     Float,
     Bool,
     Str,
-    /// Scoped heap owner; cannot be stored inside aggregates.
+    /// The owner of a list. Whatever holds one frees it.
     Vec(Box<Type>),
     Text,
     /// A call that runs in another thread. Copies stand for the same one.
@@ -120,6 +120,18 @@ impl Program {
         (self.is_aggregate(ty) && !matches!(ty, Type::Fn(..))) || ty.is_heap()
     }
 
+    /// Whether a value leads to heap memory that must be freed with it. All
+    /// words zero is a valid value of such a type, which owns nothing.
+    pub fn owns(&self, ty: &Type) -> bool {
+        match ty {
+            Type::Vec(_) | Type::Text => true,
+            Type::Struct(id) => self.structs[*id].fields.iter().any(|f| self.owns(&f.ty)),
+            Type::Enum(id) => self.enums[*id].variants.iter().flat_map(|v| &v.fields).any(|f| self.owns(&f.0)),
+            Type::Array(elem, _) => self.owns(elem),
+            _ => false,
+        }
+    }
+
     pub fn type_name(&self, ty: &Type) -> String {
         match ty {
             Type::Int => "int".into(),
@@ -155,7 +167,8 @@ impl Program {
 pub enum LocalKind {
     Let,
     Var,
-    /// A borrowed parameter, or an element borrowed by a `for` loop.
+    /// A borrowed parameter, or a part of a value that a `for` loop or
+    /// `match` borrows.
     Ref {
         mutable: bool,
     },
@@ -276,6 +289,9 @@ pub enum ExprKind {
     Local(usize),
     /// A by-value use that invalidates the local.
     Move(usize),
+    /// The same for a field of a local. Nothing is left there.
+    /// The compiler also moves elements out of temporaries.
+    Take(Box<Expr>),
     Field(Box<Expr>, u32),
     Index(Box<Expr>, Box<Expr>),
     StructLit(Vec<(u32, Expr)>),

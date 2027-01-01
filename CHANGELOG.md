@@ -11,6 +11,13 @@
 * **Games.** `game::` draws, plays tones, and reads keys, the mouse and fingers, in the
   browser. Try `examples/stars.qore`.
 * `math::`: sine, cosine, powers, logarithms and rounding.
+* **`text` and lists anywhere.** Structs, enums, arrays and lists can hold `text` and
+  other lists: `vec[text]`, `vec[vec[int]]`, `struct Person { name: text }`, trees.
+  Everything is freed exactly once, without a garbage collector.
+* Fields can be moved out of a variable: `let n = person.name`.
+* `match` on something borrowed borrows its parts instead of refusing.
+* `split`, `lines`, `words` and `join` turn text into lists and back, and `sort` sorts
+  lists of numbers and texts.
 
 Still missing: answers of an AI word by word, picture files and sound files in games,
 and WebAssembly with the compiler of the Windows setup.

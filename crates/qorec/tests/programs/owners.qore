@@ -1,0 +1,201 @@
+// Values that own text and lists, wherever they are kept and however control
+// leaves the code around them. Nothing may leak, and nothing may be freed twice.
+
+struct Item { name: text, count: int }
+struct Box[T] { value: T }
+struct Pair[A, B] { first: A, second: B }
+struct Shelf { label: text, items: vec[Item], spare: [Item; 2] }
+enum Option[T] { Some(T), None }
+enum Outcome { Ok(Item), Err(text) }
+enum Json { Null, Number(float), Word(text), List(vec[Json]), Object(vec[Entry]) }
+struct Entry { key: text, value: Json }
+
+fn item(name: str, count: int) -> Item { Item { name: text_new(name), count: count } }
+
+fn check(name: str) -> Outcome {
+    if name.len() > 3 { return Outcome::Err("{name} is too long") }
+    Outcome::Ok(item(name, name.len()))
+}
+
+// Leaves in the middle of a struct, a list, an array, a call and an index.
+fn early(a: str, b: str, c: str) -> Outcome {
+    let one = Pair { first: check(a)?, second: check(b)? }
+    var list: vec[Item] = [clone(one.first), check(c)?]
+    let two = [check(a)?, check(c)?]
+    list.push(check(b)?)
+    list[check(a)?.count - check(a)?.count] = item("new", 1)
+    var deep: vec[vec[text]] = [["{a}", "{b}"], []]
+    deep[check(c)?.count - c.len()].push("{c}")
+    deep[1] = ["x", check(c)?.name]
+    Outcome::Ok(join(one.second, check(c)?, &two[0].name, list, deep))
+}
+
+fn join(a: Item, b: Item, c: &text, list: vec[Item], deep: vec[vec[text]]) -> Item {
+    var name = "{a.name}{b.name}{c}"
+    for i in list { name.append("/{i.name}") }
+    for row in deep { for word in row { name.append("-{word}") } }
+    Item { name: name, count: a.count + b.count }
+}
+
+fn show(o: Outcome) {
+    match o {
+        Outcome::Ok(i) => print("{i.name} {i.count}"),
+        Outcome::Err(why) => print("error: {why}"),
+    }
+}
+
+fn first[T](list: vec[T]) -> Option[T] {
+    var list = list
+    if len(list) == 0 { return Option::None }
+    Option::Some(list.pop())
+}
+
+fn encode(j: &Json) -> text {
+    match j {
+        Json::Null => "null",
+        Json::Number(n) => "{n}",
+        Json::Word(w) => "\"{w}\"",
+        Json::List(all) => {
+            var out = text_new("[")
+            for one in all {
+                if len(out) > 1 { out.append(",") }
+                out.append(encode(one))
+            }
+            out.append("]")
+            out
+        }
+        Json::Object(all) => {
+            var out = text_new("")
+            for e in all { out.append("{e.key}={encode(&e.value)};") }
+            out
+        }
+    }
+}
+
+fn swap(list: &mut vec[Item], i: int, j: int) {
+    let held = clone(list[i])
+    list[i] = clone(list[j])
+    list[j] = held
+}
+
+fn rebind(t: &mut text, v: &mut vec[text]) {
+    t = "new {t}"
+    v = [clone(t), "end"]
+}
+
+fn maybe(keep: bool, i: Item) -> int {
+    var kept: vec[Item] = []
+    if keep { kept.push(i) }
+    len(kept)
+}
+
+fn leave(n: int) -> text {
+    for i in 0..10 {
+        let held = item("held", i)
+        var inner: vec[text] = ["{i}"]
+        while true {
+            let deeper = Box { value: clone(inner) }
+            if i < n { break }
+            inner.push("more")
+            if len(inner) == 3 { return "{held.name} {deeper.value}" }
+        }
+        if i == 1 { continue }
+        let after = Shelf { label: "s", items: [held], spare: [item("a", 1), if i == 2 { continue } else { item("b", 2) }] }
+        assert(after.items[0].count == i)
+    }
+    "never"
+}
+
+fn parts(whole: Shelf) -> text {
+    var whole = whole
+    let label = whole.label
+    whole.label = "back {label}"
+    let list = whole.items
+    let first = whole.spare
+    print("{label} {len(list)} {first[0]}")
+    whole.items = list
+    let one = Pair { first: Pair { first: whole.label, second: 2 }, second: whole.items }
+    let inner = one.first.first
+    if len(inner) > 3 { return inner }
+    one.second[0].name.to_text()
+}
+
+fn work() {
+    show(early("a", "bb", "ccc"))
+    show(early("long", "bb", "ccc"))
+    show(early("a", "long", "ccc"))
+    show(early("a", "bb", "long"))
+    print(leave(0))
+    print(leave(5))
+
+    var shelf = Shelf { label: "top", items: [item("pen", 3), item("cup", 1)], spare: [item("x", 0), item("y", 0)] }
+    shelf.items[1].name.append("s")
+    shelf.spare[1] = item("lamp", 7)
+    shelf.spare[0].name = clone(shelf.items[0].name)
+    shelf.items.push(clone(shelf.spare[1]))
+    swap(&mut shelf.items, 0, 2)
+    print(shelf)
+    var copy = clone(shelf)
+    copy.items.clear()
+    copy.label.clear()
+    copy.items.push(item("only", 1))
+    print("{copy} {len(shelf.items)}")
+    shelf = copy
+    print(shelf.label.is_empty())
+    shelf.items = []
+    print(shelf.items)
+
+    match first::[text](["a", "b"]) { Option::Some(t) => print(t), Option::None => print("none") }
+    let empty: vec[text] = []
+    match first(empty) { Option::Some(t) => print(t), Option::None => print("none") }
+    match first::[Item]([item("z", 26)]) { Option::Some(_) => print("some"), Option::None => print("none") }
+    let boxed: Box[text] = Box { value: "boxed" }
+    print(boxed.value)
+    let held = Option::Some(item("opt", 1))
+    match held { Option::Some(i) => print(i), _ => print("none") }
+
+    let doc = Json::Object([
+        Entry { key: "a", value: Json::List([Json::Null, Json::Number(1.5), Json::Word("hi")]) },
+        Entry { key: "b", value: Json::Object([Entry { key: "c", value: Json::Word("deep") }]) },
+    ])
+    print(encode(&doc))
+    let twice = [clone(doc), doc]
+    print(encode(&twice[1]))
+
+    var t: text = "old"
+    var v: vec[text] = ["gone"]
+    rebind(&mut t, &mut v)
+    print("{t} {v}")
+    print(maybe(true, item("k", 1)) + maybe(false, item("k", 1)))
+
+    var queue: vec[Option[text]] = [Option::Some("one"), Option::None, Option::Some("two")]
+    queue[1] = Option::Some("between")
+    queue[0] = Option::None
+    print(queue)
+    while len(queue) > 0 {
+        match queue.pop() { Option::Some(s) => write("{s} "), Option::None => print(".") }
+    }
+    print(parts(Shelf { label: "L", items: [item("i", 1)], spare: [item("s", 1), item("t", 2)] }))
+    let names = [item("p", 1), item("q", 2)]
+    var list: vec[Item] = []
+    for n in names { list.push(clone(n)) }
+    print(list.map(|i: &Item| "{i.name}{i.count}"))
+    print(list.filter(|i: &Item| i.count == 2))
+    let words: vec[text] = ["b", "a"]
+    print(words.map(|w: &text| w.len()))
+    print(words.filter(|w: &text| w == "a"))
+    print([item("gone", 4), item("kept", 5)][1].name)
+    print(len([text_new("a"), text_new("b")]))
+    item("dropped", 1)
+    early("a", "bb", "ccc")
+    list.pop()
+    var grid: vec[vec[text]] = [["."; 3]; 2]
+    grid[1][2] = "#"
+    print(grid)
+    print(grid.to_json())
+}
+
+fn main() {
+    work()
+    assert(heap_bytes() == 0)
+}
