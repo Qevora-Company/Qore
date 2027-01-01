@@ -27,7 +27,11 @@ struct Config {
     vocab_size: usize,
     max_position_embeddings: usize,
     rms_norm_eps: f32,
+    /// Older configs name it here; newer Transformers write `rope_parameters`.
+    #[serde(default)]
     rope_theta: f32,
+    #[serde(default)]
+    rope_parameters: Option<serde_json::Value>,
     tie_word_embeddings: bool,
     #[serde(default)]
     attention_bias: bool,
@@ -42,6 +46,19 @@ struct Config {
 }
 
 impl Config {
+    /// Fill `rope_theta` from `rope_parameters` when only the newer form is present.
+    fn normalize(&mut self) -> Result<()> {
+        if let Some(p) = &self.rope_parameters {
+            if p.get("rope_type").and_then(|t| t.as_str()).is_some_and(|t| t != "default") {
+                return Err("unsupported dense Qwen3 configuration (rope type)".into());
+            }
+            if self.rope_theta == 0.0 {
+                self.rope_theta = p.get("rope_theta").and_then(|t| t.as_f64()).ok_or("config has no rope_theta")? as f32;
+            }
+        }
+        Ok(())
+    }
+
     fn validate(&self) -> Result<u64> {
         let (h, i, l, q, k, d, v) = (
             self.hidden_size,
@@ -79,8 +96,8 @@ impl Config {
         }
         let (h, i, l, q, k, d, v) = (h as u64, i as u64, l as u64, q as u64, k as u64, d as u64, v as u64);
         let n = v * h * (if self.tie_word_embeddings { 1 } else { 2 }) + h + l * (2 * h + 2 * d + 2 * (q + k) * d * h + 3 * i * h);
-        if n > 1_000_000_000 {
-            return Err("Qwen3 CPU loader supports at most 1B parameters".into());
+        if n > 4_000_000_000 {
+            return Err("Qwen3 CPU loader supports at most 4B parameters".into());
         }
         Ok(n)
     }
@@ -91,6 +108,8 @@ impl Config {
 pub enum Storage {
     Native,
     F32,
+    /// Int8 matrices with one scale per row, for computers with little memory.
+    Int8,
 }
 
 impl Storage {
@@ -98,6 +117,7 @@ impl Storage {
         match self {
             Self::Native => "native",
             Self::F32 => "f32",
+            Self::Int8 => "int8",
         }
     }
 }
@@ -109,7 +129,11 @@ struct Matrix {
 }
 impl Matrix {
     fn load(r: &mut Reader, name: &str, rows: usize, cols: usize, storage: Storage) -> Result<Self> {
-        Ok(Self { rows, cols, values: Arc::new(r.weights(name, &[rows, cols], storage == Storage::Native)?) })
+        let values = match storage {
+            Storage::Int8 => r.weights_q8(name, &[rows, cols])?,
+            _ => r.weights(name, &[rows, cols], storage == Storage::Native)?,
+        };
+        Ok(Self { rows, cols, values: Arc::new(values) })
     }
     fn bytes(&self) -> u64 {
         self.values.bytes()
@@ -242,7 +266,8 @@ impl Model {
         if raw.len() > 1_048_576 {
             return Err("config exceeds 1 MiB".into());
         }
-        let c: Config = serde_json::from_slice(&raw).map_err(|e| e.to_string())?;
+        let mut c: Config = serde_json::from_slice(&raw).map_err(|e| e.to_string())?;
+        c.normalize()?;
         let parameters = c.validate()?;
         let h = c.hidden_size;
         let d = c.head_dim;
@@ -515,6 +540,48 @@ mod tests {
                 assert_eq!(pool.apply(&expanded, &x).unwrap(), expected);
             }
         }
+    }
+
+    #[test]
+    fn int8_rows_follow_f32_rows_across_groups() {
+        let kernel = Kernel::detect();
+        let (r, c) = (5, 150); // 150 columns: two full groups of 64 and a short one
+        let f: Vec<f32> = (0..r * c).map(|i| ((i * 37 % 101) as f32 - 50.0) / (1.0 + (i % 7) as f32)).collect();
+        let mut values = Vec::new();
+        let mut scales = Vec::new();
+        for row in f.chunks(c) {
+            for g in row.chunks(crate::safetensors::Q8_GROUP) {
+                let s = g.iter().fold(0f32, |m, x| m.max(x.abs())) / 127.0;
+                values.extend(g.iter().map(|x| (x / s).round() as i8));
+                scales.push(s);
+            }
+        }
+        let q = Weights::Q8 { values, scales, cols: c };
+        let x: Vec<f32> = (0..c).map(|i| (i % 11) as f32 / 10.0 - 0.5).collect();
+        for row in 0..r {
+            let exact: f32 = f[row * c..(row + 1) * c].iter().zip(&x).map(|(a, b)| a * b).sum();
+            let got = q.dot_row(row * c, &x, kernel);
+            // Each value is off by at most half its group's scale.
+            let Weights::Q8 { scales, .. } = &q else { unreachable!() };
+            let groups = c.div_ceil(crate::safetensors::Q8_GROUP);
+            let bound: f32 =
+                x.iter().enumerate().map(|(i, v)| v.abs() * scales[row * groups + i / crate::safetensors::Q8_GROUP] / 2.0).sum();
+            assert!((got - exact).abs() <= bound + 1e-4, "row {row}: {got} vs {exact}, bound {bound}");
+            let back = q.row(row * c, c);
+            assert!(back.iter().zip(&f[row * c..]).all(|(a, b)| (a - b).abs() <= 0.5));
+        }
+    }
+
+    #[test]
+    fn newer_configs_give_rope_theta_in_rope_parameters() {
+        let mut c: Config = serde_json::from_value(json!({"model_type":"qwen3","hidden_act":"silu","hidden_size":4,
+            "intermediate_size":8,"num_hidden_layers":2,"num_attention_heads":2,"num_key_value_heads":1,"head_dim":2,
+            "vocab_size":7,"max_position_embeddings":32,"rms_norm_eps":1e-6,"tie_word_embeddings":true,
+            "rope_parameters":{"rope_theta":1000000.0,"rope_type":"default"}}))
+        .unwrap();
+        c.normalize().unwrap();
+        assert_eq!(c.rope_theta, 1_000_000.0);
+        assert!(c.validate().is_ok());
     }
 
     #[test]

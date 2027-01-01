@@ -13,8 +13,10 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 const MAX_HEADER: u64 = 16 * 1024 * 1024;
-const MAX_DATA: u64 = 4 * 1024 * 1024 * 1024;
+const MAX_DATA: u64 = 8 * 1024 * 1024 * 1024;
 const MAX_ELEMENTS: usize = 1_000_000_000;
+/// Values that share one int8 scale. Smaller groups follow the weights more closely.
+pub(crate) const Q8_GROUP: usize = 64;
 
 #[derive(Debug, Clone, Copy, Deserialize)]
 enum Dtype {
@@ -88,6 +90,13 @@ fn elements(shape: &[usize]) -> Result<usize> {
 pub(crate) enum Weights {
     F32(Vec<f32>),
     Bf16(Vec<u16>),
+    /// Int8 with one f32 scale for each group of `Q8_GROUP` values in a row:
+    /// about a quarter of f32 memory.
+    Q8 {
+        values: Vec<i8>,
+        scales: Vec<f32>,
+        cols: usize,
+    },
 }
 
 impl Weights {
@@ -95,18 +104,30 @@ impl Weights {
         match self {
             Self::F32(x) => x.len() as u64 * 4,
             Self::Bf16(x) => x.len() as u64 * 2,
+            Self::Q8 { values, scales, .. } => values.len() as u64 + scales.len() as u64 * 4,
         }
     }
     pub(crate) fn row(&self, start: usize, width: usize) -> Vec<f32> {
         match self {
             Self::F32(x) => x[start..start + width].to_vec(),
             Self::Bf16(x) => x[start..start + width].iter().map(|&v| bf16(v)).collect(),
+            Self::Q8 { values, scales, cols } => {
+                let groups = cols.div_ceil(Q8_GROUP);
+                let (row, first) = (start / cols, start % cols);
+                (first..first + width).map(|c| f32::from(values[row * cols + c]) * scales[row * groups + c / Q8_GROUP]).collect()
+            }
         }
     }
     pub(crate) fn dot_row(&self, start: usize, x: &[f32], kernel: crate::kernels::Kernel) -> f32 {
         match self {
             Self::F32(w) => kernel.dot(x, &w[start..start + x.len()]),
             Self::Bf16(w) => kernel.dot_bf16(x, &w[start..start + x.len()]),
+            Self::Q8 { values, scales, cols } => {
+                let groups = cols.div_ceil(Q8_GROUP);
+                let row = &values[start..start + x.len()];
+                let first = start / cols * groups;
+                x.chunks(Q8_GROUP).zip(row.chunks(Q8_GROUP)).enumerate().map(|(g, (x, w))| kernel.dot_q8(x, w, scales[first + g])).sum()
+            }
         }
     }
 }
@@ -191,6 +212,44 @@ impl Reader {
             return Err(format!("nonfinite tensor {name}"));
         }
         Ok(Weights::Bf16(out))
+    }
+
+    /// Load a 2-D matrix as int8 with one scale per row, reading one row at a
+    /// time so that memory never holds the matrix in f32.
+    pub(crate) fn weights_q8(&mut self, name: &str, shape: &[usize]) -> Result<Weights> {
+        let info = self.tensors.get(name).ok_or_else(|| format!("missing tensor {name}"))?;
+        if info.shape != shape || shape.len() != 2 {
+            return Err(format!("wrong shape for {name}: expected {shape:?}, got {:?}", info.shape));
+        }
+        let (rows, cols) = (shape[0], shape[1]);
+        let count = elements(shape)?;
+        let (dtype, offset) = (info.dtype, info.data_offsets[0]);
+        let mut values: Vec<i8> = Vec::new();
+        values.try_reserve_exact(count).map_err(|_| format!("cannot allocate tensor {name}"))?;
+        let mut scales = Vec::with_capacity(rows * cols.div_ceil(Q8_GROUP));
+        self.file.seek(SeekFrom::Start(self.base + offset)).map_err(|e| e.to_string())?;
+        let width = dtype.bytes();
+        let mut buffer = vec![0u8; cols * width];
+        let mut row = vec![0f32; cols];
+        for _ in 0..rows {
+            self.file.read_exact(&mut buffer).map_err(|e| e.to_string())?;
+            for (out, b) in row.iter_mut().zip(buffer.chunks_exact(width)) {
+                *out = match dtype {
+                    Dtype::F32 => f32::from_le_bytes([b[0], b[1], b[2], b[3]]),
+                    Dtype::Bf16 => f32::from_bits(u32::from(u16::from_le_bytes([b[0], b[1]])) << 16),
+                };
+            }
+            if row.iter().any(|x| !x.is_finite()) {
+                return Err(format!("nonfinite tensor {name}"));
+            }
+            for group in row.chunks(Q8_GROUP) {
+                let max = group.iter().fold(0f32, |m, x| m.max(x.abs()));
+                let scale = if max > 0.0 { max / 127.0 } else { 1.0 };
+                values.extend(group.iter().map(|x| (x / scale).round().clamp(-127.0, 127.0) as i8));
+                scales.push(scale);
+            }
+        }
+        Ok(Weights::Q8 { values, scales, cols })
     }
 
     pub(crate) fn tensor(&mut self, name: &str, shape: &[usize]) -> Result<Vec<f32>> {

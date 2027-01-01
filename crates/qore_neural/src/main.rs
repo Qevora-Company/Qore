@@ -6,7 +6,7 @@ use std::io::{Read, Write};
 use std::process::ExitCode;
 use std::time::Instant;
 
-const USAGE: &str = "qore-ai train <dataset.json> <new-checkpoint.json> [steps] [learning-rate]\nqore-ai infer <checkpoint.json> <comma-separated-token-ids> [steps]\nqore-ai bench <checkpoint.json> <comma-separated-token-ids>\nqore-ai bench-attention <context> [repetitions] [workers]\nqore-ai bench-q8 <context> [repetitions] [workers]\nqore-ai bench-cuda <trusted-libqore_titan.so> <context> [repetitions] [device]\nqore-ai infer-cuda <trusted-libqore_titan.so> <checkpoint.json> <token-ids> [steps] [device]\nqore-ai bench-model-cuda <trusted-libqore_titan.so> <checkpoint.json> <token-ids> [repetitions] [device]\nqore-ai qwen-logits <model-dir> <token-ids> [workers] [native|f32]\nqore-ai infer-qwen <model-dir> <token-ids> [steps] [workers] [native|f32]\nqore-ai bench-qwen <model-dir> <token-ids> [steps] [workers] [native|f32] [repetitions]\nqore-ai qwen-session <model-dir> [context] [workers] [native|f32]";
+const USAGE: &str = "qore-ai train <dataset.json> <new-checkpoint.json> [steps] [learning-rate]\nqore-ai infer <checkpoint.json> <comma-separated-token-ids> [steps]\nqore-ai bench <checkpoint.json> <comma-separated-token-ids>\nqore-ai bench-attention <context> [repetitions] [workers]\nqore-ai bench-q8 <context> [repetitions] [workers]\nqore-ai bench-cuda <trusted-libqore_titan.so> <context> [repetitions] [device]\nqore-ai infer-cuda <trusted-libqore_titan.so> <checkpoint.json> <token-ids> [steps] [device]\nqore-ai bench-model-cuda <trusted-libqore_titan.so> <checkpoint.json> <token-ids> [repetitions] [device]\nqore-ai qwen-logits <model-dir> <token-ids> [workers] [native|f32|int8]\nqore-ai infer-qwen <model-dir> <token-ids> [steps] [workers] [native|f32|int8]\nqore-ai bench-qwen <model-dir> <token-ids> [steps] [workers] [native|f32|int8] [repetitions]\nqore-ai qwen-session <model-dir> [context] [workers] [native|f32|int8]";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -424,7 +424,8 @@ fn qwen_storage(arg: Option<&String>) -> Result<qore_neural::qwen::Storage> {
     match arg.map(String::as_str).unwrap_or("native") {
         "native" => Ok(qore_neural::qwen::Storage::Native),
         "f32" => Ok(qore_neural::qwen::Storage::F32),
-        _ => Err("Qwen storage must be native or f32".into()),
+        "int8" => Ok(qore_neural::qwen::Storage::Int8),
+        _ => Err("Qwen storage must be native, f32 or int8".into()),
     }
 }
 

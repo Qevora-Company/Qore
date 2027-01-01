@@ -23,7 +23,7 @@ caches, SwiGLU, and tied or untied output projections. CPU matrix-vector
 operations select the existing runtime-dispatched scalar or AVX2 kernel;
 persistent workers divide matrix rows and the calling thread computes one chunk.
 
-Supported scope: up to 1 billion parameters, 4096 positions (also limited by
+Supported scope: up to 4 billion parameters, 4096 positions (also limited by
 the checkpoint), 1 GiB KV cache and 32 workers. Sharded, quantized, MoE,
 sliding-window, biased-attention and custom RoPE checkpoints are rejected or
 not supported. CUDA for Genesis does not imply CUDA support for Qwen3.
@@ -115,3 +115,23 @@ produced the exact same eight IDs as one-shot inference. Invalid token
 append preserved the cache position, and reset followed by replay
 reproduced the continuation. The session plus neural unit tests passed
 on the Kaggle CPU runner.
+
+## Low-memory int8 and chat sampling
+
+`int8` storage (the last argument, as in `qwen-session <model> 4096 4 int8`) keeps each
+matrix in int8 with one f32 scale for every 64 values, reading one row at a time while
+loading. Measured on 4 cores of a 2.6 GHz Xeon with Qwen3-1.7B (2.03B parameters):
+
+| Storage | Model memory | Tokens a second (4 workers) | (2 workers) |
+| --- | --- | --- | --- |
+| `native` (BF16) | 3.44 GB | 6 | |
+| `int8` | 1.83 GB | 7 | 4 |
+
+On Qwen3-0.6B, greedy `native` answers matched PyTorch f32 token for token on four
+prompts over 40 tokens; `int8` matched on two and drifted to other wording later in two.
+
+`qwen-session` also has `sample`: `{"op":"sample","count":4,"temperature":0.7,"top_k":20,
+"top_p":0.8,"penalty":1.1,"stop":[151645]}` continues the reply with top-k/top-p sampling
+and a repetition penalty over the reply's own tokens, and stops after a stop token,
+which stays in the context. `temperature` 0 is greedy. Configs that give `rope_theta`
+inside `rope_parameters` (newer Transformers) load too.
