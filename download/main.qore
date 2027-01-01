@@ -1,0 +1,68 @@
+// The download page of Qore, written in Qore.
+//
+//   qore run download            show it at http://localhost:8090
+//   qore build download          then: main build <folder with the release files>
+//
+// Building writes public/index.html. Sizes and checksums come from the files
+// themselves, so the page cannot say something else than what people get.
+
+fn main() {
+    if env::arg(0) == "build" {
+        let folder = env::arg(1)
+        if !file::write("public/index.html", page(&folder)) { panic("cannot write the page") }
+        print("public/index.html is ready")
+        return
+    }
+    let folder = env::get("RELEASE", "release")
+    web::listen(env::get("PORT", "8090").to_int(8090))
+    print("The page is at http://localhost:{web::port()}")
+    while web::next() {
+        if web::get("/") {
+            web::html(page(&folder))
+        } else if web::get("/get/:name") {
+            let name = web::param("name")
+            if name.contains("..") || !web::file("{folder}/{name}") {
+                web::status(404)
+                web::text("No such file")
+            }
+        } else if !web::files("public") {
+            web::status(404)
+            web::text("Not found")
+        }
+    }
+}
+
+// The page, with everything about the files in `folder` filled in.
+fn page(folder: &text) -> text {
+    let sums = file::read("{folder}/SHA256SUMS.txt")
+    var rows = text_new("")
+    var checks = text_new("")
+    row(&mut rows, folder, "Windows", "Qore Studio, the language, a C compiler and Git in one setup", "qore-setup.exe")
+    row(&mut rows, folder, "Mac with an Apple chip", "Qore Studio and the language", "qore-macos-arm64.tar.gz")
+    row(&mut rows, folder, "Mac with an Intel chip", "Qore Studio and the language", "qore-macos-x64.tar.gz")
+    row(&mut rows, folder, "Linux", "Qore Studio and the language", "qore-linux-x64.tar.gz")
+    row(&mut rows, folder, "Windows, without the setup", "Qore Studio and the language, for people who have a C compiler", "qore-windows-x64.zip")
+    for i in 0..sums.trim().parts("\n") {
+        let line = sums.part("\n", i)
+        let sum = line.part("  ", 0)
+        let name = line.part("  ", 1)
+        if name.is_empty() || name == "release-notes.md" { continue }
+        checks.append("<dt>{name.html()}</dt><dd><code>{sum.html()}</code></dd>\n")
+    }
+    var out = file::read("page.html")
+    out = out.replace("[version]", env::get("VERSION", "1.0.1"))
+    out = out.replace("[setup size]", size(folder, "qore-setup.exe"))
+    out = out.replace("[rows]", rows)
+    out.replace("[checks]", checks)
+}
+
+// One computer that Qore runs on, and its file.
+fn row(out: &mut text, folder: &text, computer: str, about: str, name: str) {
+    out.append("<li><div><h3>{computer}</h3><p>{about}</p></div><a class=\"btn dim\" href=\"/get/{name}\" download>Download<span>{size(folder, name)}</span></a></li>\n")
+}
+
+fn size(folder: &text, name: str) -> text {
+    let bytes = file::size("{folder}/{name}")
+    if bytes <= 0 { panic("a release file is missing") }
+    "{(bytes + 500000) / 1000000} MB"
+}

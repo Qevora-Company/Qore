@@ -1,6 +1,6 @@
 # The Qore language, version 1.0
 
-This describes what `qorec` 1.0.1 implements. Planned features are not listed
+This describes what `qorec` 1.1.0 implements. Planned features are not listed
 here as part of the language. Syntax is defined in [grammar.ebnf](grammar.ebnf).
 
 ## Types
@@ -346,7 +346,7 @@ limited to 256 MiB and total live accounted allocations to 1 GiB.
 Allocation failure traps; panic terminates the process. The heap runtime
 is not formally verified.
 
-## Not in 1.0.1
+## Not in 1.1.0
 
 General heap ownership (nested owners), trait bounds and traits,
 `use`, other integer widths, C or Rust interop, `async`, channels between tasks,

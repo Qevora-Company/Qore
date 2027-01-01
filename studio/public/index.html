@@ -10,9 +10,9 @@
 </head>
 <body>
 <header id="bar">
-  <button id="home" class="brand" title="Start page"><img src="/logo.svg" alt=""><b>QORE</b><span>STUDIO</span></button>
-  <button id="project" class="quiet" hidden></button>
-  <button id="find"><i data-icon="search"></i><span>Search files and commands</span><kbd>Ctrl P</kbd></button>
+  <button id="home" class="brand" title="Start page"><b>QORE</b><span>STUDIO</span></button>
+  <button id="project" class="quiet" hidden title="Your projects"></button>
+  <button id="find"><i data-icon="search"></i><span>Find a file, a name or a command</span><kbd>Ctrl P</kbd></button>
   <div class="runs" id="runs" hidden>
     <button id="run" class="go" title="Run (F5)"><i data-icon="play"></i><span>Run</span></button>
     <button id="run-more" class="go" title="More ways to run"><i data-icon="chevron-down"></i></button>
@@ -27,6 +27,7 @@
   <div class="grip" id="grip-side"></div>
   <section id="center">
     <div id="tabs" role="tablist"></div>
+    <nav id="path" aria-label="Place in the file"></nav>
     <div id="stage"><div id="editor"></div><div id="view"></div></div>
     <div class="grip flat" id="grip-bottom"></div>
     <section id="bottom">
@@ -37,15 +38,17 @@
   </section>
   <div class="grip" id="grip-right"></div>
   <aside id="right">
-    <header><button data-right="veyra" class="on"><i data-icon="sparkles"></i>Veyra</button><button data-right="preview"><i data-icon="globe"></i>Preview</button><span class="room"></span><button id="close-right" class="icon" title="Close"><i data-icon="x"></i></button></header>
-    <section id="veyra"><div id="talk" aria-live="polite"></div><form id="ask"><div id="chips"></div><textarea id="words" rows="2" placeholder="Ask Veyra about this project" aria-label="Message to Veyra"></textarea><footer><select id="model" aria-label="Model"><option value="veyra-kestrel">Veyra Kestrel</option><option value="nova-loom">Nova Loom</option></select><button class="go" title="Send (Enter)"><i data-icon="send"></i></button></footer></form></section>
-    <section id="preview" hidden><header><button id="reload" class="icon" title="Load again"><i data-icon="refresh-cw"></i></button><input id="url" spellcheck="false" aria-label="Address"><button id="phone" class="icon" title="Phone size"><i data-icon="smartphone"></i></button><button id="outside" class="icon" title="Open in the browser"><i data-icon="external-link"></i></button></header><div id="screen"><iframe id="page" title="Preview"></iframe><div id="no-page"></div></div></section>
+    <header><button data-right="veyra" class="on"><i data-icon="sparkles"></i>Veyra</button><button data-right="preview"><i data-icon="globe"></i>Preview</button><button data-right="requests"><i data-icon="route"></i>Requests</button><span class="room"></span><button id="close-right" class="icon" title="Close"><i data-icon="x"></i></button></header>
+    <section id="veyra"><div id="talk" aria-live="polite"></div><form id="ask"><div id="chips"></div><textarea id="words" rows="2" placeholder="Ask, or say what to build" aria-label="Message to Veyra"></textarea><footer><select id="model" aria-label="Model"><option value="veyra-kestrel">Veyra Kestrel</option><option value="nova-loom">Nova Loom</option></select><button class="go" title="Send (Enter)"><i data-icon="send"></i></button></footer></form></section>
+    <section id="preview" hidden><header><button id="reload" class="icon" title="Load again"><i data-icon="refresh-cw"></i></button><input id="url" spellcheck="false" aria-label="Address" list="pages"><datalist id="pages"></datalist><button id="phone" class="icon" title="Phone size"><i data-icon="smartphone"></i></button><button id="outside" class="icon" title="Open in the browser"><i data-icon="external-link"></i></button></header><div id="screen"><iframe id="page" title="Preview"></iframe><div id="no-page"></div></div></section>
+    <section id="requests" hidden></section>
   </aside>
 </main>
 <footer id="status"><button id="s-branch"></button><button id="s-problems"></button><span id="s-run"></span><span class="room"></span><span id="s-place"></span><span id="s-kind"></span><span id="s-qore"></span></footer>
 <div id="toasts" aria-live="polite"></div>
 <dialog id="dialog"></dialog>
 <div id="menu" role="menu" hidden></div>
+<div id="welcome" aria-hidden="true"><div class="stand"><div class="tile"></div><div class="ring"></div></div><b><i>Q</i><i>O</i><i>R</i><i>E</i><i class="gap"></i><i class="r">S</i><i class="r">T</i><i class="r">U</i><i class="r">D</i><i class="r">I</i><i class="r">O</i></b><small></small></div>
 <script type="module" src="/app.js"></script>
 </body>
 </html>

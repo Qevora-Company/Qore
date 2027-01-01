@@ -85,6 +85,12 @@ fn studio_opens_checks_repairs_and_runs_a_project() {
     let outside = studio.ask("read", r#"{"path":"../home/studio.db"}"#);
     assert!(outside.contains(r#""ok":false"#), "{outside}");
 
+    let sources = studio.ask("sources", "{}");
+    assert!(sources.contains(r#""path":"main.qore""#) && sources.contains("fn main()"), "{sources}");
+    // Studio's own address stands for a program that the person is working on.
+    let tried = studio.ask("request", &format!(r#"{{"method":"GET","url":"http://{here}/logo.svg","headers":"","body":""}}"#));
+    assert!(tried.contains("\"job\":"), "{tried}");
+
     let broken = r#"{"path":"main.qore","content":"fn main() {\n    let total = 40\n    print(totl + 2)\n}\n"}"#;
     assert!(studio.ask("save", broken).contains(r#""ok":true"#));
     let errors = studio.ask("check", r#"{"file":"main.qore"}"#);

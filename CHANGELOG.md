@@ -1,5 +1,23 @@
 # Changes
 
+## 1.1.0
+
+* **Qore Studio has a window of its own on Windows.** It opens with the Qore logo at
+  once. Before, it borrowed a window of Edge, whose logo came first.
+* A new look for Studio, an animated welcome, and two more color sets.
+* Studio knows the names of the whole project: completion with your own functions,
+  what a call expects while you write it, going to a name with Ctrl click or F12, and
+  Ctrl P for names.
+* Errors stand at the end of their line, with a button that repairs them. Tests and
+  `main` have a play button, which turns green or red.
+* Say what you want on the start page, and Veyra builds it in a new project. Veyra can
+  change several files at once, and **Undo** takes all of it back. Select code to have
+  it explained, changed or tested.
+* **Requests** lists the addresses of your website or API and tries them.
+* `window::open` shows a web page in a window of its own, for your programs too. Only
+  on Windows so far.
+* A `main.qore` without `fn main` is an error also when it has tests.
+
 ## 1.0.1
 
 * **Qore Studio**: an editor for Qore, written in Qore. Projects, live preview of

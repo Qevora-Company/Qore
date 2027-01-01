@@ -23,12 +23,19 @@ Studio opens in your usual browser.
 
 ## Use it
 
-* **Start page**: make a website, an API or a program, open a folder, or clone a
-  repository.
+* **Start page**: say what you want and Veyra builds it, or make an empty website, API
+  or program, open a folder, or clone a repository.
 * **Run** with F5. A website opens in the preview next to your code. It loads again
   when you change a page or a style, and starts again when you change the program and
   it has no errors. The arrow next to Run has full speed, tests, and a build to share.
-* **Search files and commands** with Ctrl P. Ctrl J and Ctrl B hide the lower and the
+* **Errors** stand at the end of their line. **Repair** applies what Qore suggests.
+* **Play buttons** next to `main` and to each test run just that. A test's turns green or
+  red.
+* **Names**: completion has your own functions, types and fields. Ctrl click or F12 goes
+  to where a name is declared, and the line above the code shows where you are.
+* **Requests** lists the addresses that your program answers, sends one, and shows the
+  answer and how long it took.
+* **Find files, names and commands** with Ctrl P. Ctrl J and Ctrl B hide the lower and the
   right part.
 * **Website parts** has blocks for pages, and adds a page with its route.
 * The line under the output is for commands, or for what your program asks.
@@ -44,7 +51,10 @@ The fixer is part of Qore. It works without an account and without the internet.
 the rest, connect your Veyra account. Studio then sends your question, the open file, up
 to two files with errors, the names of the files in the project, the errors, and the
 end of the output to the Veyra site. Veyra answers with whole files; you see the
-difference, and choose whether to write it.
+difference, and choose whether to write it. **Undo** takes back everything that was
+written for that answer. Select code to have it explained, changed or tested, or press
+Ctrl I where something should be written. Studio also sends the names that the other
+files declare.
 
 ## GitHub
 
@@ -88,6 +98,7 @@ trust; Studio asks first.
 ## How it is made
 
 `main.qore` is a web server on this computer that only the window can use: each start has
-a new random key, and pages from other sites are refused. The window is Edge or Chrome
-without its bars. Slow work, such as a clone or a question to Veyra, runs in tasks. When
+a new random key, and pages from other sites are refused. On Windows the window is
+Studio's own and shows the page with WebView2, a part of Windows 10 and 11. Without it,
+and on other systems, the window is Edge or Chrome without its bars. Slow work, such as a clone or a question to Veyra, runs in tasks. When
 the window closes, the program ends.

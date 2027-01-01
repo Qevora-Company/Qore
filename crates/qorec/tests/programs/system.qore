@@ -36,4 +36,5 @@ fn main() {
     print(process::start("", "no-such-program", ""))
     print(process::run("", "no-such-program", "", ""))
     print(process::result())
+    print(window::is_open())
 }
