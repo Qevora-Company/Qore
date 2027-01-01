@@ -1,0 +1,33 @@
+// Learns from examples, without a server. Mathematics.
+fn main() {
+    print("[{ai::guess("hello")}] {ai::sure()}")
+    ai::teach("Win money now", "spam")
+    ai::teach("Cheap pills, buy now!", "spam")
+    ai::teach("You won a prize: claim your money", "spam")
+    ai::teach("Lunch tomorrow at noon?", "friend")
+    ai::teach("The meeting moved to Monday", "friend")
+    ai::teach("Can you send me the report", "friend")
+    ai::teach("مرحبا، كيف حالك؟", "عربي")
+    for i in 0..2 {
+        print("{ai::guess("claim a MONEY prize now")} {ai::sure():.3}")
+        print("{ai::guess("is the lunch on monday")} {ai::sure():.3}")
+        print("{ai::guess("كيف حالك")} {ai::sure():.3}")
+        print("{ai::guess("zzz ...")} {ai::sure():.3}")
+        let path = "{env::program()}.brain"
+        if i == 0 {
+            assert(ai::save(path))
+            ai::teach("lunch monday", "spam")
+            ai::teach("is the lunch on monday", "other")
+            assert(ai::guess("is the lunch on monday") == "other")
+            assert(ai::load(path))
+        } else {
+            assert(file::write(path, "qore-ai 1\nL 1 a\nW 2 1 5\n"))
+            assert(!ai::load(path) && !ai::load("{path}.missing"))
+            print("[{ai::guess("money")}]")
+        }
+        assert(file::remove(path) || i == 0)
+    }
+    print("{math::sin(math::pi() / 6.0):.6} {math::cos(0.0)} {math::tan(0.5):.6} {math::atan2(1.0, -1.0):.6}")
+    print("{math::exp(1.0):.6} {math::log(10.0):.6} {math::pow(2.0, 0.5):.6}")
+    print("{math::floor(-1.5)} {math::ceil(1.2)} {math::round(2.5)}")
+}

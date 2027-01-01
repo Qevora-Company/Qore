@@ -91,6 +91,7 @@ static void thread_clean(void) {
     seen.filled = false;
     free(http_problem.p);
     http_problem = (buf){0};
+    ai_clean();
 #endif
 }
 

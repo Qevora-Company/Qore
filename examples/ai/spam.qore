@@ -1,0 +1,12 @@
+// An AI that learns on this computer: no internet, no key.
+fn main() {
+    ai::teach("win money now", "spam")
+    ai::teach("cheap pills, buy today", "spam")
+    ai::teach("claim your free prize", "spam")
+    ai::teach("lunch tomorrow at noon?", "friend")
+    ai::teach("the meeting moved to monday", "friend")
+    ai::teach("can you send me the photos", "friend")
+
+    let label = ai::guess("free money, claim it today")
+    print("{label}, {100.0 * ai::sure():.0}% sure")
+}

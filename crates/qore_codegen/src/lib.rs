@@ -30,11 +30,12 @@ pub fn slot_promotion_stats(function: &qore_ir::Function) -> SlotPromotionStats 
 pub const RUNTIME_C: &str = include_str!("../runtime/qore_rt.c");
 
 /// C source of the library, which needs `RUNTIME_C` before it.
-const LIBRARY_C: [&str; 4] = [
+const LIBRARY_C: [&str; 5] = [
     include_str!("../runtime/qore_lib.c"),
     include_str!("../runtime/qore_web.c"),
     include_str!("../runtime/qore_os.c"),
     include_str!("../runtime/qore_window.c"),
+    include_str!("../runtime/qore_ai.c"),
 ];
 
 /// C source for programs that `spawn`. It comes last.

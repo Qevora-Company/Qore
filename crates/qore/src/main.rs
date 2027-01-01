@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 const USAGE: &str = "usage:
-  qore new <directory> [--program | --website | --api]
+  qore new <directory> [--program | --website | --api | --agent]
   qore library [<text>]
   qore lock <project-directory>
   qore build <file.qore | project-directory> [-o <path>] [--release | --native] [--window] [--icon <file.ico>]
@@ -40,7 +40,7 @@ macro_rules! template {
 type Template = (&'static str, &'static str);
 
 /// What `qore new` can make: the option, what it is, and its files.
-const PROJECTS: [(&str, &str, &[Template]); 3] = [
+const PROJECTS: [(&str, &str, &[Template]); 4] = [
     ("program", "a program for the command line", template!["program/main.qore"]),
     (
         "website",
@@ -54,6 +54,7 @@ const PROJECTS: [(&str, &str, &[Template]); 3] = [
         ],
     ),
     ("api", "JSON over HTTP, and realtime over WebSocket", template!["api/main.qore"]),
+    ("agent", "an AI that uses functions of your program", template!["agent/main.qore"]),
 ];
 
 /// Ask which project to make. Scripts and agents, which have no terminal,
@@ -105,7 +106,7 @@ fn new_project(dir: &Path, project: Option<usize>) -> Result<(), Error> {
     println!("Created {} ({name})", dir.display());
     println!("Start it with: qore run {}", dir.display());
     if name == "program" {
-        println!("Other choices: --website, --api");
+        println!("Other choices: --website, --api, --agent");
     }
     Ok(())
 }

@@ -13,11 +13,17 @@ fn qore(args: &[&str], dir: &Path) -> Output {
 fn every_kind_of_project_works() {
     let dir = qorec::TempDir::new().unwrap();
     let dir = dir.path();
-    for (name, option) in [("plain", None), ("program", Some("--program")), ("site", Some("--website")), ("notes", Some("--api"))] {
+    for (name, option) in [
+        ("plain", None),
+        ("program", Some("--program")),
+        ("site", Some("--website")),
+        ("notes", Some("--api")),
+        ("helper", Some("--agent")),
+    ] {
         qore(&[&["new", name][..], option.as_slice()].concat(), dir);
         qore(&["check", name], dir);
         qore(&["build", name], dir);
-        if name == "site" || name == "notes" {
+        if option.is_some_and(|o| o != "--program") {
             let tests = qore(&["test", name], dir);
             assert!(String::from_utf8_lossy(&tests.stdout).contains("1 passed, 0 failed"));
         }

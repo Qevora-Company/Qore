@@ -472,6 +472,8 @@ fn libraries(module: &qore_ir::Module) -> &'static [&'static str] {
         &["-lkernel32", "-lws2_32", "-lshell32", "-luser32", "-lgdi32", "-lole32", "-ladvapi32"]
     } else if cfg!(windows) {
         &["-lkernel32"]
+    } else if !cfg!(windows) && qore_codegen::uses_library(module) {
+        &["-pthread", "-lm"]
     } else if !cfg!(windows) && qore_codegen::uses_tasks(module) {
         &["-pthread"]
     } else {

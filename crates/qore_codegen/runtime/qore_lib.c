@@ -6,6 +6,7 @@
  * parameter is a pointer and a flag that says whether it is a `text`. Every
  * function ends with the place of the call, for panics. */
 #include <errno.h>
+#include <math.h>
 #include <stdbool.h>
 #include <sys/stat.h>
 #include <time.h>
