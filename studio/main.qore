@@ -14,13 +14,14 @@ mod veyra
 struct Job { id: int, work: task[text] }
 
 struct State {
-    // Numbers of started programs, or 0.
+    // The number of the program that the person started, or 0.
     running: int,
-    window: int,
     next_job: int,
     // When the last window went away, or 0 while one is open.
     alone_since: int,
     seen_window: bool,
+    // Whether the window is this program's own.
+    own_window: bool,
 }
 
 fn main() {
@@ -41,9 +42,12 @@ fn main() {
     web::every(50)
     let address = "http://127.0.0.1:{web::port()}/?t={token}"
     print("Qore Studio is at {address}")
-    var state = State { running: 0, window: 0, next_job: 1, alone_since: 0, seen_window: false }
+    var state = State { running: 0, next_job: 1, alone_since: 0, seen_window: false, own_window: false }
     var jobs: vec[Job] = []
-    if env::get("QORE_STUDIO_NO_WINDOW", "").is_empty() { state.window = tools::open_window(address, home) }
+    if env::get("QORE_STUDIO_NO_WINDOW", "").is_empty() {
+        state.own_window = window::open("Qore Studio", address, 1480, 920, "#0a0c11")
+        if !state.own_window { tools::open_browser(address, home) }
+    }
     while web::next() {
         if web::tick() {
             tick(&mut state, &mut jobs)
@@ -76,7 +80,12 @@ fn tick(state: &mut State, jobs: &mut vec[Job]) {
             i += 1
         }
     }
-    // The program ends with its window. A reload takes a moment.
+    // The program ends with its window.
+    if state.own_window {
+        if !window::is_open() { web::stop() }
+        return
+    }
+    // A browser cannot say that it closed, and loading again takes a moment.
     if web::clients("/events") > 0 {
         state.seen_window = true
         state.alone_since = 0
@@ -183,6 +192,10 @@ fn api(state: &mut State, jobs: &mut vec[Job], name: text, body: text) {
         answer(json { ok: !path.is_empty() && file::write(path, body.json_get("content")) })
     } else if name == "create" || name == "rename" || name == "remove" {
         answer(files::change(&root, name, &body))
+    } else if name == "sources" {
+        answer(files::sources(&root))
+    } else if name == "request" {
+        later(state, jobs, spawn tools::request(body.json_get("method"), body.json_get("url"), body.json_get("headers"), body.json_get("body")))
     } else if name == "search" {
         answer(files::search(&root, body.json_get("words")))
     } else if name == "check" {

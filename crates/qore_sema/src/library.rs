@@ -194,6 +194,11 @@ const TABLE: &[(&str, &str)] = &[
     ("process::status(id: int) -> int", "Wait until it ends. Its exit status, or -1 if it was stopped."),
     ("process::stop(id: int)", "Stop it, and what it started."),
     ("process::open(what: str) -> bool", "Show a web page, file or folder in the program that the person uses for it."),
+    (
+        "window::open(title: str, address: str, width: int, height: int, color: str) -> bool",
+        "Show a web page, such as one that this program serves, in a window of its own. Until it is there, the program's icon is on `color`, such as `#0b0d12`. One window at a time. Only on Windows so far: elsewhere, and where WebView2 is missing, nothing happens and it is false.",
+    ),
+    ("window::is_open() -> bool", "Whether that window is still there."),
     ("http::get(url: str) -> text", "Fetch a page or file with `http` or `https`. Uses the `curl` that Windows, macOS and most Linux systems have."),
     ("http::post(url: str, body: str) -> text", "Send a body, such as JSON, and wait for the answer."),
     ("http::send(method: str, url: str, headers: str, body: str) -> text", "Any request. Each line of `headers` is one, as in `Accept: text/html`."),

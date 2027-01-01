@@ -52,9 +52,18 @@ wait $studio || true
 unset QORE_STUDIO_TOKEN QORE_STUDIO_PORT
 "$folder/Qore Studio.exe" &
 studio=$!
-sleep 12
-powershell -NoProfile -File "$(cygpath -w "$OLDPWD")/tools/windows/screen.ps1" "$(cygpath -w "$OLDPWD")\\studio.png" || true
+# The first moment, and then the finished window.
+for picture in "0.7 first" "1.5 second" "12 studio"; do
+  sleep "${picture% *}"
+  powershell -NoProfile -File "$(cygpath -w "$OLDPWD")/tools/windows/screen.ps1" "$(cygpath -w "$OLDPWD")\\${picture#* }.png" || true
+done
 kill -0 $studio
+# A window of its own, and no browser.
+powershell -NoProfile -Command '
+  $own = Get-Process "Qore Studio" | Where-Object { $_.MainWindowTitle -like "*Qore Studio*" }
+  $browser = Get-CimInstance Win32_Process -Filter "Name = ''"'msedge.exe'"'' or Name = ''"'chrome.exe'"''" | Where-Object { $_.CommandLine -like "*--app=*" }
+  "Window: $($own.MainWindowTitle). Web views: $(@(Get-Process msedgewebview2 -ErrorAction SilentlyContinue).Count)"
+  if (-not $own -or $browser) { exit 1 }'
 kill $studio || true
 sleep 3
 

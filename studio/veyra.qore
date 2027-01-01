@@ -26,7 +26,7 @@ pub fn ask(site: text, key: text, request: text) -> text {
     let status = http::status()
     if status == 0 { return json { ok: false, status: 0, error: "Veyra could not be reached: {http::error()}" } }
     let words = got.json_get("choices.0.message.content")
-    if status == 200 && !words.is_empty() { return json { ok: true, status: status, content: words } }
+    if status == 200 && !words.is_empty() { return json { ok: true, status: status, content: words, cut: got.json_get("choices.0.finish_reason") == "length" } }
     var why = got.json_get("error.message")
     if why.is_empty() { why = got.json_get("error") }
     if why.is_empty() { why = "Veyra answered with status {status}." }

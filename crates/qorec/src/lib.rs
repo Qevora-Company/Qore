@@ -205,6 +205,11 @@ fn parse_with(root: &Path, pass: &mut ParsePass) -> Result<Sources, Error> {
 /// Check a program together with its tests.
 pub fn check(root: &Path) -> Result<(qore_sema::hir::Program, SourceMap), Error> {
     let mut sources = parse_program(root)?;
+    let main = |item: &qore_syntax::ast::Item| item.name.name == "main" && matches!(item.kind, qore_syntax::ast::ItemKind::Function(_));
+    if root.file_name().is_some_and(|name| name == "main.qore") && !sources.items.iter().any(main) {
+        // Tests alone do not make a program out of it. This says what is missing.
+        return check_without_tests(root);
+    }
     if testing::any(&sources.items) {
         testing::add_main(&mut sources.items);
     }
@@ -464,7 +469,7 @@ pub fn library(wanted: Option<&str>) -> String {
 /// System libraries that the program needs besides the C library.
 fn libraries(module: &qore_ir::Module) -> &'static [&'static str] {
     if cfg!(windows) && qore_codegen::uses_library(module) {
-        &["-lkernel32", "-lws2_32", "-lshell32"]
+        &["-lkernel32", "-lws2_32", "-lshell32", "-luser32", "-lgdi32", "-lole32", "-ladvapi32"]
     } else if cfg!(windows) {
         &["-lkernel32"]
     } else if !cfg!(windows) && qore_codegen::uses_tasks(module) {

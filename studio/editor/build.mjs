@@ -2,7 +2,7 @@
 import { build } from "esbuild";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 
-const names = "files search puzzle settings play square zap flask-conical package sparkles folder folder-open file file-code file-text image palette braces x plus refresh-cw external-link chevron-right chevron-down download upload git-branch git-commit-horizontal lock globe server terminal circle-x triangle-alert info check wrench send monitor smartphone panel-right panel-bottom log-out key-round layout-template trash-2 pencil folder-plus file-plus copy undo-2 eye arrow-left command house book-open".split(" ");
+const names = "files search puzzle settings play square zap flask-conical package sparkles folder folder-open file file-code file-text image palette braces x plus refresh-cw external-link chevron-right chevron-down download upload git-branch git-commit-horizontal lock globe server terminal circle-x triangle-alert info check wrench send monitor smartphone panel-right panel-bottom log-out key-round layout-template trash-2 pencil folder-plus file-plus copy undo-2 eye arrow-left command house book-open wand-sparkles rocket route list-tree history corner-down-right message-square".split(" ");
 const icons = Object.fromEntries(names.map((n) => {
   const svg = readFileSync(`node_modules/lucide-static/icons/${n}.svg`, "utf8");
   return [n, svg.slice(svg.indexOf(">", svg.indexOf("<svg")) + 1, svg.lastIndexOf("</svg>")).replace(/\s+/g, " ").trim()];

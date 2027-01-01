@@ -305,7 +305,7 @@ dependencies = [
 
 [[package]]
 name = "qore"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "qore_client",
  "qorec",
@@ -314,14 +314,14 @@ dependencies = [
 
 [[package]]
 name = "qore_client"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "qore_codegen"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
@@ -333,7 +333,7 @@ dependencies = [
 
 [[package]]
 name = "qore_diag"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -341,7 +341,7 @@ dependencies = [
 
 [[package]]
 name = "qore_ir"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "qore_diag",
  "qore_sema",
@@ -350,7 +350,7 @@ dependencies = [
 
 [[package]]
 name = "qore_neural"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -358,7 +358,7 @@ dependencies = [
 
 [[package]]
 name = "qore_sema"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "qore_diag",
  "qore_syntax",
@@ -367,7 +367,7 @@ dependencies = [
 
 [[package]]
 name = "qore_syntax"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "qore_diag",
  "serde",
@@ -375,7 +375,7 @@ dependencies = [
 
 [[package]]
 name = "qorec"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "qore_codegen",
  "qore_diag",
