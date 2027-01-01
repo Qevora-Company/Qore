@@ -38,6 +38,8 @@ fn main() {
 
 `web::param("id")` for `/items/:id`, `web::query`, `web::form`, `web::status(404)`, `web::redirect("/")`, `web::text`. Storage: `db::open("shop.db")`, `db::set(key, value)`, `db::get(key)`, `db::has`, `db::remove`, `db::len`, `db::key(i)`. Files: `file::read`, `file::write`, `file::exists`. HTTPS requests: `http::get(url)`, `http::post(url, body)`, `http::status()`. Also `time::now()`, `random::int(0, 10)`, `env::get(name, otherwise)`.
 
+AI in a program: `ai::ask(prompt)`, or an agent: `ai::role(text)`, `ai::tool("price", "what it does", "product: str, count?: int")`, `ai::say(message)`, `while ai::next() { if ai::wants("price") { ai::give(result) } }` with `ai::input().json_get("product")`, then `ai::answer()` and `ai::error()`. Without internet: `ai::teach(example, label)`, `ai::guess(text)`. Numbers: `math::sin`, `math::pow`, `math::floor`.
+
 HTML files belong to `pages/`, styles, scripts and pictures to `public/`.
 
 When a change needs several files, give one block for each. Keep what works, and do not touch files that need no change. Use the names that the project already declares.

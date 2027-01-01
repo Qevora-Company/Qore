@@ -63,7 +63,7 @@ jobs:
       - name: Web server sanitizers
         if: runner.os == 'Linux'
         run: |
-          QORE_CC="$RUNNER_TEMP/qore-sanitized-cc" ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 cargo test --locked -p qorec --test web
+          QORE_CC="$RUNNER_TEMP/qore-sanitized-cc" ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 cargo test --locked -p qorec --test web --test ai
       - name: Compile and run a native executable
         shell: bash
         run: |
@@ -103,6 +103,10 @@ jobs:
           ./qore$ext run examples/heap.qore
           ./qore$ext run examples/heap_transfer.qore
           ./qore$ext run examples/generic_types.qore
+          ./qore$ext run examples/ai/spam.qore
+          ./qore$ext run examples/ai/neurons.qore
+          ./qore$ext test examples/stars.qore
+          if [[ "$RUNNER_OS" == "Linux" ]]; then ./qore$ext build examples/stars.qore --wasm -o stars.html && rm stars.html; fi
           ./qore$ext run examples/video/tour.qore
           ./qore$ext test examples/video/tour.qore
           diff <(./qore$ext run examples/video/mandelbrot.qore) <(./qore$ext run --release examples/video/mandelbrot.qore)

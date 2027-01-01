@@ -331,14 +331,17 @@ int main(int argc, char **argv) {
  * and enums.
  * Accounting includes allocated capacity and headers, not allocator metadata. */
 typedef struct qore_heap {
-    size_t len, cap, width;
-    unsigned char *data;
+    /* The same places where addresses are shorter, as in WebAssembly. */
+    _Alignas(8) size_t len;
+    _Alignas(8) size_t cap;
+    _Alignas(8) size_t width;
+    _Alignas(8) unsigned char *data;
 } qore_heap;
 
 /* The compiler reads and writes these fields directly. Keep the offsets in
  * step with the backend's `heap` module. */
 _Static_assert(offsetof(qore_heap, len) == 0 && offsetof(qore_heap, cap) == 8 &&
-                   offsetof(qore_heap, data) == 24 && sizeof(size_t) == 8,
+                   offsetof(qore_heap, data) == 24 && sizeof(qore_heap) == 32,
                "heap header layout must match the compiler");
 
 #define QORE_HEAP_LIMIT ((size_t)1024 * 1024 * 1024)

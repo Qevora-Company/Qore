@@ -1,0 +1,19 @@
+// What also works in WebAssembly: learning, mathematics, time and the store.
+fn main() {
+    ai::teach("win money now", "spam")
+    ai::teach("lunch tomorrow", "friend")
+    print("{ai::guess("free money")} {ai::sure():.3}")
+    print("{math::sin(0.5):.9} {math::atan2(1.0, -1.0):.9} {math::exp(-1.5):.9} {math::pow(2.0, 10.0)}")
+    print("{math::round(-2.5)} {math::floor(-0.5)} {math::ceil(7.1)}")
+    print("{time::format(951782400123)} {time::format(0)} {time::format(4102444799999)}")
+    print("{1.0e300} {1.0e-7} {123456789.123456} {-0.1} {5.0e-324}")
+    print("{2.5:.0} {3.5:.0} {0.125:.2} {1.0e22:.1} {-1.005:.2}")
+    print("{"12.5e1".to_float(0.0)} {"1e400".to_float(7.0)} {"x".to_float(7.0)} {json { a: [1, 2.25] }.json_float("a.1", 0.0)}")
+    db::set("b", "two")
+    db::set("a", "one")
+    print("{db::get("a")} {db::len()} {db::key(0)}")
+    assert(time::now() > 1700000000000)
+    assert(random::token().len() == 32)
+    let n = random::int(-5, 5)
+    assert(n >= -5 && n < 5)
+}

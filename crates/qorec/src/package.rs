@@ -257,6 +257,16 @@ pub fn build(dir: &Path) -> Result<PathBuf, Error> {
 }
 
 pub fn build_as(dir: &Path, mode: crate::Mode, look: &crate::Look) -> Result<PathBuf, Error> {
+    let suffix = if cfg!(windows) { ".exe" } else { "" };
+    build_to(dir, suffix, |p, output| crate::build_as(&p.entry, output, mode, look))
+}
+
+/// Build one page that runs the project in a browser.
+pub fn build_page(dir: &Path) -> Result<PathBuf, Error> {
+    build_to(dir, ".html", |p, output| crate::build_page(&p.entry, output, &p.name))
+}
+
+fn build_to(dir: &Path, suffix: &str, build: impl Fn(&Prepared, &Path) -> Result<(), Error>) -> Result<PathBuf, Error> {
     let p = prepare(dir)?;
     let target = dir.join("build");
     match fs::create_dir(&target) {
@@ -264,12 +274,12 @@ pub fn build_as(dir: &Path, mode: crate::Mode, look: &crate::Look) -> Result<Pat
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => plain_dir(&target)?,
         Err(e) => return Err(io(e)),
     }
-    let output = target.join(if cfg!(windows) { format!("{}.exe", p.name) } else { p.name });
+    let output = target.join(format!("{}{suffix}", p.name));
     if let Ok(m) = fs::symlink_metadata(&output) {
         if !m.is_file() || m.file_type().is_symlink() {
             return Err(err("package output must be a plain file"));
         }
     }
-    crate::build_as(&p.entry, &output, mode, look)?;
+    build(&p, &output)?;
     Ok(output)
 }

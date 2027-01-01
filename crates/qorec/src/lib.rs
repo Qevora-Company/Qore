@@ -452,6 +452,104 @@ pub fn build_as(root: &Path, output: &Path, mode: Mode, look: &Look) -> Result<(
     }
 }
 
+/// Names that the C runtime includes. In WebAssembly they are empty files:
+/// `WASM_C` comes before them and has what they would declare.
+const WASM_HEADERS: [&str; 12] = [
+    "errno.h",
+    "fcntl.h",
+    "math.h",
+    "stdio.h",
+    "stdlib.h",
+    "string.h",
+    "sys/mman.h",
+    "sys/random.h",
+    "sys/stat.h",
+    "time.h",
+    "unistd.h",
+    "limits.h",
+];
+
+/// Compile `root` to a WebAssembly module. `qore_codegen::WASM_JS` runs it.
+pub fn wasm(root: &Path) -> Result<Vec<u8>, Error> {
+    compile_wasm(&lower(root)?)
+}
+
+fn compile_wasm(module: &qore_ir::Module) -> Result<Vec<u8>, Error> {
+    let source = qore_codegen::c::emit_wasm(module).map_err(Error::Other)?;
+    let temp = TempDir::new()?;
+    let io = |e: std::io::Error| Error::Other(e.to_string());
+    let (include, path, output) = (temp.path().join("include"), temp.path().join("program.c"), temp.path().join("program.wasm"));
+    std::fs::create_dir_all(include.join("sys")).map_err(io)?;
+    for name in WASM_HEADERS {
+        std::fs::write(include.join(name), "").map_err(io)?;
+    }
+    std::fs::write(&path, source).map_err(io)?;
+    let cc = find_wasm_cc()?;
+    let result = Command::new(&cc)
+        .args(["--target=wasm32-unknown-unknown", "-nostdlib", "-nostdlibinc", "-mbulk-memory", "-isystem"])
+        .arg(&include)
+        .args(qore_codegen::c::C_FLAGS)
+        // The stack lies first, so that overflow stops the program.
+        .args(["-Wl,--no-entry,--stack-first,-z,stack-size=8388608,--strip-all,--max-memory=2147483648"])
+        .arg(&path)
+        .arg("-o")
+        .arg(&output)
+        .output()
+        .map_err(|e| Error::Other(format!("cannot run `{}`: {e}", cc.to_string_lossy())))?;
+    if !result.status.success() {
+        return Err(Error::Other(format!("the C compiler failed:\n{}", String::from_utf8_lossy(&result.stderr))));
+    }
+    std::fs::read(&output).map_err(io)
+}
+
+/// A clang that can make WebAssembly, which not every one can.
+fn find_wasm_cc() -> Result<std::ffi::OsString, Error> {
+    let mut candidates: Vec<std::ffi::OsString> = vec!["clang".into()];
+    if cfg!(windows) {
+        candidates.push("C:\\Program Files\\LLVM\\bin\\clang.exe".into());
+    } else {
+        candidates.extend(["/opt/homebrew/opt/llvm/bin/clang".into(), "/usr/local/opt/llvm/bin/clang".into()]);
+    }
+    if let Some(cc) = std::env::var_os("QORE_WASM_CC") {
+        candidates = vec![cc];
+    }
+    let able = |cc: &std::ffi::OsString| {
+        let targets = Command::new(cc).arg("--print-targets").output();
+        targets.is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("wasm32"))
+    };
+    candidates.into_iter().find(able).ok_or_else(|| {
+        let help =
+            "WebAssembly needs Clang from https://llvm.org with its linker `wasm-ld`; the C compiler of the Qore setup cannot make it. \
+                    Install it, or set QORE_WASM_CC to its path";
+        Error::Other(help.into())
+    })
+}
+
+/// Compile `root` to one page that runs the program in a browser.
+pub fn build_page(root: &Path, output: &Path, title: &str) -> Result<(), Error> {
+    let module = module_for_output(root, output)?;
+    let program = base64(&compile_wasm(&module)?);
+    let title = title.replace('&', "&amp;").replace('<', "&lt;");
+    let page = qore_codegen::WASM_HTML.replacen("{{loader}}", qore_codegen::WASM_JS, 1);
+    let page = page.replacen("{{program}}", &program, 1).replacen("{{title}}", &title, 1);
+    let temp = output_temp(output)?;
+    let staged = temp.path().join("page.html");
+    std::fs::write(&staged, page).map_err(|e| Error::Other(e.to_string()))?;
+    publish(&staged, output)
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for three in bytes.chunks(3) {
+        let n = three.iter().fold(0, |n, &b| n << 8 | u32::from(b)) << (8 * (3 - three.len()));
+        for i in 0..4 {
+            out.push(if i <= three.len() { char::from(LETTERS[(n >> (18 - 6 * i) & 63) as usize]) } else { '=' });
+        }
+    }
+    out
+}
+
 /// C source equivalent to the program, as release builds compile it.
 pub fn c_source(root: &Path) -> Result<String, Error> {
     qore_codegen::c::emit(&lower(root)?).map_err(Error::Other)

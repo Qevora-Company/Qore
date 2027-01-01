@@ -17,9 +17,8 @@ fn main() {
     let supported = host == target && target == "x86_64-unknown-linux-gnu";
     let read = |name: &str| fs::read_to_string(folder.join(name)).expect("read the runtime");
     let runtime = read("qore_rt.c");
-    let library =
-        [runtime.as_str(), &read("qore_lib.c"), &read("qore_web.c"), &read("qore_os.c"), &read("qore_window.c"), &read("qore_ai.c")]
-            .concat();
+    let parts = ["lib", "web", "os", "window", "learn", "ai", "game"].map(|part| read(&format!("qore_{part}.c")));
+    let library = [runtime.as_str(), &parts.concat()].concat();
     let tasks = ["#define QORE_THREADS 1\n", &library, &read("qore_task.c")].concat();
     for (name, source) in [("qore-runtime", &runtime), ("qore-library", &library), ("qore-tasks", &tasks)] {
         let object = out.join(format!("{name}.o"));

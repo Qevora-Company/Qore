@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0b0d12; color: #e8eaf0; }
+  pre { margin: 0; padding: 20px; font: 15px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+  pre:empty { display: none; }
+  pre b { color: #ff8a80; font-weight: normal; }
+  canvas { display: block; position: fixed; inset: 0; margin: auto; touch-action: none; }
+  .game pre { position: fixed; z-index: 1; left: 0; right: 0; bottom: 0; max-height: 40%; overflow: auto; background: #0b0d12d0; }
+</style>
+<pre></pre>
+<script>
+{{loader}}
+const output = document.querySelector("pre");
+const show = (words, problem) => {
+  if (!problem) return output.append(words);
+  const b = document.createElement("b");
+  b.textContent = words;
+  output.append(b);
+};
+
+let canvas, pen, size, sound, last, zoom = 1;
+const held = new Set(), mouse = { x: 0, y: 0, down: false };
+// What happened since the last frame, and what the program sees of it.
+let fresh = new Set(), pressed = new Set();
+const names = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down", Space: "space", Enter: "enter", Escape: "escape", ShiftLeft: "shift", ShiftRight: "shift" };
+// By place on the keyboard, so that it works in every language.
+const nameOf = (e) => names[e.code] ?? e.code.replace(/^(Key|Digit|Numpad)(?=.$)/, "").toLowerCase();
+const fit = () => {
+  zoom = Math.min(innerWidth / size.w, innerHeight / size.h);
+  canvas.style.width = `${size.w * zoom}px`;
+  canvas.style.height = `${size.h * zoom}px`;
+  canvas.width = Math.round(size.w * zoom * devicePixelRatio);
+  canvas.height = Math.round(size.h * zoom * devicePixelRatio);
+  pen.setTransform(canvas.width / size.w, 0, 0, canvas.height / size.h, 0, 0);
+};
+const wake = () => { sound ??= new AudioContext(); sound.resume(); };
+const point = (e) => {
+  const box = canvas.getBoundingClientRect();
+  mouse.x = (e.clientX - box.left) / zoom;
+  mouse.y = (e.clientY - box.top) / zoom;
+};
+const game = {
+  open(title, w, h) {
+    document.title = title;
+    size = { w, h };
+    if (canvas) return fit();
+    canvas = document.createElement("canvas");
+    pen = canvas.getContext("2d");
+    document.body.append(canvas);
+    document.body.className = "game";
+    fit();
+    addEventListener("resize", fit);
+    addEventListener("keydown", (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const name = nameOf(e);
+      if (!held.has(name)) fresh.add(name);
+      held.add(name);
+      wake();
+      if (/^(Arrow|Space)/.test(e.code)) e.preventDefault();
+    });
+    addEventListener("keyup", (e) => held.delete(nameOf(e)));
+    addEventListener("blur", () => { held.clear(); mouse.down = false; });
+    addEventListener("pointermove", point);
+    addEventListener("pointerdown", (e) => { point(e); mouse.down = true; fresh.add("mouse"); wake(); });
+    for (const end of ["pointerup", "pointercancel"]) addEventListener(end, () => { mouse.down = false; });
+  },
+  next: () => new Promise((done) => requestAnimationFrame((now) => {
+    const seconds = last === undefined ? 0 : Math.min((now - last) / 1000, 0.1);
+    last = now;
+    pressed = fresh;
+    fresh = new Set();
+    done(seconds);
+  })),
+  rect(x, y, w, h, color) { pen.fillStyle = color; pen.fillRect(x, y, w, h); },
+  circle(x, y, r, color) { pen.fillStyle = color; pen.beginPath(); pen.arc(x, y, r, 0, 7); pen.fill(); },
+  line(x1, y1, x2, y2, width, color) {
+    pen.strokeStyle = color; pen.lineWidth = width; pen.lineCap = "round";
+    pen.beginPath(); pen.moveTo(x1, y1); pen.lineTo(x2, y2); pen.stroke();
+  },
+  text(words, x, y, height, color) {
+    pen.fillStyle = color; pen.font = `600 ${height}px system-ui, sans-serif`;
+    pen.textAlign = "center"; pen.textBaseline = "middle";
+    pen.fillText(words, x, y);
+  },
+  key: (name, now) => (now ? pressed : held).has(name),
+  mouse: (what) => [mouse.x, mouse.y, mouse.down, pressed.has("mouse")][what],
+  beep(pitch, seconds) {
+    if (!sound) return;
+    const tone = sound.createOscillator(), volume = sound.createGain(), now = sound.currentTime;
+    tone.type = "square";
+    tone.frequency.value = pitch;
+    volume.gain.setValueAtTime(0.06, now);
+    volume.gain.exponentialRampToValueAtTime(0.0001, now + seconds);
+    tone.connect(volume).connect(sound.destination);
+    tone.start(now);
+    tone.stop(now + seconds);
+  },
+};
+const program = "{{program}}";
+qoreRun(Uint8Array.from(atob(program), (c) => c.charCodeAt(0)), show, game)
+  .then((status) => { document.body.dataset.status = status; })
+  .catch((e) => show(`${e.message}\n`, true));
+</script>
+</html>

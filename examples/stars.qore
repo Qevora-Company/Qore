@@ -1,0 +1,79 @@
+// A game for the browser: catch the stars, avoid the bombs.
+//
+//   qore build examples/stars.qore --wasm     makes stars.html
+//
+// Move with the arrow keys, the mouse or a finger.
+const WIDTH: float = 800.0
+const HEIGHT: float = 500.0
+
+struct Thing { x: float, y: float, speed: float, bomb: bool, gone: bool }
+
+impl Thing {
+    fn touches(&self, x: float, y: float) -> bool {
+        (self.x - x).abs() < 42.0 && (self.y - y).abs() < 34.0
+    }
+}
+
+fn place() -> float { float(random::int(30, 770)) }
+
+fn main() {
+    game::open("Catch the stars", 800, 500)
+    var best = 0
+    loop { best = play(best).max(best) }
+}
+
+// One round. Returns the points.
+fn play(best: int) -> int {
+    var things: vec[Thing] = []
+    var x = WIDTH / 2.0
+    var mouse = game::mouse_x()
+    var points = 0
+    var lives = 3
+    var wait = 0.0
+    while lives > 0 && game::next() {
+        let dt = game::seconds()
+        if game::key("left") || game::key("a") { x -= 520.0 * dt }
+        if game::key("right") || game::key("d") { x += 520.0 * dt }
+        if game::mouse_x() != mouse {
+            mouse = game::mouse_x()
+            x = mouse
+        }
+        x = x.max(30.0).min(WIDTH - 30.0)
+
+        wait -= dt
+        if wait <= 0.0 {
+            wait = (0.9 - float(points) * 0.01).max(0.25)
+            let speed = 150.0 + float(points * 5 + random::int(0, 120))
+            things.push(Thing { x: place(), y: -20.0, speed: speed, bomb: random::int(0, 4) == 0, gone: false })
+        }
+
+        game::clear("#0b0d12")
+        for i in 0..things.len() {
+            things[i].y += things[i].speed * dt
+            if things[i].touches(x, HEIGHT - 40.0) {
+                things[i].gone = true
+                if things[i].bomb { lives -= 1 } else { points += 1 }
+                game::beep(if things[i].bomb { 110.0 } else { 880.0 }, 0.15)
+            } else if things[i].y > HEIGHT + 20.0 {
+                things[i].gone = true
+            }
+            game::text(if things[i].bomb { "💣" } else { "⭐" }, things[i].x, things[i].y, 34.0, "white")
+        }
+        things = things.filter(|t| !t.gone)
+
+        game::text("🚀", x, HEIGHT - 40.0, 48.0, "white")
+        game::text("{points} points    {lives} lives    best {best}", WIDTH / 2.0, 24.0, 20.0, "#9aa4b8")
+    }
+    while game::next() && !game::pressed("space") && !game::clicked() {
+        game::clear("#0b0d12")
+        game::text("{points} points", WIDTH / 2.0, 210.0, 56.0, "#ffd54a")
+        game::text("Press space or click to play again", WIDTH / 2.0, 280.0, 22.0, "#9aa4b8")
+    }
+    points
+}
+
+test "things touch only what is near" {
+    let star = Thing { x: 100.0, y: 100.0, speed: 0.0, bomb: false, gone: false }
+    assert(star.touches(120.0, 110.0))
+    assert(!star.touches(200.0, 100.0))
+}

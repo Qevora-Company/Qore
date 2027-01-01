@@ -172,9 +172,17 @@ fn string_literal(out: &mut String, s: &str) {
 
 /// Translate a module to C source, to be compiled with `C_FLAGS`.
 pub fn emit(ir: &Module) -> Result<String, String> {
-    let runtime = crate::runtime_c(ir);
+    emit_with(ir, &crate::runtime_c(ir))
+}
+
+/// The same for the WebAssembly target of Clang.
+pub fn emit_wasm(ir: &Module) -> Result<String, String> {
+    emit_with(ir, &crate::wasm_runtime_c(ir)?)
+}
+
+fn emit_with(ir: &Module, runtime: &str) -> Result<String, String> {
     let mut out = String::with_capacity(runtime.len() + 64 * 1024);
-    out.push_str(&runtime);
+    out.push_str(runtime);
     out.push_str(PRELUDE);
     for (n, s) in ir.strings.iter().enumerate() {
         let _ = write!(out, "static const qore_str str{n} = {{{}, ", s.len());

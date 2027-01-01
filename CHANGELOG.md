@@ -1,5 +1,20 @@
 # Changes
 
+## Next
+
+* **AI in the language.** `ai::ask` asks a language model, `ai::fill` gets checked JSON
+  from it, and `ai::tool` lets it use functions of your program. `ai::teach` and
+  `ai::guess` learn from examples without a model, key or internet. [Guide](docs/ai.md)
+* `qore new --agent` makes an AI agent for the terminal.
+* **WebAssembly.** `qore build --wasm` makes one page that runs the program in a
+  browser. It needs Clang from LLVM. [Guide](docs/games.md)
+* **Games.** `game::` draws, plays tones, and reads keys, the mouse and fingers, in the
+  browser. Try `examples/stars.qore`.
+* `math::`: sine, cosine, powers, logarithms and rounding.
+
+Still missing: answers of an AI word by word, picture files and sound files in games,
+and WebAssembly with the compiler of the Windows setup.
+
 ## 1.1.0
 
 * **Qore Studio has a window of its own on Windows.** It opens with the Qore logo at
