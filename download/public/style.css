@@ -1,0 +1,75 @@
+/* The look of the Qore website: black steel, white ground, one red blade, corners cut at 45 degrees. */
+@font-face{font-family:Chakra;src:url(/chakra-petch-latin-600-normal.woff2) format("woff2");font-weight:600;font-display:swap}
+@font-face{font-family:Chakra;src:url(/chakra-petch-latin-700-normal.woff2) format("woff2");font-weight:700;font-display:swap}
+@font-face{font-family:Instrument;src:url(/instrument-sans.woff2) format("woff2");font-weight:400 700;font-display:swap}
+@font-face{font-family:JetBrains;src:url(/jetbrains-mono.woff2) format("woff2");font-weight:100 800;font-display:swap}
+:root{color-scheme:light;--ink:#14161b;--soft:#4a505b;--red:#e0142a;--fog:#eef0f3;--night:#0c0d10;--edge:#30343c;--side:max(5vw,16px);
+ --head:Chakra,"Arial Narrow",ui-sans-serif,sans-serif;--mono:JetBrains,ui-monospace,Menlo,Consolas,monospace;
+ --cut:polygon(12px 0,100% 0,100% calc(100% - 12px),calc(100% - 12px) 100%,0 100%,0 12px)}
+*,:before,:after{box-sizing:border-box;min-width:0}
+html{-webkit-text-size-adjust:100%}
+@media(prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}}
+body{margin:0;background:#fff;color:var(--ink);font:400 17px/1.55 Instrument,ui-sans-serif,system-ui,sans-serif;overflow-x:clip;-webkit-font-smoothing:antialiased}
+.defs{position:absolute}
+h1,h2,h3{font-family:var(--head);margin:0;line-height:1.08;text-wrap:balance}
+h1{font-size:clamp(42px,5.2vw,76px)}h2{font-size:clamp(30px,3.6vw,48px)}h3{font-size:22px;font-weight:600}
+p,ol,ul,dl,dd,pre{margin:0;padding:0}p{text-wrap:pretty}ol,ul{list-style:none}
+a{color:inherit;text-underline-offset:4px}
+code,pre{font-family:var(--mono);font-variant-ligatures:none}code{font-size:.88em;overflow-wrap:anywhere}
+:focus-visible{outline:3px solid var(--red);outline-offset:3px}
+.hero :focus-visible,.black :focus-visible,footer :focus-visible{outline-color:#fff}
+::selection{background:var(--red);color:#fff}
+.skip{position:fixed;left:16px;top:-80px;z-index:9;background:var(--ink);color:#fff;padding:12px 18px}.skip:focus{top:12px}
+.fine{font-size:15px;color:var(--soft)}
+
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:12px;min-height:52px;padding:0 24px;font:600 18px/1 var(--head);text-decoration:none;clip-path:var(--cut);white-space:nowrap;border:0;cursor:pointer;color:#fff}
+.btn span{font:500 15px var(--head);opacity:.85}
+.btn:focus-visible{outline-offset:-6px}
+.red{background:var(--red)}.red:hover{background:#b90d20}
+.dim{background:#2a2e36}.dim:hover{background:var(--red)}
+.white{background:#fff;color:var(--ink)}.white:hover{background:#c3c8d0}.white:focus-visible{outline-color:var(--red)!important}
+.acts{display:flex;flex-wrap:wrap;gap:12px}
+
+header{display:flex;align-items:center;height:68px;padding-inline:var(--side);background:var(--night);color:#fff}
+.brand{display:flex;align-items:center;gap:12px}.brand svg{width:40px;height:37px}.brand .word{width:97px;height:21px}
+.i{fill:currentColor}.b{fill:#f5243d}
+header nav{display:flex;margin-left:auto}header nav a{display:flex;align-items:center;min-height:44px;padding:0 12px;text-decoration:none;font-weight:500}
+header nav a:hover{color:#ff6b7c}
+
+.hero{position:relative;display:grid;grid-template-columns:minmax(0,38fr) minmax(0,62fr);gap:clamp(24px,4vw,64px);align-items:center;min-height:min(calc(100svh - 68px),820px);padding:32px var(--side) 72px;background:var(--night);color:#fff;overflow:hidden}
+.say{display:grid;gap:26px;position:relative;z-index:1}
+.say>p:not(.fine){font-size:20px;line-height:1.5;color:#dfe3e9}.hero .fine{color:#a3abb7}
+.show{position:relative;z-index:0}
+/* The red blade of the logo, with the window lying on it. */
+.show i{position:absolute;z-index:-1;inset:-60vh -50vw -60vh 34%;background:linear-gradient(135deg,#f5243d 50%,#cf1126 50.1%);clip-path:polygon(34% 0,100% 0,100% 100%,0 100%)}
+.show img{display:block;width:100%;height:auto;clip-path:polygon(20px 0,100% 0,100% calc(100% - 20px),calc(100% - 20px) 100%,0 100%,0 20px)}
+
+.band{padding:clamp(56px,7vw,104px) var(--side);display:grid;gap:clamp(24px,3vw,44px)}
+.band>*{width:100%;max-width:1320px;margin-inline:auto}
+.black{background:var(--night);color:#fff}.fog{background:var(--fog)}
+.steps ol{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(24px,4vw,64px);counter-reset:s}
+.steps li{counter-increment:s;display:grid;gap:12px;align-content:start}
+.steps li:before{content:counter(s);font:700 clamp(72px,8vw,120px)/.8 var(--head);color:var(--red);margin-bottom:14px}
+.files li{display:flex;align-items:center;gap:16px 32px;padding:22px 0;border-top:1px solid var(--edge)}
+.files li:last-child{border-bottom:1px solid var(--edge)}
+.files div{flex:1;display:grid;gap:4px}.files p{color:#a3abb7}
+.files .btn{min-width:210px;justify-content:space-between}
+.files .mine .btn{background:var(--red)}.files .mine .btn:hover{background:#b90d20}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(32px,5vw,80px)}.two>div{display:grid;gap:16px;align-content:start}
+.two pre{overflow-x:auto;background:var(--ink);color:#fff;padding:22px 24px;font-size:15px;line-height:1.75;clip-path:var(--cut)}
+dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:10px 32px}dt{font-weight:600}
+footer{background:var(--night);color:#fff;padding:clamp(48px,6vw,88px) var(--side) 40px;display:grid;gap:36px}
+.big{width:min(100%,420px);aspect-ratio:836/181}
+footer nav{display:flex;flex-wrap:wrap;gap:4px 28px}footer nav a{min-height:44px;display:flex;align-items:center}footer p{color:#a3abb7}
+[hidden]{display:none!important}
+
+@media(max-width:900px){
+ .hero{grid-template-columns:minmax(0,1fr);gap:56px;min-height:0;padding:28px var(--side) 64px}
+ .show img{clip-path:none}.show i{inset:32% -50vw -40vh -50vw;clip-path:polygon(0 24%,100% 0,100% 100%,0 100%)}
+ .steps ol,.two{grid-template-columns:minmax(0,1fr)}
+ .steps li{grid-template-columns:72px minmax(0,1fr);gap:8px 16px}.steps li:before{grid-row:1/3;font-size:76px;margin:0}
+}
+@media(max-width:600px){
+ .files li{flex-direction:column;align-items:stretch}.acts .btn{width:100%}
+ dl{grid-template-columns:minmax(0,1fr);gap:2px}dd{margin-bottom:14px}
+}

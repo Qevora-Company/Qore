@@ -1,7 +1,9 @@
 // The window of Qore Studio. The program behind it is written in Qore.
-import { createEditor, setLibrary } from "/editor.js";
+import { createEditor, setLibrary, setProject, lookUp } from "/editor.js";
 import icons from "/icons.js";
 import blocks from "/blocks.js";
+import { declared, routes } from "/names.js";
+import { logo, alive, welcome } from "/welcome.js";
 
 const $ = (id) => document.getElementById(id);
 const token = document.querySelector("meta[name=studio]").content;
@@ -44,14 +46,17 @@ function toast(text, good = false) {
 }
 
 // ----- state -----
-const S = { project: "", isProject: false, files: [], all: true, tabs: [], active: null, errors: [], running: false, mode: "", site: "", panel: "files", github: "", veyra: false, git: null, log: "", unsaved: new Set(), closed: new Set(["public"]), plugins: [], commands: [] };
-const defaults = { theme: "ink", size: 14, ask: true, live: true, github: true, off: [], model: "veyra-kestrel" };
+const S = { sources: new Map(), names: [], routes: [], tests: new Map(), project: "", isProject: false, files: [], all: true, tabs: [], active: null, errors: [], running: false, mode: "", site: "", panel: "files", github: "", veyra: false, git: null, log: "", unsaved: new Set(), closed: new Set(["public"]), plugins: [], commands: [] };
+const defaults = { theme: "ink", size: 14, ask: true, live: true, github: true, off: [], model: "veyra-kestrel", hello: true };
 let settings = { ...defaults };
 const keep = later(() => api("settings", settings), 250);
 const editor = createEditor($("editor"), {
-  onChange: (path) => { S.unsaved.add(path); drawTabs(); saveSoon(); },
-  onMove: (line, column) => ($("s-place").textContent = `Line ${line}, column ${column}`),
+  onChange: (path) => { S.unsaved.add(path); drawTabs(); saveSoon(); readSoon(); },
+  onMove: (line, column) => { $("s-place").textContent = `Line ${line}, column ${column}`; S.line = line; drawPath(); },
   onSave: () => save(),
+  onPlay: (name) => (name === "" ? run() : run("test", undefined, name)),
+  onOffer: (what) => offer(what),
+  onGo: (word) => goTo(word),
 });
 
 function applySettings() {
@@ -61,12 +66,47 @@ function applySettings() {
   editor.measure();
 }
 
+// ----- what the project declares -----
+async function loadSources() {
+  S.sources = new Map((await api("sources")).files.map((f) => [f.path, f.content]));
+  readNames();
+}
+function readNames() {
+  for (const path of S.tabs) if (path.endsWith(".qore") && !path.startsWith("changes:")) S.sources.set(path, editor.text(path) ?? "");
+  const files = [...S.sources].map(([path, content]) => ({ path, content }));
+  S.names = declared(files); S.routes = routes(files);
+  setProject(S.names);
+  $("pages").replaceChildren(...S.routes.filter((r) => r.method === "GET" && !/[:*]/.test(r.address)).map((r) => el("option", { value: (S.site || "http://localhost:8080") + r.address })));
+  drawPath();
+  if (!$("requests").hidden) drawRequests();
+}
+const readSoon = later(readNames, 300);
+function goTo(word) {
+  const found = word && lookUp(word);
+  if (found?.path) open(found.path, found.line);
+  else if (found) dialog(found.name, el("p", {}, el("code", {}, found.signature)), el("p", {}, found.about.replaceAll("`", "")));
+  else toast(word ? `${word} is not declared in this project.` : "Put the cursor on a name first.");
+}
+/** Where the cursor is: folders, file, and the function around it. */
+function drawPath() {
+  const path = S.active?.replace("changes:", "");
+  $("path").hidden = !path;
+  if (!path) return;
+  const mine = S.names.filter((n) => n.path === path && n.kind !== "field");
+  const now = mine.filter((n) => n.line <= (S.line ?? 1)).pop(), parts = path.split("/"), out = [];
+  parts.forEach((p, i) => { if (i) out.push(glyph("chevron-right")); out.push(el("span", {}, p)); });
+  if (mine.length) out.push(glyph("chevron-right"), el("button", { title: "Everything in this file (Ctrl Shift O)", onclick: (e) => { const r = e.currentTarget.getBoundingClientRect(); menu(r.left, r.bottom + 4, mine.map((n) => [markOf(n), n.type ? `${n.type}.${n.name}` : n.name, () => open(path, n.line)])); } }, glyph(now ? markOf(now) : "list-tree"), now ? (now.type ? `${now.type}.${now.name}` : now.name) : "Everything here"));
+  $("path").replaceChildren(...out);
+}
+const markOf = (n) => ({ fn: "braces", test: "flask-conical", struct: "package", enum: "package", const: "lock", field: "corner-down-right" })[n.kind];
+
 // ----- files and tabs -----
 const kindOf = (path) => path.split(".").pop().toLowerCase();
 const fileIcon = (path) => ({ qore: "file-code", html: "globe", css: "palette", js: "braces", json: "braces", md: "file-text" })[kindOf(path)] ?? (/\.(png|jpe?g|gif|webp|svg|ico)$/i.test(path) ? "image" : "file");
 async function loadTree() {
   const t = await api("tree");
   S.files = t.files; S.all = t.all;
+  loadSources();
   if (S.panel === "files") drawSide();
 }
 async function open(path, line, column) {
@@ -78,7 +118,7 @@ async function open(path, line, column) {
   } else editor.open(path);
   if (!S.tabs.includes(path)) S.tabs.push(path);
   S.active = path;
-  drawStage(); showProblems();
+  drawStage(); showProblems(); editor.tests(S.tests);
   if (line) editor.goTo(line, column);
   else editor.focus();
   return true;
@@ -100,8 +140,8 @@ function drawTabs() {
   $("tabs").replaceChildren(...S.tabs.map((path) => {
     const bad = S.errors.some((e) => e.file === path);
     const changes = path.startsWith("changes:");
-    const tab = el("div" + (path === S.active ? ".on" : "") + (bad ? ".bad" : ""), { title: path, role: "tab", tabIndex: 0, onclick: () => open(path), onauxclick: (e) => e.button === 1 && close(path) },
-      glyph(changes ? "eye" : fileIcon(path)), el("span", {}, (changes ? "Changes in " : "") + base(path.replace("changes:", "")) + (S.unsaved.has(path) ? " •" : "")),
+    const tab = el("div" + (path === S.active ? ".on" : "") + (bad ? ".bad" : "") + (S.unsaved.has(path) ? ".wet" : ""), { title: path, role: "tab", tabIndex: 0, onclick: () => open(path), onauxclick: (e) => e.button === 1 && close(path) },
+      glyph(changes ? "eye" : fileIcon(path)), el("span", {}, (changes ? "Changes in " : "") + base(path.replace("changes:", ""))),
       el("button.icon", { title: "Close (Ctrl W)", onclick: (e) => { e.stopPropagation(); close(path); } }, glyph("x")));
     tab.onkeydown = (e) => e.key === "Enter" && open(path);
     return tab;
@@ -110,7 +150,7 @@ function drawTabs() {
 function drawStage() {
   drawTabs();
   const start = !S.active;
-  $("editor").hidden = start; $("view").hidden = !start; $("tabs").hidden = !S.tabs.length;
+  $("editor").hidden = start; $("view").hidden = !start; $("tabs").hidden = !S.tabs.length; $("center").classList.toggle("bare", !S.tabs.length); drawPath();
   $("s-place").hidden = start;
   $("s-kind").textContent = start ? "" : { qore: "Qore", html: "HTML", css: "CSS", js: "JavaScript", json: "JSON", md: "Markdown" }[kindOf(S.active)] ?? "Text";
   if (start) drawStart();
@@ -170,7 +210,7 @@ function showProblems() {
   const text = editor.text(S.active) ?? "", at = places(text), end = text.length;
   editor.problems(S.errors.filter((e) => e.file === S.active).map((e) => {
     const from = Math.min(at(e.byte_start), end), to = Math.min(Math.max(at(e.byte_end), from), end);
-    return { from, to: to === from ? Math.min(from + 1, end) : to, severity: "error", source: e.code, message: e.message + (e.note ? "\n" + e.note : ""),
+    return { from, to: to === from ? Math.min(from + 1, end) : to, severity: "error", source: e.code, repair: e.fix ? "Repair" : "", act: () => quickFix(e), message: e.message + (e.note ? "\n" + e.note : ""),
       actions: e.fix ? [{ name: `Repair: ${e.fix.message.replaceAll("`", "")}`, apply: () => quickFix(e) }] : [] };
   }));
 }
@@ -254,16 +294,18 @@ function say(node) {
 function inline(text) {
   return safe(text).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
 }
-/** Veyra's words, with code that can go into the project. */
+/** Veyra's words. Files in the answer become changes to look at. */
 function render(text) {
-  const out = el("div.say");
+  const out = el("div.say"), files = [];
   for (const part of text.split(/(^```[^\n]*\n[\s\S]*?^```$|^```[^\n]*\n[\s\S]*$)/m)) {
     const m = /^```([^\n]*)\n([\s\S]*?)(?:^```$|$(?![\s\S]))/m.exec(part);
     if (part.startsWith("```") && m) {
       const file = /(?:file=|^\w*\s+)([\w./-]+\.\w+)/.exec(m[1])?.[1], code = m[2];
+      // A file without its end would break the project.
+      if (file && S.project && /\n?```$/.test(part)) { files.push({ path: file, text: code }); continue; }
       out.append(el("div.code", {}, el("header", {}, el("b", {}, file ?? (m[1] || "Code")),
         el("button", { onclick: () => navigator.clipboard.writeText(code).then(() => toast("Copied", true)) }, "Copy"),
-        file ? el("button.go", { onclick: () => propose(file, code) }, "Show changes") : S.project && el("button", { onclick: () => S.active && editor.insert(code) }, "Insert")), el("pre", {}, code)));
+        S.project && el("button", { onclick: () => S.active && editor.insert(code) }, "Insert")), el("pre", {}, code)));
       continue;
     }
     let list = null;
@@ -275,36 +317,97 @@ function render(text) {
       out.append(el(head ? "h3" : "p", { innerHTML: inline(head ? head[1] : line) }));
     }
   }
+  if (files.length) propose(files);
   return out;
 }
+const known = (path) => S.files.some((f) => f.path === path);
+/** How many lines are new, and how many go away. */
+function count(old, now) {
+  const left = new Map();
+  for (const l of old.split("\n")) left.set(l, (left.get(l) ?? 0) + 1);
+  let plus = 0;
+  for (const l of now.split("\n")) { if (left.get(l)) left.set(l, left.get(l) - 1); else plus++; }
+  return [plus, old ? [...left.values()].reduce((a, b) => a + b, 0) : 0];
+}
 /** Show what Veyra would change. Nothing is written before the person agrees. */
-async function propose(path, text) {
-  if (!S.project) return toast("Open a project first.");
-  const old = S.files.some((f) => f.path === path) ? await api("read", { path }) : { ok: true, content: "" };
-  if (!old.ok) return toast(old.error);
-  const name = "changes:" + path;
-  editor.compare(name, old.content, text);
-  if (!S.tabs.includes(name)) S.tabs.push(name);
-  S.active = name;
-  drawStage();
-  const node = say(el("div.card", {}, el("h3", {}, glyph("eye"), `Changes in ${path}`), el("p", {}, "Green lines are new, red ones go away. Should I write them?"),
-    el("footer", {}, el("button.go", { onclick: async () => {
-      if (!S.files.some((f) => f.path === path)) await api("create", { path, content: text }); else if (editor.has(path)) { editor.replace(path, text); S.unsaved.add(path); } else await api("save", { path, content: text });
-      close(name); await loadTree(); await save(); await open(path); await check();
-      finish(node, "Written", S.errors.length ? `${path} is changed. There are still ${plural(S.errors.length, "error")}.` : `${path} is changed, and Qore finds no errors.`);
-      reloadPage();
-    } }, "Write them"), el("button.plain", { onclick: () => { close(name); finish(node, "Not written", `${path} is as it was.`); } }, "No"))));
+async function propose(files) {
+  await null; // Her words come first.
+  const set = [...new Map(files.map((f) => [f.path, f])).values()];
+  for (const f of set) {
+    f.old = null;
+    if (!known(f.path)) continue;
+    const r = await api("read", { path: f.path });
+    if (!r.ok) return toast(r.error);
+    f.old = r.content;
+  }
+  const look = (f) => {
+    const name = "changes:" + f.path;
+    editor.compare(name, f.old ?? "", f.text);
+    if (!S.tabs.includes(name)) S.tabs.push(name);
+    S.active = name;
+    drawStage();
+  };
+  const away = () => set.forEach((f) => S.tabs.includes("changes:" + f.path) && close("changes:" + f.path));
+  const words = set.length === 1 ? set[0].path : plural(set.length, "file");
+  const node = say(el("div.card", {}, el("h3", {}, glyph("eye"), `Changes in ${words}`),
+    el("ul", {}, ...set.map((f) => { const [plus, minus] = count(f.old ?? "", f.text); return el("li", {}, el("button", { title: "Show the changes", onclick: () => look(f) }, f.path), f.old === null && "new", el("i", {}, `+${plus}`), minus > 0 && el("i", {}, `−${minus}`)); })),
+    el("p", {}, "Should I write them?"),
+    el("footer", {}, el("button.go", { onclick: write }, "Write them"), el("button.plain", { onclick: () => { away(); finish(node, "Not written", "Everything is as it was."); } }, "No"))));
+  look(set[0]);
+  async function put(f, text) {
+    if (!known(f.path)) return api("create", { path: f.path, content: text });
+    if (editor.has(f.path)) editor.replace(f.path, text);
+    return api("save", { path: f.path, content: text });
+  }
+  async function write() {
+    node.querySelectorAll("button").forEach((b) => (b.disabled = true));
+    away();
+    const failed = [];
+    for (const f of set) if (!(await put(f, f.text)).ok) failed.push(f.path);
+    await loadTree(); await open(set[0].path); await check(); gitSoon(); reloadPage();
+    finish(node, failed.length ? "Not everything is written" : "Written", failed.length ? `These could not be written: ${failed.join(", ")}.` : S.errors.length ? `There are ${plural(S.errors.length, "error")} now.` : "Qore finds no errors.");
+    node.append(el("footer", {}, S.errors.length ? el("button.go", { onclick: () => askRepair() }, "Let Veyra continue") : !S.running && el("button.go", { onclick: () => run() }, "Run it"), el("button.plain", { onclick: undo }, "Undo")));
+    if (S.running && settings.live && !S.errors.length) restart();
+  }
+  async function undo() {
+    for (const f of set) {
+      if (f.old !== null) { await put(f, f.old); continue; }
+      if (S.tabs.includes(f.path)) { S.unsaved.delete(f.path); close(f.path); }
+      await api("remove", { path: f.path });
+    }
+    await loadTree(); await check(); gitSoon(); reloadPage();
+    finish(node, "Taken back", "Everything is as it was before.");
+  }
+}
+/** Something to do with the selected code, or at the cursor. */
+async function offer(what) {
+  if (!S.active || S.active.startsWith("changes:")) return;
+  const place = `${S.active}, line ${S.line}`;
+  if (what === "explain") return ask("Explain the selected code in a few short sentences.");
+  if (what === "test") return ask("Write a good test for the selected code, in the same file.");
+  const words = await askText(editor.selection() ? "Change the selected code" : "Write or change something here", place, "", "What should it do?");
+  if (words) ask(`${words}\n(At ${place}.)`);
+}
+/** First things to ask, which fit the project. */
+function ideas() {
+  const web = S.routes.length > 0 || S.sources.get("main.qore")?.includes("web::listen(");
+  const list = web ? ["Explain how this project works", "Add a page with a contact form that stores messages", "Make the design bolder and nicer on phones", "Write tests for the routes"] : ["Explain how this program works", "Write tests for the functions", "Find what is slow and make it faster", "Look for mistakes that the compiler cannot see"];
+  return el("div.ideas", {}, ...list.map((t) => el("button", { onclick: () => ask(t) }, glyph("wand-sparkles"), t)));
 }
 const askRepair = () => ask("Repair the errors that Qore reports. Say in one sentence what was wrong.");
-async function ask(words) {
+/** `more` and `others`, files that matter too, go along without being shown. */
+async function ask(words, more = "", others = []) {
   if (!words.trim()) return;
   showRight("veyra");
-  if (!S.veyra) return askSignin("veyra");
+  if (!S.veyra) { S.asking = [words, more, others]; return askSignin("veyra"); }
+  S.asking = null;
+  $("talk").querySelector(".ideas")?.remove();
   await save();
   say(el("div.say.me", {}, words));
-  const active = S.active?.replace("changes:", ""), pieces = [words];
+  const active = S.active?.replace("changes:", ""), pieces = [words + (more && "\n\n" + more)];
   // Files with errors come first, then the one that is open.
   const wanted = [...new Set([active, ...S.errors.map((e) => e.file)])].filter((p) => p && !p.startsWith("changes:")).slice(0, 3);
+  for (const path of others) if (!wanted.includes(path)) wanted.push(path);
   let room = 40000;
   for (const path of wanted) {
     const text = editor.has(path) ? editor.text(path) : (await api("read", { path })).content ?? "";
@@ -313,6 +416,9 @@ async function ask(words) {
   const chosen = S.active ? editor.selection() : "";
   if (chosen) pieces.push("Selected:\n" + chosen.slice(0, 4000));
   if (S.errors.length) pieces.push("Errors from Qore:\n" + S.errors.slice(0, 12).map((e) => `${e.file}:${e.line}:${e.column} ${e.message}${e.note ? " (" + e.note + ")" : ""}`).join("\n"));
+  const names = S.names.filter((n) => n.kind !== "test" && n.kind !== "field" && !wanted.includes(n.path)).slice(0, 80);
+  if (names.length) pieces.push("Declared in other files:\n" + names.map((n) => `${n.path}:${n.line} ${n.open ? "pub " : ""}${n.signature}`).join("\n"));
+  if (S.active) pieces.push(`The cursor is in ${active}, line ${S.line ?? 1}.`);
   if (S.log) pieces.push("End of the program's output:\n" + S.log.slice(-1500));
   const dots = say(el("div.think", { ariaLabel: "Veyra is thinking" }, el("b"), el("b"), el("b")));
   $("ask").querySelector(".go").disabled = true;
@@ -321,15 +427,18 @@ async function ask(words) {
   dots.remove();
   if (!r.ok) {
     if (r.status === 401) { S.veyra = false; }
-    return say(el("div.card", {}, el("h3", {}, glyph("triangle-alert"), "Veyra did not answer"), el("p", {}, r.error), el("footer", {}, r.status === 401 ? el("button.go", { onclick: () => signIn("veyra") }, "Connect again") : el("button.plain", { onclick: () => ask(words) }, "Try again"))));
+    return say(el("div.card", {}, el("h3", {}, glyph("triangle-alert"), "Veyra did not answer"), el("p", {}, r.error), el("footer", {}, r.status === 401 ? el("button.go", { onclick: () => signIn("veyra") }, "Connect again") : el("button.plain", { onclick: () => ask(words, more, others) }, "Try again"))));
   }
   talk.push({ role: "user", content: words }, { role: "assistant", content: r.content.slice(0, 6000) });
-  say(render(r.content));
+  const answer = render(r.content);
+  if (answer.childNodes.length) say(answer);
+  if (r.cut) say(el("div.card", {}, el("h3", {}, glyph("triangle-alert"), "The answer was too long"), el("p", {}, "Its end is missing, so the last file is left out."), el("footer", {}, el("button.go", { onclick: () => ask("Go on with what is missing.", "Give only the files that were left out or cut off, whole.", others) }, "Go on"))));
 }
 function askSignin(want) {
   const input = el("input", { placeholder: "qv_…", type: "password", autocomplete: "off" });
-  say(el("div.card", {}, el("h3", {}, glyph("sparkles"), "Connect Veyra"), el("p", {}, "Sign in on the Veyra site, and Studio gets its own key. It stays on this computer. Repairs by the fixer work without it."),
-    el("footer", {}, el("button.go", { onclick: () => signIn(want) }, "Connect"), el("button.plain", { onclick: (e) => { e.target.hidden = true; e.target.parentNode.append(input, el("button.plain", { onclick: async () => { if (!input.value.trim()) return; await api("veyra-key", { key: input.value }); S.veyra = true; toast("Veyra is connected", true); input.closest(".card").remove(); } }, "Save key")); input.focus(); } }, "Use an API key"))));
+  $("talk").querySelector(".signin")?.remove();
+  say(el("div.card.signin", {}, el("h3", {}, glyph("sparkles"), "Connect Veyra"), el("p", {}, "Sign in on the Veyra site, and Studio gets its own key. It stays on this computer. Repairs by the fixer work without it."),
+    el("footer", {}, el("button.go", { onclick: () => signIn(want) }, "Connect"), el("button.plain", { onclick: (e) => { e.target.hidden = true; e.target.parentNode.append(input, el("button.plain", { onclick: async () => { if (!input.value.trim()) return; await api("veyra-key", { key: input.value }); S.veyra = true; toast("Veyra is connected", true); input.closest(".card").remove(); if (S.asking) ask(...S.asking); } }, "Save key")); input.focus(); } }, "Use an API key"))));
 }
 const letters = (bytes) => btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 async function signIn(want) {
@@ -358,7 +467,7 @@ function write(text, kind) {
   if (low) log.scrollTop = log.scrollHeight;
 }
 let port = "8080", started = "";
-async function run(mode = "run", command) {
+async function run(mode = "run", command, only = "") {
   await save();
   if (mode !== "command") {
     if (!S.project) return;
@@ -367,10 +476,19 @@ async function run(mode = "run", command) {
   }
   showBottom("output");
   started = "";
-  write(`${S.log && !S.log.endsWith("\n") ? "\n" : ""}› ${{ run: "Run", release: "Run at full speed", test: "Test", build: "Build", command }[mode]}\n`, "me");
-  const r = await api("run", { mode, file: S.active?.replace("changes:", "") ?? "main.qore", command, port });
+  S.only = only;
+  if (mode === "test") { if (only) S.tests.delete(only); else S.tests.clear(); editor.tests(S.tests); }
+  write(`${S.log && !S.log.endsWith("\n") ? "\n" : ""}› ${{ run: "Run", release: "Run at full speed", test: only ? `Test "${only}"` : "Test", build: "Build", command }[mode]}\n`, "me");
+  const r = await api("run", { mode, file: S.active?.replace("changes:", "") ?? "main.qore", command, port, only });
   if (!r.ok) return write(mode === "command" ? "The command could not start.\n" : "`qore` could not start. Is Qore installed next to Studio?\n", "bad");
   S.mode = mode; setRunning(true);
+}
+/** Marks next to each test, from what the test run printed. */
+function readTests() {
+  let good = 0, bad = 0;
+  for (const [, how, name] of started.matchAll(/^(ok    |FAILED) (.*)$/gm)) { const fine = how !== "FAILED"; S.tests.set(name.trimEnd(), fine); fine ? good++ : bad++; }
+  editor.tests(S.tests);
+  if (bad) toast(`${plural(bad, "test")} failed.`); else if (good) toast(good === 1 ? "The test passed" : `All ${good} tests passed`, true);
 }
 const stop = () => api("stop");
 async function restart() { if (!S.running || S.mode === "command") return; S.again = S.mode; await stop(); }
@@ -385,7 +503,7 @@ function onOutput(text) {
   started += text;
   write(text);
   const url = /https?:\/\/(?:localhost|127\.0\.0\.1):(\d+)/.exec(started);
-  if (url && !S.site && S.mode !== "command") { S.site = url[0]; setRunning(true); showPage(S.site, true); }
+  if (url && !S.site && S.mode !== "command") { S.site = url[0]; setRunning(true); readNames(); if (S.routes.some((r) => r.address === "/") || !S.routes.length) showPage(S.site, true); else showRight("requests"); }
 }
 function onEnded(status) {
   const mode = S.mode, busy = /cannot listen on port \d+: /.test(started);
@@ -393,7 +511,8 @@ function onEnded(status) {
   if (S.again) { const again = S.again; S.again = ""; return run(again); }
   if (busy && port !== "0") { port = "0"; write("The port is taken, so another one is used.\n", "me"); return run(mode); }
   write(status === 0 ? "Done.\n" : status === -1 ? "Stopped.\n" : `Ended with status ${status}.\n`, status === 0 ? "good" : "me");
-  loadTree(); drawNoPage();
+  if (mode === "test") readTests();
+  loadTree(); drawNoPage(); if (!$("requests").hidden) drawRequests();
   const panic = /qore panic: (.*) at ([\w./-]+\.qore):(\d+):(\d+)/.exec(started);
   if (panic && settings.ask && !settings.off.includes("veyra")) {
     const [, why, file, line, column] = panic;
@@ -415,6 +534,26 @@ function drawNoPage() {
   if (S.site) return;
   $("no-page").hidden = false;
   $("no-page").replaceChildren(glyph("globe"), el("p", {}, "Run a website or API and it shows up here. It loads again while you edit."), S.project ? el("button.go", { onclick: () => run() }, "Run") : "");
+}
+
+// ----- requests: try an API without leaving -----
+const R = { method: "GET", address: "/", body: "", answer: null };
+function drawRequests() {
+  const method = el("select", { ariaLabel: "Method", onchange: (e) => { R.method = e.target.value; drawRequests(); } }, ...["GET", "POST", "PUT", "PATCH", "DELETE"].map((m) => el("option", { value: m, selected: m === R.method }, m)));
+  const address = el("input", { value: R.address, spellcheck: false, ariaLabel: "Path", oninput: (e) => (R.address = e.target.value) });
+  const body = el("textarea", { rows: 5, value: R.body, spellcheck: false, placeholder: '{ "name": "Ann" }', ariaLabel: "Body", oninput: (e) => (R.body = e.target.value) });
+  const send = el("button.go", {}, glyph("send"), "Send"), a = R.answer;
+  const form = el("form", { onsubmit: (e) => { e.preventDefault(); request(send); } }, el("div.pair", {}, method, address), R.method !== "GET" && body, S.site ? send : el("button.go", { type: "button", onclick: () => run() }, glyph("play"), "Run the program first"));
+  let shown = a?.body ?? "";
+  try { shown = JSON.stringify(JSON.parse(shown), null, 2); } catch { /* Not JSON. */ }
+  $("requests").replaceChildren(S.routes.length ? el("div.ways2", {}, ...S.routes.map((r) => el("button", { title: `${r.path}, line ${r.line}. Right click goes there.`, onclick: () => { Object.assign(R, { method: r.method, address: r.address, answer: null }); drawRequests(); $("requests").querySelector("input").focus(); }, oncontextmenu: (e) => { e.preventDefault(); open(r.path, r.line); } }, el("b", {}, r.method), r.address))) : el("p.fine", {}, "This project answers no addresses yet."),
+    form, a && el("div.answer" + (a.ok && a.status < 400 ? "" : ".bad"), {}, el("header", {}, el("b", {}, a.ok ? String(a.status) : "No answer"), el("span", {}, `${a.ms ?? 0} ms`)), el("pre", {}, a.ok ? shown || "(empty)" : a.error)));
+}
+async function request(button) {
+  button.disabled = true;
+  const path = R.address.startsWith("/") ? R.address : "/" + R.address, json = /^\s*[[{]/.test(R.body);
+  R.answer = await job("request", { method: R.method, url: S.site + path, headers: R.method === "GET" ? "" : `Content-Type: ${json ? "application/json" : "application/x-www-form-urlencoded"}`, body: R.method === "GET" ? "" : R.body }).catch((e) => ({ ok: false, error: e.message }));
+  drawRequests();
 }
 
 // ----- panels -----
@@ -512,12 +651,12 @@ async function newPage() {
   open(`pages/${slug}.html`, 3);
 }
 function sideSettings(body) {
-  const themes = { ink: ["Ink", "#11141b", "#e9edf5"], paper: ["Paper", "#f7f8fb", "#11141b"], night: ["Night", "#050507", "#e9edf5"], reef: ["Reef", "#071d25", "#e9edf5"] };
+  const themes = { ink: ["Ink", "#11141b", "#eceff6", "#f5243d"], paper: ["Paper", "#fbfcfe", "#11141b", "#d8112b"], night: ["Night", "#000", "#eceff6", "#f5243d"], reef: ["Reef", "#08202a", "#eceff6", "#6fe3d1"], plum: ["Plum", "#1b1126", "#eceff6", "#ff4f7b"], moss: ["Moss", "#121a14", "#eceff6", "#57d38c"] };
   const change = (key, value) => { settings[key] = value; applySettings(); keep(); drawSide(); };
   const flip = (key, label) => el("label.set", {}, el("span", {}, label), el("input.switch", { type: "checkbox", checked: settings[key], onchange: (e) => change(key, e.target.checked) }));
-  body.replaceChildren(el("p.label", {}, "Colors"), el("div.themes", {}, ...Object.entries(themes).map(([id, [name, back, ink]]) => { const b = el("button" + (settings.theme === id ? ".on" : ""), { onclick: () => change("theme", id) }, name); b.style.cssText = `background:${back};color:${ink}`; return b; })),
+  body.replaceChildren(el("p.label", {}, "Colors"), el("div.themes", {}, ...Object.entries(themes).map(([id, [name, back, ink, dot]]) => { const b = el("button" + (settings.theme === id ? ".on" : ""), { onclick: () => change("theme", id) }, name); b.style.cssText = `background:${back};color:${ink};--dot:${dot}`; return b; })),
     el("p.label", {}, "Editor"), el("label.set", {}, el("span", {}, "Size of code"), el("input", { type: "number", min: 10, max: 28, value: settings.size, onchange: (e) => change("size", Math.min(28, Math.max(10, +e.target.value || 14))) })),
-    flip("live", "Load websites again while I edit"), flip("ask", "Veyra asks when it sees errors"),
+    flip("live", "Load websites again while I edit"), flip("ask", "Veyra asks when it sees errors"), flip("hello", "Play the welcome when Studio opens"),
     el("p.label", {}, "Connections"),
     el("div.set", {}, el("span", {}, S.veyra ? "Veyra is connected" : "Veyra is not connected"), S.veyra ? el("button.plain", { onclick: async () => { await api("signout", { want: "veyra" }); S.veyra = false; drawSide(); } }, "Remove") : el("button.plain", { onclick: () => signIn("veyra") }, "Connect")),
     el("div.set", {}, el("span", {}, S.github ? `GitHub: ${S.github}` : "GitHub is not connected"), S.github ? el("button.plain", { onclick: async () => { await api("signout", { want: "github" }); S.github = ""; drawSide(); } }, "Remove") : el("button.plain", { onclick: () => signIn("github") }, "Connect")));
@@ -673,8 +812,8 @@ function dialog(title, ...inner) {
   box.showModal();
   return box;
 }
-const askText = (title, label, value) => new Promise((done) => {
-  const input = el("input", { value, spellcheck: false }); let result = null;
+const askText = (title, label, value, hint = "") => new Promise((done) => {
+  const input = el("input", { value, spellcheck: false, placeholder: hint }); let result = null;
   const box = dialog(title, el("label", {}, label, input), el("footer", {}, el("button.plain", { type: "button", onclick: () => box.close() }, "Cancel"), el("button.go", {}, "OK")));
   box.querySelector("form").onsubmit = () => { result = input.value.trim(); };
   box.addEventListener("close", () => done(result), { once: true });
@@ -701,7 +840,7 @@ function chooseFolder(title, start) {
     go(start);
   });
 }
-const KINDS = [["website", "globe", "Website", "Pages, forms and files for the browser, with a live preview."], ["api", "server", "API", "JSON over HTTP, and realtime over WebSocket."], ["program", "terminal", "Program", "A fast program that runs by itself."]];
+const KINDS = [["website", "globe", "Website", "Pages and forms, with a live preview."], ["api", "server", "API", "JSON for apps, and live updates."], ["program", "terminal", "Program", "Runs by itself, very fast."]];
 async function newProject(kind = "website") {
   const place = { value: S.places };
   const name = el("input", { value: "my-" + kind, spellcheck: false, pattern: "[A-Za-z_][A-Za-z0-9_\\-]*", required: true }), folder = el("input", { value: place.value, spellcheck: false }), error = el("p.error");
@@ -726,16 +865,33 @@ async function openProject(path) {
   await start();
 }
 async function closeProject() { await save(); if (S.running) await stop(); await api("close"); await start(); }
+const TRIES = ["A portfolio with a contact form", "A todo list API", "A page that shows the time in five cities"];
+/** A project from one sentence: Studio makes it, and Veyra fills it. */
+async function wish(words) {
+  words = words.trim();
+  if (!words) return;
+  const kind = /\b(api|json|backend|endpoint|server)\b/i.test(words) ? "api" : /\b(game|console|terminal|command line|calculator|script|program)\b/i.test(words) ? "program" : "website";
+  const plain = words.toLowerCase().replace(/^(make|build|create|write)( me)?\b/, "").replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter((w) => w && !/^(a|an|the|with|that|for|and|of|my|me|in|to|i|want|shows?)$/.test(w)).slice(0, 3).join("-") || "my-" + kind;
+  const name = /^[a-z]/.test(plain) ? plain : "my-" + plain;
+  for (let n = 1; n < 30; n++) {
+    const r = await api("new", { kind, name: n === 1 ? name : `${name}-${n}`, folder: S.places });
+    if (r.ok) { await start(); return ask(words, `This ${kind} project is new, so replace the example that is in it.`, S.files.map((f) => f.path).filter((p) => /\.(html|css)$/.test(p)).slice(0, 8)); }
+    if (!/exist|not empty/i.test(r.output)) return toast(r.output.replace(/^error: /, "").trim() || "Qore could not start.");
+  }
+}
 function drawStart() {
-  const view = $("view");
+  const view = $("view"), mark = alive(logo("mark"), view);
   if (S.project) {
-    return view.replaceChildren(el("div.start", {}, el("div.hero", {}, el("img", { src: "/logo.svg", alt: "" }), el("div", {}, el("h1", {}, base(S.project)), el("p", {}, S.files.length ? "Open a file on the left, or run the project." : "This folder is empty. Make a file to begin."))),
+    return view.replaceChildren(el("div.start", {}, el("div.hero", {}, el("div", {}, el("h1", {}, base(S.project)), el("p", {}, S.files.length ? "Open a file on the left, or run the project." : "This folder is empty. Make a file to begin.")), mark),
       el("div.ways", {}, el("button.plain", { onclick: () => open("main.qore"), hidden: !S.files.some((f) => f.path === "main.qore") }, glyph("file-code"), "Open main.qore"), el("button.plain", { onclick: () => run() }, glyph("play"), "Run"), el("button.plain", { onclick: closeProject }, glyph("house"), "Close this project"))));
   }
-  const recent = S.recent.length ? S.recent.map((r) => el("button.old", { onclick: () => openProject(r.path), oncontextmenu: (e) => { e.preventDefault(); menu(e.clientX, e.clientY, [["x", "Take off this list", async () => { S.recent = await api("forget", { path: r.path }); drawStart(); }]]); } }, glyph({ website: "globe", api: "server", program: "terminal" }[r.kind] ?? "folder"), el("div", {}, el("b", {}, base(r.path)), el("small", {}, r.path)))) : [el("p", {}, "Projects you open show up here.")];
-  view.replaceChildren(el("div.start", {}, el("div.hero", {}, el("img", { src: "/logo.svg", alt: "" }), el("div", {}, el("h1", {}, "Make something fast"), el("p", {}, "Pick what you want to build. Qore Studio sets it up, runs it, and shows it while you write."))),
+  const input = el("input", { placeholder: "Say what you want, and Veyra builds it", ariaLabel: "What do you want to make?" });
+  const recent = S.recent.length ? el("div.olds", {}, ...S.recent.slice(0, 8).map((r) => el("button.old", { title: r.path, onclick: () => openProject(r.path), oncontextmenu: (e) => { e.preventDefault(); menu(e.clientX, e.clientY, [["x", "Take off this list", async () => { S.recent = await api("forget", { path: r.path }); drawStart(); }]]); } }, glyph({ website: "globe", api: "server", program: "terminal" }[r.kind] ?? "folder"), el("div", {}, el("b", {}, base(r.path)), el("small", {}, r.path))))) : el("p", {}, "Projects you open show up here.");
+  view.replaceChildren(el("div.start", {}, el("div.hero", {}, el("div", {}, el("h1", {}, "What do you want to make?"), el("p", {}, "Websites, APIs and programs that run at full speed."),
+    el("form.wish", { onsubmit: (e) => { e.preventDefault(); wish(input.value); } }, glyph("wand-sparkles"), input, el("button.go", {}, "Build it")),
+    el("div.tries", {}, ...TRIES.map((t) => el("button", { type: "button", onclick: () => { input.value = t; input.focus(); } }, t)))), mark),
     el("div.kinds", {}, ...KINDS.map(([id, pic, title, about]) => el("button.kind", { onclick: () => newProject(id) }, glyph(pic), el("b", {}, title), el("span", {}, about)))),
-    el("div.two", {}, el("section", {}, el("h2", {}, "Your projects"), ...recent), el("section.ways", {}, el("h2", {}, "Bring one"), el("button.plain", { onclick: openFolder }, glyph("folder-open"), "Open a folder"), el("button.plain", { onclick: cloneRepo }, glyph("github"), "Clone from GitHub")))));
+    el("div.two", {}, el("section", {}, el("h2", {}, "Your projects"), recent), el("section.ways", {}, el("h2", {}, "Bring one"), el("button.plain", { onclick: openFolder }, glyph("folder-open"), "Open a folder"), el("button.plain", { onclick: cloneRepo }, glyph("github"), "Clone from GitHub")))));
 }
 const commands = () => [
   S.project && ["play", "Run", () => run(), "F5"], S.project && ["zap", "Run at full speed", () => run("release"), "Ctrl F5"], S.project && ["flask-conical", "Run the tests", () => run("test")], S.project && ["package", "Build a program to share", build],
@@ -752,12 +908,14 @@ function showLibrary() {
   input.oninput = draw; draw();
   dialog("Qore library", input, list); input.focus();
 }
-function palette() {
-  const input = el("input", { placeholder: "A file or a command" }), list = el("div.list");
+function palette(first = "") {
+  const input = el("input", { placeholder: "A file, a name, a command, or something to ask Veyra", spellcheck: false, value: first }), list = el("div.list");
   let at = 0, now = [];
   const draw = () => {
     const words = input.value.toLowerCase().split(/\s+/).filter(Boolean), fits = (t) => words.every((w) => t.toLowerCase().includes(w));
-    now = [...commands().filter((c) => fits(c[1])).slice(0, words.length ? 8 : 30), ...S.files.filter((f) => !f.folder && fits(f.path)).slice(0, 40).map((f) => [fileIcon(f.path), f.path, () => open(f.path)])];
+    now = [...commands().filter((c) => fits(c[1])).slice(0, words.length ? 8 : 30), ...S.files.filter((f) => !f.folder && fits(f.path)).slice(0, 40).map((f) => [fileIcon(f.path), f.path, () => open(f.path)]),
+      ...(words.length ? S.names.filter((n) => fits(`${n.type}.${n.name} ${n.path}`)).slice(0, 30).map((n) => [markOf(n), n.type ? `${n.type}.${n.name}` : n.name, () => open(n.path, n.line), `${n.path}:${n.line}`]) : []),
+      ...(words.length > 1 && S.project ? [["wand-sparkles", `Ask Veyra: ${input.value.trim()}`, () => ask(input.value.trim())]] : [])];
     at = Math.min(at, Math.max(0, now.length - 1));
     list.replaceChildren(...(now.length ? now.map(([pic, text, act, key], i) => el("button.row" + (i === at ? ".on" : ""), { type: "button", onclick: () => { $("dialog").close(); act(); } }, glyph(pic), el("span", {}, text), key && el("kbd", {}, key))) : [el("p.empty", {}, "Nothing fits.")]));
     list.children[at]?.scrollIntoView({ block: "nearest" });
@@ -769,7 +927,8 @@ function palette() {
 }
 function showRight(name) {
   $("main").classList.remove("no-right");
-  $("veyra").hidden = name !== "veyra"; $("preview").hidden = name !== "preview";
+  $("veyra").hidden = name !== "veyra"; $("preview").hidden = name !== "preview"; $("requests").hidden = name !== "requests";
+  if (name === "requests") drawRequests();
   document.querySelectorAll("[data-right]").forEach((b) => b.classList.toggle("on", b.dataset.right === name));
   $("toggle-right").classList.add("on");
 }
@@ -805,7 +964,7 @@ $("shell").onsubmit = async (e) => { e.preventDefault(); const text = $("line").
 $("line").onkeydown = (e) => { if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); typedAt = Math.min(typed.length, Math.max(0, typedAt + (e.key === "ArrowUp" ? -1 : 1))); $("line").value = typed[typedAt] ?? ""; } };
 addEventListener("keydown", (e) => {
   const mod = e.ctrlKey || e.metaKey, key = e.key.toLowerCase();
-  const act = key === "f5" ? (e.shiftKey ? stop : mod ? () => run("release") : () => (S.running ? restart() : run())) : mod && key === "p" ? palette : mod && key === "s" ? save : mod && key === "j" ? () => $("toggle-bottom").click() : mod && key === "b" ? () => $("toggle-right").click() : mod && key === "w" ? () => S.active && close(S.active) : mod && e.shiftKey && key === "f" ? () => panel("search") : null;
+  const act = key === "f5" ? (e.shiftKey ? stop : mod ? () => run("release") : () => (S.running ? restart() : run())) : mod && key === "p" ? palette : mod && key === "s" ? save : mod && key === "j" ? () => $("toggle-bottom").click() : mod && key === "b" ? () => $("toggle-right").click() : mod && key === "w" ? () => S.active && close(S.active) : mod && e.shiftKey && key === "o" ? () => $("path").querySelector("button")?.click() : mod && e.shiftKey && key === "f" ? () => panel("search") : null;
   if (act) { e.preventDefault(); e.stopPropagation(); act(); }
 }, true);
 for (const [id, name, sign, low] of [["grip-side", "--side", 1, 170], ["grip-right", "--right", -1, 260], ["grip-bottom", "--bottom", -1, 90]]) {
@@ -829,6 +988,7 @@ function listen() {
     else if (m.event === "signin") {
       if (!m.ok) return toast(m.error || "Signing in did not work.");
       if (m.want === "github") S.github = m.login; else S.veyra = true;
+      if (m.want !== "github" && S.asking) { $("talk").querySelector(".signin")?.remove(); ask(...S.asking); }
       toast(m.want === "github" ? `GitHub is connected as ${m.login}` : "Veyra is connected", true);
       drawSide();
     }
@@ -840,20 +1000,32 @@ async function start() {
   S.tabs.slice().forEach((t) => editor.close(t));
   Object.assign(S, { project: s.project, isProject: s.is_project, recent: s.recent, places: s.places, github: s.github, veyra: s.veyra, tabs: [], active: null, errors: [], git: null, site: "", log: "", again: "" });
   settings = { ...defaults, ...s.settings };
+  S.sources = new Map(); S.names = []; S.routes = []; S.tests = new Map(); Object.assign(R, { method: "GET", address: "/", body: "", answer: null });
   seen = ""; card = null; talk.length = 0; port = "8080";
   $("log").replaceChildren(); $("talk").replaceChildren(); $("page").removeAttribute("src");
   applySettings(); setRunning(s.running);
   document.title = s.project ? `${base(s.project)} · Qore Studio` : "Qore Studio";
-  $("project").hidden = !s.project; $("project").textContent = s.project ? base(s.project) : "";
-  $("s-qore").textContent = s.version ? "Qore " + s.version : "Qore was not found";
+  $("project").hidden = !s.project; $("project").replaceChildren(el("span", {}, s.project ? base(s.project) : ""), glyph("chevron-down"));
+  S.version = s.version; $("s-qore").textContent = s.version ? "Qore " + s.version : "Qore was not found";
   $("center").classList.toggle("no-bottom", !s.project); $("main").classList.toggle("no-side", !s.project); $("main").classList.toggle("no-right", !s.project); $("toggle-right").classList.toggle("on", !!s.project);
   drawRail(); drawNoPage(); showProblems(); drawStatus();
-  say(render(s.project ? "Hi, I am Veyra. I watch this project while you write. When something breaks I tell you, and I ask before I change anything." : ""));
-  if (s.project) { await loadTree(); const first = S.files.find((f) => f.path === "main.qore") ?? S.files.find((f) => f.path.endsWith(".qore")); if (first) await open(first.path); else drawStage(); check(); gitRefresh(); } else { S.files = []; drawStage(); }
+    if (s.project) { await loadTree(); const first = S.files.find((f) => f.path === "main.qore") ?? S.files.find((f) => f.path.endsWith(".qore")); if (first) await open(first.path); else drawStage(); check(); gitRefresh(); } else { S.files = []; drawStage(); }
   drawSide();
+  if (s.project && !$("talk").children.length) { await loadSources(); say(render("Hi, I am Veyra. I watch this project while you write. When something breaks I tell you, and I ask before I change anything.")); say(ideas()); }
 }
 drawIcons(document);
+$("home").prepend(logo("mini"));
+$("welcome").firstChild.append(logo("mark"));
+// Leaving the window could mean closing it, so nothing waits to be saved.
+document.addEventListener("pointerleave", () => S.unsaved.size && save());
+addEventListener("blur", () => S.unsaved.size && save());
 listen();
 await start();
+if (settings.hello && !sessionStorage.welcomed) {
+  sessionStorage.welcomed = "1";
+  // The window shows the page once it has loaded.
+  if (document.readyState !== "complete") await new Promise((go) => addEventListener("load", go, { once: true }));
+  welcome(S.version, () => $("view").querySelector(".mark")?.getClientRects().length && !$("view").hidden ? $("view").querySelector(".mark") : $("home").querySelector("svg"));
+} else $("welcome").remove();
 loadPlugins();
 api("library").then((l) => { libraryText = l.text; setLibrary(l.text); });

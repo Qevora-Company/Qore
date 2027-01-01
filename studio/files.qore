@@ -101,6 +101,26 @@ pub fn remove_all(path: text, name: text) -> bool {
     file::remove(path)
 }
 
+// Every Qore file with its content, so that the window knows all names.
+pub fn sources(root: &text) -> text {
+    let list = tree(root)
+    var out = text_new("[")
+    var room = 1500000
+    for i in 0..list.json_len("files") {
+        let path = list.json_get("files.{i}.path")
+        if path.ends_with(".qore") && !list.json_bool("files.{i}.folder", true) {
+            let size = file::size("{root}/{path}")
+            if size >= 0 && size < room {
+                room -= size
+                if out.len() > 1 { out.append(",") }
+                out.append(json { path: path, content: file::read("{root}/{path}") })
+            }
+        }
+    }
+    out.append("]")
+    json { files: json::raw(out) }
+}
+
 // Lines with `words` in all files that hold text.
 pub fn search(root: &text, words: text) -> text {
     let list = tree(root)

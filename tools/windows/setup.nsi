@@ -1,5 +1,5 @@
 ; The setup of Qore for Windows. `gather.sh` fills the folder that it packs.
-;   makensis /DVERSION=1.0.1 /DFROM=<folder> /DOUT=<setup.exe> setup.nsi
+;   makensis /DVERSION=1.1.0 /DFROM=<folder> /DOUT=<setup.exe> setup.nsi
 Unicode true
 !include MUI2.nsh
 !include LogicLib.nsh

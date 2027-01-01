@@ -69,9 +69,9 @@ pub fn kind(path: &text) -> text {
     "program".to_text()
 }
 
-// A window without the bars of a browser. The number of its program, or 0 if
-// the page opened in the usual browser instead.
-pub fn open_window(address: text, home: text) -> int {
+// Where Studio has no window of its own, a browser shows one without bars,
+// or the page opens as a usual one.
+pub fn open_browser(address: text, home: text) {
     let os = env::os()
     var places = text_new("")
     if os == "windows" {
@@ -89,11 +89,10 @@ pub fn open_window(address: text, home: text) -> int {
         if !browser.is_empty() && file::exists(browser) {
             let options = "--no-first-run\n--no-default-browser-check\n--disable-background-mode\n--window-size=1440,900"
             let id = process::start("", browser, "--app={address}\n--user-data-dir={home}/window\n{options}")
-            if id > 0 { return id }
+            if id > 0 { return }
         }
     }
     if !process::open(address) { print("Open {address} in a browser.") }
-    0
 }
 
 // Diagnostics of the program that `file` belongs to, as a JSON list.
@@ -143,8 +142,22 @@ pub fn start(root: &text, body: &text) -> int {
     let target = if file::exists("{root}/qore.json") { ".".to_text() } else { body.json_get("file") }
     if mode == "release" { return process::start(root, qore(), "run\n{target}\n--release") }
     if mode == "build" { return process::start(root, qore(), "build\n{target}\n--release") }
-    if mode == "test" { return process::start(root, qore(), "test\n{target}") }
+    if mode == "test" {
+        let only = body.json_get("only")
+        let filter = if only.is_empty() { text_new("") } else { "\n--filter\n{only}" }
+        return process::start(root, qore(), "test\n{target}{filter}")
+    }
     process::start(root, qore(), "run\n{target}")
+}
+
+// One request to the program that the person is working on. Runs in a task.
+pub fn request(method: text, url: text, headers: text, body: text) -> text {
+    if !url.starts_with("http://localhost:") && !url.starts_with("http://127.0.0.1:") {
+        return json { ok: false, error: "Only programs on this computer can be tried here." }
+    }
+    let start = time::now()
+    let got = http::send(method, url, headers, body)
+    json { ok: http::status() > 0, status: http::status(), error: http::error(), body: got, ms: time::now() - start }
 }
 
 // A small page for the usual browser.
