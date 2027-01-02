@@ -11,6 +11,12 @@ const USAGE: &str = "usage:
   qore page <file.qhtml>  (emit a reusable Qore render function)
   qore run <file.qhtml>   (render mixed Qore/HTML to stdout)
   qore lock <project-directory>
+  qore add <project-directory> <local-package-directory>
+  qore publish <project-directory> <local-registry-directory>
+  qore deps <project-directory>
+  qore fmt <file.qore | project-directory> [--check]
+  qore lint <file.qore | project-directory> [--deny-warnings]
+  qore doc <file.qore | project-directory>
   qore build <file.qore | project-directory> [-o <path>] [--release | --native] [--window] [--icon <file.ico>]
   qore run <file.qore | project-directory> [--release]
   qore check <project-directory>
@@ -136,6 +142,73 @@ fn test(input: &Path, options: &testing::Options, format: MessageFormat) -> Resu
     Ok(if failed == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }
 
+fn developer_command(command: &str, mut args: impl Iterator<Item = std::ffi::OsString>, format: &mut MessageFormat) -> Result<ExitCode, Error> {
+    let mut input = None;
+    let mut strict = false;
+    while let Some(arg) = args.next() {
+        match arg.to_str() {
+            Some("--help" | "-h") => {
+                println!("{USAGE}");
+                return Ok(ExitCode::SUCCESS);
+            }
+            Some("--check") if command == "fmt" && !strict => strict = true,
+            Some("--deny-warnings") if command == "lint" && !strict => strict = true,
+            Some("--message-format") => {
+                *format = match args.next().as_deref().and_then(|s| s.to_str()) {
+                    Some("json") => MessageFormat::Json,
+                    Some("human") => MessageFormat::Human,
+                    _ => return Err(usage()),
+                };
+            }
+            Some(s) if s.starts_with('-') => return Err(usage()),
+            _ if input.is_none() => input = Some(PathBuf::from(arg)),
+            _ => return Err(usage()),
+        }
+    }
+    let path = input.ok_or_else(usage)?;
+    let json = matches!(format, MessageFormat::Json);
+    let to_json = |value: serde_json::Value| -> Result<(), Error> {
+        println!("{}", serde_json::to_string_pretty(&value).map_err(|e| Error::Other(e.to_string()))?);
+        Ok(())
+    };
+    match command {
+        "fmt" => {
+            let report = qorec::developer::format_path(&path, strict)?;
+            if json {
+                to_json(serde_json::json!({"schema": 1, "files": report.files, "changed": &report.changed}))?;
+            } else {
+                for file in &report.changed {
+                    println!("{} {}", if strict { "would format" } else { "formatted" }, file.display());
+                }
+                println!("{} of {} files {}", report.changed.len(), report.files, if strict { "need formatting" } else { "formatted" });
+            }
+            Ok(if strict && !report.changed.is_empty() { ExitCode::FAILURE } else { ExitCode::SUCCESS })
+        }
+        "lint" => {
+            let warnings = qorec::developer::lint(&path)?;
+            if json {
+                to_json(serde_json::json!({"schema": 1, "warnings": &warnings}))?;
+            } else {
+                for warning in &warnings {
+                    println!("{}:{}:{}: warning[{}]: {}", warning.file, warning.line, warning.column, warning.code, warning.message);
+                }
+                println!("{} warnings", warnings.len());
+            }
+            Ok(if strict && !warnings.is_empty() { ExitCode::FAILURE } else { ExitCode::SUCCESS })
+        }
+        "doc" => {
+            let symbols = qorec::developer::documentation(&path)?;
+            if json {
+                to_json(serde_json::json!({"schema": 1, "symbols": &symbols}))?;
+            } else {
+                print!("{}", qorec::developer::markdown(&symbols));
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        _ => Err(usage()),
+    }
+}
+
 fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
     let mut args = std::env::args_os().skip(1);
     let command = args.next().and_then(|c| c.into_string().ok()).ok_or_else(usage)?;
@@ -162,6 +235,23 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
                 return Err(usage());
             }
             print!("{}", qorec::page::read(&path, false).map_err(Error::Other)?);
+            return Ok(ExitCode::SUCCESS);
+        }
+        "fmt" | "lint" | "doc" => return developer_command(&command, args, format),
+        "add" | "publish" | "deps" => {
+            let project = PathBuf::from(args.next().ok_or_else(usage)?);
+            let other = if command == "deps" { None } else { Some(PathBuf::from(args.next().ok_or_else(usage)?)) };
+            if args.next().is_some() {
+                return Err(usage());
+            }
+            match command.as_str() {
+                "add" => {
+                    qorec::package::add_local(&project, &other.ok_or_else(usage)?)?;
+                    println!("Added exact-version dependency and updated lockfile");
+                }
+                "publish" => println!("{}", qorec::package::publish_local(&project, &other.ok_or_else(usage)?)?.display()),
+                _ => println!("{}", qorec::package::dependencies(&project)?),
+            }
             return Ok(ExitCode::SUCCESS);
         }
         "lsp" => {

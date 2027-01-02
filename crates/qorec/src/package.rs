@@ -273,3 +273,141 @@ pub fn build_as(dir: &Path, mode: crate::Mode, look: &crate::Look) -> Result<Pat
     crate::build_as(&p.entry, &output, mode, look)?;
     Ok(output)
 }
+
+/// The root package's own text files, excluding vendored packages and builds.
+pub(crate) fn source_files(dir: &Path) -> Result<Vec<PathBuf>, Error> {
+    manifest(dir)?;
+    let mut files = BTreeMap::new();
+    collect(dir, "", &mut files, &mut Budget::default(), 0)?;
+    Ok(files.keys().map(|name| dir.join(name)).collect())
+}
+
+/// Run a compiler-only operation on a verified, temporary package snapshot.
+pub(crate) fn with_entry<T>(dir: &Path, operation: impl FnOnce(&Path) -> Result<T, Error>) -> Result<T, Error> {
+    let p = prepare(dir)?;
+    operation(&p.entry)
+}
+
+// Local registries use <registry>/<package>/<exact-version>. Each entry is a
+// source snapshot; publication does not run code or download dependencies.
+fn ensure_dir(path: &Path) -> Result<(), Error> {
+    match fs::create_dir(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => plain_dir(path),
+        Err(e) => Err(io(e)),
+    }
+}
+
+fn json_bytes<T: Serialize>(data: &T) -> Result<Vec<u8>, Error> {
+    let mut bytes = serde_json::to_vec_pretty(data).map_err(|e| err(e.to_string()))?;
+    bytes.push(b'\n');
+    Ok(bytes)
+}
+
+fn verify_lock(dir: &Path, package: &Snapshot) -> Result<Vec<u8>, Error> {
+    let bytes = bounded_read(&dir.join(LOCK), MAX_BYTES)?;
+    let lock: Lock = serde_json::from_slice(&bytes).map_err(|e| err(format!("invalid lockfile; run qore lock: {e}")))?;
+    if lock != package.lock() {
+        return Err(err("dependency, manifest or stdlib changed; review and run qore lock explicitly"));
+    }
+    Ok(bytes)
+}
+
+fn vendor_snapshot(package: &Snapshot, dir: &Path) -> Result<(), Error> {
+    write_file(&dir.join(MANIFEST), &json_bytes(&package.manifest)?)?;
+    write_file(&dir.join(LOCK), &json_bytes(&package.lock())?)?;
+    for (name, bytes) in &package.files {
+        write_file(&dir.join(name), bytes)?;
+    }
+    for (name, dependency) in &package.dependencies {
+        vendor_snapshot(dependency, &dir.join("vendor").join(name))?;
+    }
+    Ok(())
+}
+
+fn absent(path: &Path) -> Result<(), Error> {
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(io(e)),
+        Ok(_) => Err(err(format!("already exists: {}", path.display()))),
+    }
+}
+
+/// Publish a validated snapshot to an explicitly selected local registry.
+/// Versions are immutable; publish a new version instead of replacing one.
+pub fn publish_local(dir: &Path, registry: &Path) -> Result<PathBuf, Error> {
+    let package = snapshot(dir, 0, &mut Budget::default())?;
+    verify_lock(dir, &package)?;
+    plain_dir(registry)?;
+    let family = registry.join(&package.manifest.name);
+    ensure_dir(&family)?;
+    let destination = family.join(&package.manifest.version);
+    absent(&destination)?;
+    let temp = TempDir::new_in(&family)?;
+    let staged = temp.path().join("package");
+    vendor_snapshot(&package, &staged)?;
+    absent(&destination)?;
+    fs::rename(staged, &destination).map_err(io)?;
+    Ok(destination)
+}
+
+/// Add an exact-version local package, preserving its transitive sources.
+/// Existing locked dependencies cannot be silently updated.
+pub fn add_local(dir: &Path, dependency: &Path) -> Result<(), Error> {
+    let mut budget = Budget::default();
+    let mut root = snapshot(dir, 0, &mut budget)?;
+    let original_lock = verify_lock(dir, &root)?;
+    let original_manifest = bounded_read(&dir.join(MANIFEST), 65536)?;
+    let dep = snapshot(dependency, 1, &mut budget)?;
+    verify_lock(dependency, &dep)?;
+    let name = dep.manifest.name.clone();
+    if root.manifest.name == name || root.manifest.dependencies.contains_key(&name) {
+        return Err(err(format!("package {name} is already present or is the project itself")));
+    }
+    if root.files.keys().any(|file| file == &format!("{name}.qore") || file.starts_with(&format!("{name}/"))) {
+        return Err(err(format!("dependency {name} collides with a source module")));
+    }
+    root.manifest.dependencies.insert(name.clone(), dep.manifest.version.clone());
+    root.dependencies.insert(name.clone(), dep);
+
+    let vendor = dir.join("vendor");
+    ensure_dir(&vendor)?;
+    let destination = vendor.join(&name);
+    absent(&destination)?;
+    let temp = TempDir::new_in(dir)?;
+    let staged_dep = temp.path().join("dependency");
+    vendor_snapshot(&root.dependencies[&name], &staged_dep)?;
+    let manifest_path = dir.join(MANIFEST);
+    let lock_path = dir.join(LOCK);
+    let staged_manifest = temp.path().join(MANIFEST);
+    let staged_lock = temp.path().join(LOCK);
+    let backup = temp.path().join("manifest.backup");
+    fs::write(&staged_manifest, json_bytes(&root.manifest)?).map_err(io)?;
+    fs::write(&staged_lock, json_bytes(&root.lock())?).map_err(io)?;
+    fs::write(&backup, &original_manifest).map_err(io)?;
+
+    // Fail closed on an intervening edit, and do not replace existing vendor
+    // data. The project should not be edited concurrently with this command.
+    if bounded_read(&manifest_path, 65536)? != original_manifest || bounded_read(&lock_path, MAX_BYTES)? != original_lock {
+        return Err(err("project changed during dependency installation"));
+    }
+    absent(&destination)?;
+    fs::rename(&staged_dep, &destination).map_err(io)?;
+    if let Err(e) = crate::publish(&staged_manifest, &manifest_path) {
+        let _ = fs::remove_dir_all(&destination);
+        return Err(e);
+    }
+    if let Err(e) = crate::publish(&staged_lock, &lock_path) {
+        crate::publish(&backup, &manifest_path)?;
+        fs::remove_dir_all(&destination).map_err(io)?;
+        return Err(e);
+    }
+    Ok(())
+}
+
+/// Print the verified exact dependency tree in its versioned lock format.
+pub fn dependencies(dir: &Path) -> Result<String, Error> {
+    let package = snapshot(dir, 0, &mut Budget::default())?;
+    verify_lock(dir, &package)?;
+    serde_json::to_string_pretty(&package.lock()).map_err(|e| err(e.to_string()))
+}
