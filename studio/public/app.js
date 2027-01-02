@@ -910,9 +910,25 @@ function drawStart() {
     el("div.kinds", {}, ...KINDS.map(([id, pic, title, about]) => el("button.kind", { onclick: () => newProject(id) }, glyph(pic), el("b", {}, title), el("span", {}, about)))),
     el("div.two", {}, el("section", {}, el("h2", {}, "Your projects"), recent), el("section.ways", {}, el("h2", {}, "Bring one"), el("button.plain", { onclick: openFolder }, glyph("folder-open"), "Open a folder"), el("button.plain", { onclick: cloneRepo }, glyph("github"), "Clone from GitHub")))));
 }
+async function developerTool(action) {
+  if (!S.project) return;
+  const file = S.active || "";
+  if (action === "fmt" && !file.endsWith(".qore")) return toast("Open a Qore source file first.");
+  await save();
+  if (S.unsaved.size) return toast("Save all changes before using the compiler tool.");
+  const result = await api("developer", { action, file });
+  showBottom("output");
+  write("\n$ qore " + action + "\n", "me");
+  write((result.output || "") + "\n", result.status === 0 ? "" : "bad");
+  if (result.status !== 0) return toast("The compiler tool could not finish.");
+  if (action === "fmt") { await refresh(); await check(true); gitSoon(); }
+  toast(action === "fmt" ? "File formatted." : action === "lint" ? "Lint complete." : "Reference generated.", true);
+}
 const commands = () => [
   S.project && ["play", "Run", () => run(), "F5"], S.project && ["zap", "Run at full speed", () => run("release"), "Ctrl F5"], S.project && ["flask-conical", "Run the tests", () => run("test")], S.project && ["package", "Build a program to share", build],
   S.running && ["square", "Stop", stop, "Shift F5"], S.errors.length && ["wrench", "Run the fixer", runFixer], S.project && ["sparkles", "Ask Veyra", () => { showRight("veyra"); $("words").focus(); }],
+  S.project && S.active?.endsWith(".qore") && ["file-code", "Format Qore file", () => developerTool("fmt")],
+  S.project && ["check", "Lint Qore project", () => developerTool("lint")], S.project && ["book-open", "Generate Qore reference", () => developerTool("doc")],
   S.project && ["file-plus", "New file", () => create(false)], S.project && ["layout-template", "Add a page to the website", newPage], ["folder-plus", "New project", () => newProject()], ["folder-open", "Open a folder", openFolder], ["github", "Clone a repository", cloneRepo],
   S.git?.repository && ["upload", "Push to GitHub", () => step("git-push", {}, "Pushed")], S.git?.repository && ["download", "Pull from GitHub", () => step("git-pull", {}, "Up to date")],
   ["palette", "Colors and settings", () => panel("settings")], ["puzzle", "Plugins", () => panel("plugins")], ["book-open", "Qore library", showLibrary], S.project && ["house", "Close the project", closeProject], ...S.commands,

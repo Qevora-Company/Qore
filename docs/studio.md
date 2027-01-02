@@ -116,3 +116,7 @@ Create a `.qhtml` file and Run it for rendered markup in Output. Mixed files use
 Open, edit, create and search any UTF-8 text file, regardless of extension, including extensionless files. Binary, unreadable, malformed UTF-8, and oversized files are rejected. The editor uses full existing Qore/HTML/CSS/JavaScript/TypeScript/JSON/Markdown parsers and lightweight highlighting for Rust, C/C++, C#, Python, Java, Go, PHP, shell, SQL, configuration and more; unknown types use plain text. This does not compile other languages or import VS Code extensions. Studio's existing local plugin system works separately.
 
 The text editor reads up to 2 MB per file. Search scans at most 32 MB per request and up to 500 KB per file, with 300 results. Nothing about opening other source types adds dependencies to Qore-generated executables.
+
+## Compiler developer commands
+
+Open the command palette for Format Qore file, Lint Qore project and Generate Qore reference. Studio saves the open buffers before running the native compiler CLI with fixed arguments, never through a shell for these commands. Format changes the active .qore file, then refreshes the editor and checks it. Lint and generated documentation are shown in Output. The commands require a Qore CLI build that includes the new developer tools.

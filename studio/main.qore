@@ -201,6 +201,8 @@ fn api(state: &mut State, jobs: &mut vec[Job], name: text, body: text) {
         answer(tools::check(&root, body.json_get("file")))
     } else if name == "fix" {
         answer(tools::fix(&root, body.json_get("file"), body.json_bool("guess", false)))
+    } else if name == "developer" {
+        answer(tools::developer(&root, body.json_get("action"), body.json_get("file")))
     } else if name == "library" {
         answer(json { text: process::run("", tools::qore(), "library", "") })
     } else if name == "run" {
