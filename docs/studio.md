@@ -109,4 +109,10 @@ the window closes, the program ends.
 
 Choose Obsidian under Settings or switch to an existing theme. Compact mode and animation controls reduce interface overhead; system reduced-motion preferences are respected. Toggle live diagnostics, optimized runs and mixed QHTML pages independently. Run still checks code when live diagnostics are off. Studio is compiled from Qore and retains its native Windows WebView2 window, without Electron.
 
-Create a `.qhtml` file and Run it for rendered markup in Output. The current editor treats mixed files as plain text; generated diagnostic spans cannot safely be applied to them yet. See [QHTML](qhtml.md) for browser output and module integration.
+Create a `.qhtml` file and Run it for rendered markup in Output. Mixed files use HTML syntax highlighting; generated diagnostic spans cannot safely be applied to them yet. See [QHTML](qhtml.md) for browser output and module integration.
+
+## Universal source editor (preview)
+
+Open, edit, create and search any UTF-8 text file, regardless of extension, including extensionless files. Binary, unreadable, malformed UTF-8, and oversized files are rejected. The editor uses full existing Qore/HTML/CSS/JavaScript/TypeScript/JSON/Markdown parsers and lightweight highlighting for Rust, C/C++, C#, Python, Java, Go, PHP, shell, SQL, configuration and more; unknown types use plain text. This does not compile other languages or import VS Code extensions. Studio's existing local plugin system works separately.
+
+The text editor reads up to 2 MB per file. Search scans at most 32 MB per request and up to 500 KB per file, with 300 results. Nothing about opening other source types adds dependencies to Qore-generated executables.

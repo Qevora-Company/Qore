@@ -112,7 +112,6 @@ async function loadTree() {
   if (S.panel === "files") drawSide();
 }
 async function open(path, line, column) {
-  if (/\.(png|jpe?g|gif|webp|ico|woff2?|exe|db)$/i.test(path)) return toast("This kind of file cannot be edited here.");
   if (!editor.has(path)) {
     const f = await api("read", { path });
     if (!f.ok) return toast(f.error);

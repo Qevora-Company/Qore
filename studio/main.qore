@@ -188,8 +188,7 @@ fn api(state: &mut State, jobs: &mut vec[Job], name: text, body: text) {
     } else if name == "read" {
         answer(files::read(&root, body.json_get("path")))
     } else if name == "save" {
-        let path = files::inside(&root, body.json_get("path"))
-        answer(json { ok: !path.is_empty() && file::write(path, body.json_get("content")) })
+        answer(files::save(&root, body.json_get("path"), body.json_get("content")))
     } else if name == "create" || name == "rename" || name == "remove" {
         answer(files::change(&root, name, &body))
     } else if name == "sources" {

@@ -50,9 +50,21 @@ pub fn read(root: &text, path: text) -> text {
     let size = if full.is_empty() { -1 } else { file::size(full) }
     if size < 0 || file::is_folder(full) { return json { ok: false, error: "This file is gone." } }
     if size > 2000000 { return json { ok: false, error: "This file is too large to edit here." } }
-    let content = file::read(full)
-    if content.contains("\0") { return json { ok: false, error: "This file is not text." } }
+    let content = file::read_text(full, 2000000)
+    if content.contains("\0") { return json { ok: false, error: "This file is binary, not UTF-8, or cannot be read safely." } }
     json { ok: true, content: content, changed: file::changed(full) }
+}
+
+// Never overwrite an existing binary or oversized file from the text editor.
+pub fn save(root: &text, path: text, content: text) -> text {
+    let full = inside(root, path)
+    if full.is_empty() || content.len() > 2000000 || content.contains("\0") {
+        return json { ok: false, error: "Invalid or oversized text file." }
+    }
+    if file::exists(full) && file::read_text(full, 2000000).contains("\0") {
+        return json { ok: false, error: "Cannot overwrite a binary or unreadable file." }
+    }
+    result(file::write(full, content), "Could not save the file.")
 }
 
 // Make, rename or delete a file or folder.
@@ -112,8 +124,11 @@ pub fn sources(root: &text) -> text {
             let size = file::size("{root}/{path}")
             if size >= 0 && size < room {
                 room -= size
-                if out.len() > 1 { out.append(",") }
-                out.append(json { path: path, content: file::read("{root}/{path}") })
+                let content = file::read_text("{root}/{path}", size)
+                if !content.contains("\0") {
+                    if out.len() > 1 { out.append(",") }
+                    out.append(json { path: path, content: content })
+                }
             }
         }
     }
@@ -127,19 +142,22 @@ pub fn search(root: &text, words: text) -> text {
     let wanted = words.lower()
     var out = text_new("[")
     var found = 0
+    var room = 32000000
     if !wanted.is_empty() {
         for i in 0..list.json_len("files") {
             let path = list.json_get("files.{i}.path")
             let full = "{root}/{path}"
-            if found < 300 && !list.json_bool("files.{i}.folder", true) && file::size(full) < 500000 && is_text(&path) {
-                let content = file::read(full)
-                if content.lower().contains(wanted) {
+            let size = file::size(full)
+            if found < 300 && !list.json_bool("files.{i}.folder", true) && size > 0 && size <= 500000 && size <= room {
+                room -= size
+                let content = file::read_text(full, size)
+                if !content.contains("\0") && content.lower().contains(wanted) {
                     for n in 0..content.parts("\n") {
                         let line = content.part("\n", n)
                         if found < 300 && line.lower().contains(wanted) {
                             if found > 0 { out.append(",") }
                             found += 1
-                            let shown = if line.len() > 240 { line.slice(0, 240) } else { line }
+                            let shown = excerpt(line)
                             out.append(json { path: path, line: n + 1, text: shown.trim() })
                         }
                     }
@@ -151,11 +169,12 @@ pub fn search(root: &text, words: text) -> text {
     json { found: json::raw(out) }
 }
 
-fn is_text(path: &text) -> bool {
-    for end in [".qore", ".qhtml", ".html", ".css", ".js", ".json", ".md", ".txt", ".svg", ".toml", ".yml", ".csv", ".lock"] {
-        if path.ends_with(end) { return true }
-    }
-    false
+// Keep the preview on a UTF-8 character boundary.
+fn excerpt(line: text) -> text {
+    if line.len() <= 240 { return line }
+    var end = 240
+    while line.byte(end) >= 128 && line.byte(end) < 192 { end -= 1 }
+    line.slice(0, end)
 }
 
 // The folders in a folder, to choose one.

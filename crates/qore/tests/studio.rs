@@ -85,6 +85,27 @@ fn studio_opens_checks_repairs_and_runs_a_project() {
     let outside = studio.ask("read", r#"{"path":"../home/studio.db"}"#);
     assert!(outside.contains(r#""ok":false"#), "{outside}");
 
+    // Extension is never a condition for editing or searching text.
+    let project = temp.path().join("first");
+    std::fs::write(project.join("custom.unknown"), "QoreUniversal \u{0639}\n").unwrap();
+    std::fs::write(project.join("Dockerfile"), "QoreUniversal FROM scratch\n").unwrap();
+    std::fs::write(project.join("binary.txt"), b"\xff\x00QoreUniversal").unwrap();
+    std::fs::write(project.join("invalid.txt"), b"\xffQoreUniversal").unwrap();
+    for path in ["custom.unknown", "Dockerfile"] {
+        let body = format!(r#"{{"path":"{path}"}}"#);
+        assert!(studio.ask("read", &body).contains(r#""ok":true"#));
+    }
+    for path in ["binary.txt", "invalid.txt"] {
+        let body = format!(r#"{{"path":"{path}"}}"#);
+        assert!(studio.ask("read", &body).contains(r#""ok":false"#));
+    }
+    let found = studio.ask("search", r#"{"words":"QoreUniversal"}"#);
+    assert!(found.contains("custom.unknown") && found.contains("Dockerfile"), "{found}");
+    assert!(!found.contains("binary.txt") && !found.contains("invalid.txt"), "{found}");
+    assert!(studio.ask("save", r#"{"path":"binary.txt","content":"overwrite"}"#).contains(r#""ok":false"#));
+    assert_eq!(std::fs::read(project.join("binary.txt")).unwrap(), b"\xff\x00QoreUniversal");
+    assert!(studio.ask("save", r#"{"path":"custom.unknown","content":"changed"}"#).contains(r#""ok":true"#));
+
     let sources = studio.ask("sources", "{}");
     assert!(sources.contains(r#""path":"main.qore""#) && sources.contains("fn main()"), "{sources}");
     // Studio's own address stands for a program that the person is working on.
