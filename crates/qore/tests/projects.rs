@@ -43,3 +43,37 @@ fn the_library_document_is_up_to_date() {
     let some = qore(&["library", "db::get"], Path::new("."));
     assert_eq!(String::from_utf8_lossy(&some.stdout).lines().count(), 1);
 }
+
+
+#[test]
+fn mixed_qhtml_pages_compile_and_render_natively() {
+    let temp = qorec::TempDir::new().unwrap();
+    let dir = temp.path();
+    let page = concat!(
+        r#"<?qore let name = "<Qore>" ?><style>.a { color: red }</style><h1><?= name ?></h1>"#,
+        r#"<?qore for n in 0..3 { ?><b><?= n ?></b><?qore } ?><script>const x = {a: 1};</script>"#
+    );
+    std::fs::write(dir.join("home.qhtml"), page).unwrap();
+    qore(&["check", "home.qhtml"], dir);
+    let expected = concat!(
+        "<style>.a { color: red }</style><h1>&lt;Qore&gt;</h1>",
+        "<b>0</b><b>1</b><b>2</b><script>const x = {a: 1};</script>"
+    );
+    for args in [&["run", "home.qhtml"][..], &["run", "home.qhtml", "--release"]] {
+        let output = qore(args, dir);
+        assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
+    }
+    let generated = qore(&["page", "home.qhtml"], dir);
+    assert!(String::from_utf8_lossy(&generated.stdout).contains("pub fn render() -> text"));
+    assert!(!String::from_utf8_lossy(&generated.stdout).contains("fn main()"));
+    let disabled = Command::new(env!("CARGO_BIN_EXE_qore"))
+        .args(["check", "home.qhtml"])
+        .env("QORE_QHTML", "0")
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(!disabled.status.success());
+    let fix = Command::new(env!("CARGO_BIN_EXE_qore")).args(["fix", "home.qhtml"]).current_dir(dir).output().unwrap();
+    assert!(!fix.status.success());
+    assert_eq!(std::fs::read_to_string(dir.join("home.qhtml")).unwrap(), page);
+}

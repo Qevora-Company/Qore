@@ -1,0 +1,19 @@
+<?qore let title = "Qore & HTML" ?>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title><?= title ?></title>
+<style>
+  body { background: #111318; color: #f7f7f8; font: 18px system-ui; padding: 48px; }
+  h1 { color: #f1495e; }
+</style>
+</head>
+<body>
+<h1><?= title ?></h1>
+<?qore for n in 1..=3 { ?>
+<p>Native Qore item <?= n ?></p>
+<?qore } ?>
+<script>console.log("HTML, CSS, JS, and native Qore in one file.");</script>
+</body>
+</html>

@@ -152,7 +152,7 @@ pub fn search(root: &text, words: text) -> text {
 }
 
 fn is_text(path: &text) -> bool {
-    for end in [".qore", ".html", ".css", ".js", ".json", ".md", ".txt", ".svg", ".toml", ".yml", ".csv", ".lock"] {
+    for end in [".qore", ".qhtml", ".html", ".css", ".js", ".json", ".md", ".txt", ".svg", ".toml", ".yml", ".csv", ".lock"] {
         if path.ends_with(end) { return true }
     }
     false

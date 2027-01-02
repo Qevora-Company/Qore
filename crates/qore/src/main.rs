@@ -8,6 +8,8 @@ use std::process::{Command, ExitCode};
 const USAGE: &str = "usage:
   qore new <directory> [--program | --website | --api]
   qore library [<text>]
+  qore page <file.qhtml>  (emit a reusable Qore render function)
+  qore run <file.qhtml>   (render mixed Qore/HTML to stdout)
   qore lock <project-directory>
   qore build <file.qore | project-directory> [-o <path>] [--release | --native] [--window] [--icon <file.ico>]
   qore run <file.qore | project-directory> [--release]
@@ -152,6 +154,14 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
                 return Err(usage());
             }
             print!("{}", qorec::library(wanted.as_deref()));
+            return Ok(ExitCode::SUCCESS);
+        }
+        "page" => {
+            let path = PathBuf::from(args.next().ok_or_else(usage)?);
+            if args.next().is_some() {
+                return Err(usage());
+            }
+            print!("{}", qorec::page::read(&path, false).map_err(Error::Other)?);
             return Ok(ExitCode::SUCCESS);
         }
         "lsp" => {

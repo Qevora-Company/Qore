@@ -104,3 +104,9 @@ a new random key, and pages from other sites are refused. On Windows the window 
 Studio's own and shows the page with WebView2, a part of Windows 10 and 11. Without it,
 and on other systems, the window is Edge or Chrome without its bars. Slow work, such as a clone or a question to Veyra, runs in tasks. When
 the window closes, the program ends.
+
+## Obsidian and compiler controls
+
+Choose Obsidian under Settings or switch to an existing theme. Compact mode and animation controls reduce interface overhead; system reduced-motion preferences are respected. Toggle live diagnostics, optimized runs and mixed QHTML pages independently. Run still checks code when live diagnostics are off. Studio is compiled from Qore and retains its native Windows WebView2 window, without Electron.
+
+Create a `.qhtml` file and Run it for rendered markup in Output. The current editor treats mixed files as plain text; generated diagnostic spans cannot safely be applied to them yet. See [QHTML](qhtml.md) for browser output and module integration.

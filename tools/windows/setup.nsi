@@ -46,7 +46,6 @@ VIAddVersionKey LegalCopyright "Qevora"
 !define MUI_WELCOMEPAGE_TEXT "This puts everything on your computer that you need to make programs, websites and APIs with Qore: the language, Qore Studio, a C compiler for full speed, and Git.$\r$\n$\r$\nYou choose the folder. Nothing else has to be installed."
 !endif
 !define MUI_DIRECTORYPAGE_TEXT_TOP "Qore, Qore Studio and the tools they need go into this folder."
-!define MUI_PAGE_CUSTOMFUNCTION_LEAVE OwnFolder
 !define MUI_FINISHPAGE_TITLE "Qore is ready"
 !define MUI_FINISHPAGE_TEXT "Open Qore Studio to make your first project. The command `qore` works in every terminal that you open from now on."
 !ifndef ALL_USERS
@@ -58,6 +57,7 @@ VIAddVersionKey LegalCopyright "Qevora"
 !insertmacro MUI_PAGE_LICENSE "${FROM}\LICENSE"
 !insertmacro MUI_PAGE_COMPONENTS
 !ifndef ALL_USERS
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE OwnFolder
 !insertmacro MUI_PAGE_DIRECTORY
 !endif
 !insertmacro MUI_PAGE_INSTFILES
@@ -175,7 +175,7 @@ Section "`qore` in every terminal" Path
   SectionIn RO
 !endif
   ; Not with NSIS itself, which cuts a long PATH.
-  nsExec::Exec 'powershell -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\path.ps1" add "$INSTDIR" ${PATH_SCOPE}'
+  nsExec::Exec '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\path.ps1" add "$INSTDIR" ${PATH_SCOPE}'
   Pop $0
   ${If} $0 != 0
     MessageBox MB_ICONSTOP "Could not update the ${PATH_SCOPE} PATH (error $0)." /SD IDOK
@@ -202,7 +202,7 @@ SectionEnd
 
 Section "Uninstall"
   ; Projects and settings of the person stay.
-  nsExec::Exec 'powershell -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\path.ps1" remove "$INSTDIR" ${PATH_SCOPE}'
+  nsExec::Exec '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\path.ps1" remove "$INSTDIR" ${PATH_SCOPE}'
   Pop $0
   ${If} $0 != 0
     MessageBox MB_ICONSTOP "Could not update the ${PATH_SCOPE} PATH (error $0)." /SD IDOK

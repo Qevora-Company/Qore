@@ -116,6 +116,7 @@ pub fn check(root: &text, name: text) -> text {
 
 // A project starts at its main file. Other folders are loose files.
 fn entry(root: &text, name: &text) -> text {
+    if name.ends_with(".qhtml") { return clone(name) }
     let manifest = "{root}/qore.json"
     if file::exists(manifest) {
         let main = file::read(manifest).json_get("entry")
@@ -139,7 +140,8 @@ pub fn start(root: &text, body: &text) -> int {
         return process::start(root, "sh", "-c\n{command}")
     }
     env::set("PORT", body.json_get("port"))
-    let target = if file::exists("{root}/qore.json") { ".".to_text() } else { body.json_get("file") }
+    let active = body.json_get("file")
+    let target = if active.ends_with(".qhtml") { active } else if file::exists("{root}/qore.json") { ".".to_text() } else { active }
     if mode == "release" { return process::start(root, qore(), "run\n{target}\n--release") }
     if mode == "build" { return process::start(root, qore(), "build\n{target}\n--release") }
     if mode == "test" {
