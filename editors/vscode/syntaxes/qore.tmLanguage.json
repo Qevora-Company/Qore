@@ -1,0 +1,120 @@
+{
+  "name": "Qevora Qore",
+  "scopeName": "source.qevora-qore",
+  "fileTypes": [
+    "qore"
+  ],
+  "patterns": [
+    {
+      "include": "#expressions"
+    }
+  ],
+  "repository": {
+    "expressions": {
+      "patterns": [
+        {
+          "include": "#comments"
+        },
+        {
+          "include": "#strings"
+        },
+        {
+          "include": "#numbers"
+        },
+        {
+          "name": "keyword.control.qore",
+          "match": "\\b(?:if|else|while|for|in|loop|break|continue|return|match|spawn)\\b"
+        },
+        {
+          "name": "storage.type.qore",
+          "match": "\\b(?:fn|let|var|const|struct|enum|impl|mod|pub|test)\\b"
+        },
+        {
+          "name": "storage.type.primitive.qore",
+          "match": "\\b(?:int|float|bool|str|text|vec|task|Self)\\b"
+        },
+        {
+          "name": "constant.language.qore",
+          "match": "\\b(?:true|false)\\b"
+        },
+        {
+          "name": "support.function.builtin.qore",
+          "match": "\\b(?:print|write|len|clone|panic|assert|text_new|vec_new)(?=\\s*\\()"
+        },
+        {
+          "name": "entity.name.namespace.qore",
+          "match": "\\b[A-Za-z_][A-Za-z0-9_]*(?=::)"
+        },
+        {
+          "name": "entity.name.function.qore",
+          "match": "\\b[A-Za-z_][A-Za-z0-9_]*(?=\\s*\\()"
+        },
+        {
+          "name": "keyword.operator.qore",
+          "match": "\\.\\.=|<<=|>>=|->|=>|::|\\.\\.|==|!=|<=|>=|&&|\\|\\||[+*/%&|^\\-]=|<<|>>|[+*/%=<>!&|^~?\\-]"
+        }
+      ]
+    },
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.qore",
+          "match": "//.*$"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.qore",
+          "begin": "\"",
+          "end": "\"|$",
+          "patterns": [
+            {
+              "name": "constant.character.escape.qore",
+              "match": "\\\\(?:[ntr0\\\\\"]|x[0-7][0-9A-Fa-f])"
+            },
+            {
+              "name": "constant.character.escape.brace.qore",
+              "match": "\\{\\{|\\}\\}"
+            },
+            {
+              "include": "#interpolation"
+            }
+          ]
+        }
+      ]
+    },
+    "interpolation": {
+      "name": "meta.interpolation.qore",
+      "begin": "\\{",
+      "end": "\\}|$",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.section.interpolation.begin.qore"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.interpolation.end.qore"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#interpolation"
+        },
+        {
+          "include": "#expressions"
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.qore",
+          "match": "\\b(?:0x[0-9A-Fa-f_]+|0b[01_]+|0o[0-7_]+|[0-9][0-9_]*(?:\\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9][0-9_]*)?)\\b"
+        }
+      ]
+    }
+  }
+}

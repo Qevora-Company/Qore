@@ -10,11 +10,11 @@ Supported capabilities:
 - Compiler error diagnostics with source ranges, codes and UTF-16 positions.
 - Declaration symbols (functions, structs, enums, constants and modules),
   including syntax symbols when semantic checking fails.
+- Case-insensitive workspace symbol search across open documents (up to 256 results).
+- Compiler-certified quick fixes via `textDocument/codeAction`, with versioned edits. Guesses are excluded and stale diagnostic contexts do not produce edits.
 - JSON-RPC initialize, shutdown and exit lifecycle.
 
-This is a single-file editor preview. It does not resolve external module
-files or project overlays, offer completion, hover, rename or go-to-definition,
-or advertise those capabilities. It never reads or writes a URI's path.
+Semantic checking remains single-file. Workspace symbol search only sees open buffers; it does not resolve external module files or project overlays. Completion, hover, rename and go-to-definition are not yet supported. Quick fixes require a client that supports versioned `documentChanges`. It never reads or writes a URI's path.
 For full multi-file checking, continue to use `qore check main.qore`.
 
 The server accepts up to 32 documents, 512 KiB per document, 4 MiB total
@@ -39,8 +39,7 @@ vim.api.nvim_create_autocmd("FileType", {
 })
 ```
 
-The editor configuration is an example, not a bundled or marketplace-published
-extension. The protocol implementation is tested with framed JSON-RPC messages.
+The repository also includes a [local VS Code syntax extension](../editors/vscode) with a standalone TextMate grammar for `.qore` files. It is not marketplace-published and does not start the language server yet. The Neovim configuration above is an example. The protocol implementation is tested with framed JSON-RPC messages.
 
 The server constructs a single bounded UTF-16 byte-position index per
 source snapshot. Symbol/diagnostic ranges no longer require whole-document
