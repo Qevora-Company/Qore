@@ -1,0 +1,20 @@
+// Full of common mistakes. Try `qore check`, then `qore fix`.
+
+struct Account { owner: str, balance: float }
+
+fn deposit(account: &mut Account, amount: float) { account.balance += amount }
+
+fn close(account: Account) -> float { account.balance }
+
+fn main() {
+    let account = Account { owner: "Ada", balance: 10.0 }
+    let count = 0
+
+    deposit(account, 5)
+    count += 1
+
+    for i in 3 { print(i) }
+
+    print("closed with {close(account)}")
+    print("{account.owner} made {count} deposit")
+}

@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Qore programming language</title>
+<meta name="description" content="Qore is a small compiled programming language by Qevora. Write it, run it and let it repair its own errors, right in your browser.">
+<meta property="og:title" content="Qore programming language">
+<meta property="og:description" content="A small compiled language by Qevora. Run it in your browser.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://qore.boykamel8989.workers.dev/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#ffffff">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/chakra-petch-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<svg width="0" height="0" class="defs" aria-hidden="true"><defs>
+<symbol id="i-q" viewBox="384 203 836 774"><path class="i" d="M860,203 784,279 892,279 1075,462 1075,716 1039,752 1097,811 1151,757 1151,661 1124,636 1124,609 1151,609 1151,592 1124,592 1124,568 1151,568 1151,551 1124,551 1124,529 1151,506 1151,422 1099,370 1069,375 1058,362 1079,342 1067,330 1044,351 1030,336 1050,315 1038,303 1017,324 1002,308 1022,287 1010,275 989,296 977,284 982,254 930,203zM605,203 553,255 558,284 546,296 525,275 513,287 533,308 518,324 497,303 485,315 505,336 490,351 469,330 457,342 477,363 465,375 436,370 384,422 384,506 411,529 411,551 384,551 384,568 411,568 411,592 384,592 384,609 411,609 411,636 384,661 384,757 436,809 465,803 477,816 457,837 469,849 490,828 505,843 485,864 497,876 518,855 533,871 513,892 525,904 546,883 558,896 553,924 605,976 774,976 890,860 853,822 774,899 642,899 461,717 461,462 643,279 757,279 833,203zM968,937 904,873 802,976 930,976z"/><path class="i" d="M576,806 650,881 767,881 831,815 677,815 622,761zM554,397 479,470 479,708 554,783 599,738 545,684 545,496 599,442zM983,396 937,442 991,496 991,682 979,695 1025,741 1057,709 1057,470zM576,374 622,420 677,364 859,364 913,420 960,374 885,299 650,299z"/><path class="i h" d="M768,475 653,590 768,705 883,590z"/><path class="b" d="M791,719 1047,976 1220,976 1159,915 1061,915 989,843 976,853 945,822 955,809 829,683zM839,671 964,796 977,788 1009,820 1000,833 1066,899 1143,899 878,634z"/></symbol>
+<symbol id="i-word" viewBox="350 1078 836 181"><path fill="currentColor" fill-rule="evenodd" d="M350,1109v106l31,31h119l12,13h48l-33,-33 11,-11v-106l-31,-31h-126zM388,1123l12,-12h88l12,12v74l-34,-31 -23,22 25,25h-68l-12,-12zM576,1109v106l31,31h127l31,-31v-106l-31,-31h-127zM614,1123l12,-12h89l12,12v78l-12,12h-89l-12,-12zM804,1078v168h38v-55h51l45,55h47l-44,-55h9l29,-29v-54l-29,-30zM842,1112h88l12,12v23l-11,11h-89zM1019,1078v168h150l16,-33h-128v-35h105v-32h-105v-34h111l17,-34z"/></symbol>
+<symbol id="i-out" viewBox="0 0 16 16"><path d="M4 12 12 4M5 4h7v7" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
+</defs></svg>
+
+<a class="skip" href="#play">Skip to the playground</a>
+<header>
+  <a class="brand" href="#top" aria-label="Qore, top of the page"><svg><use href="#i-q"/></svg><svg class="word"><use href="#i-word"/></svg></a>
+  <nav aria-label="Main">
+    <a href="/start">Learn</a><a href="#play">Playground</a><a class="more" href="#fix">Errors</a><a class="more" href="#speed">Speed</a><a href="/download">Download</a>
+    <a class="ext more" href="https://qevora-veyra.boykamel8989.workers.dev/chat">Veyra<svg><use href="#i-out"/></svg></a>
+    <a class="ext more" href="https://github.com/Qevora-Company/Qore">GitHub<svg><use href="#i-out"/></svg></a>
+  </nav>
+</header>
+
+<main id="top">
+<div class="story">
+  <div class="machine" aria-hidden="true"><svg><use href="#i-q"/></svg></div>
+  <div class="words">
+    <section class="hero">
+      <h1>The next core of computing</h1>
+      <p>Qore is a compiled programming language by Qevora. It reads like a script, checks your program like a strict teacher, and builds fast programs and websites.</p>
+      <div class="acts"><a class="btn red" href="#play">Run Qore now</a><a class="btn line" href="/start">Learn Qore</a></div>
+      <p class="note">1.0 is new, not used in production yet</p>
+    </section>
+    <section class="step"><div>
+      <h2>It reads your program</h2>
+      <p>Two short functions. There are no semicolons, and a value at the end of a function is its result.</p>
+      <pre data-qore tabindex="0">fn square(n: int) -&gt; int { n * n }
+
+fn main() { print(square(12)) }</pre>
+    </div></section>
+    <section class="step"><div>
+      <h2>It checks everything first</h2>
+      <p>Types, borrows and moves are all checked before anything runs. Leave a value out and you hear about it now, not later.</p>
+      <pre tabindex="0">fn square(int) -&gt; int     <i>known</i>
+n * n                    <i>int</i>
+square(12)               <i>int, printable</i></pre>
+    </div></section>
+    <section class="step"><div>
+      <h2>It breaks the work into steps</h2>
+      <p>Your code becomes a list of tiny operations. Each one that can go wrong carries its line number.</p>
+      <pre tabindex="0">r4 = load n
+r6 = load n
+r7 = multiply r4, r6     <i>main.qore:1:28</i>
+return r7</pre>
+    </div></section>
+    <section class="step"><div>
+      <h2>It cuts a native program</h2>
+      <p>This is the heart of the real machine code for <code>square</code>. If the answer no longer fits, <code>jo</code> jumps to a clear error instead of a wrong number.</p>
+      <pre tabindex="0">mov   %rdi,%rax
+imul  %rax
+jo    overflow
+ret                      <b>prints 144</b></pre>
+    </div></section>
+  </div>
+</div>
+
+<section id="play" class="band black">
+  <div class="head"><h2>Run it right here</h2><p>This is the real Qore compiler, running on your device. Pick a program, change it and press Run.</p></div>
+  <div class="ide">
+    <div class="tabs" role="group" aria-label="Example programs">
+      <button data-example="donut" aria-pressed="true">Spinning donut</button><button data-example="tour" aria-pressed="false">Players</button><button data-example="fractal" aria-pressed="false">Fractal</button><button data-example="mistakes" aria-pressed="false">Full of mistakes</button>
+    </div>
+    <div class="edit">
+      <div class="scroller"><div class="sheet"></div></div>
+      <p id="health" role="status">Loading the compiler</p>
+    </div>
+    <div class="term">
+      <pre id="out" tabindex="0" aria-label="Output"></pre>
+      <p id="time"></p>
+    </div>
+    <div class="bar">
+      <button class="btn red" id="run"><span>Run</span></button><button class="btn dim" id="test">Test</button><button class="btn dim" id="repair">Fix errors</button><button class="btn dim" id="share">Copy link</button>
+    </div>
+  </div>
+  <p class="fine">Here the checked program is interpreted, so it stays inside the page. A native build is much faster.</p>
+</section>
+
+<section id="fix" class="band redband">
+  <div class="head"><h2>Errors that repair themselves</h2><p>Qore does not only say what is wrong. When it is sure of the answer, <code>qore fix</code> writes it for you.</p></div>
+  <div class="mend">
+    <pre id="before" tabindex="0"></pre>
+    <div class="side">
+      <ol id="faults">
+        <li><b>Line 13</b>pass a mutable borrow</li><li><b>Line 13</b>cannot mutably borrow immutable <code>account</code></li><li><b>Line 13</b>expected <code>float</code>, found <code>int</code></li><li><b>Line 14</b>cannot assign to immutable <code>count</code></li><li><b>Line 16</b>cannot loop over <code>int</code></li>
+      </ol>
+      <button class="btn ink" id="mend">Run qore fix</button>
+    </div>
+  </div>
+</section>
+
+<section id="speed" class="band">
+  <div class="head"><h2>Faster than Rust on seven of twelve small programs</h2><p>Time to finish each program, with Rust at 1.00. Shorter is faster. Four more are within 5%, and one is 8% slower.</p></div>
+  <div class="pick" role="group" aria-label="Compare with"><button data-against="plain" aria-pressed="true">Rust’s normal release build</button><button data-against="checked" aria-pressed="false">Rust with the same overflow checks</button></div>
+  <div id="bars"></div>
+  <p class="fine">Median of eleven runs on a Kaggle cloud computer, 31 December 2026, using <code>qore --release</code> and rustc 1.101.0. Both builds run on any 64-bit Intel or AMD computer. Qore was improved with these programs in view, differences under 5% are noise, and twelve small programs do not rank whole languages. <a href="https://github.com/Qevora-Company/Qore/blob/main/docs/benchmarks.md#qore-rust-blood-and-c-2026-12-31">See the full report</a>.</p>
+</section>
+
+<section class="band now">
+  <div><h2>What 1.1 can do</h2><ul>
+    <li>Structs, enums, methods and complete <code>match</code></li><li>Text with values inside: <code>"{p.name} won {p.wins}"</code></li><li>Growing lists, and generic functions that need no written types</li><li>Memory freed on its own, with no garbage collector</li><li>Small functions passed along as values, and tasks that work side by side</li><li>Tests written beside the code they test</li><li>A web server with routes, forms, JSON and WebSockets</li><li>A small store for data, requests to other websites over HTTPS, and errors as JSON for editors and AI agents</li></ul></div>
+  <div><h2>What is still missing</h2><ul>
+    <li>Lists and text inside structs or other lists</li><li>Traits, and channels between tasks</li><li>HTTPS in the web server, and database drivers</li><li>Calling C or Rust, and an online package registry</li><li>Signed downloads for Windows and Mac</li></ul></div>
+</section>
+
+<section id="get" class="band black">
+  <div class="studio">
+    <div><h2>Get it with Qore Studio</h2><p>Studio is the editor made for Qore. It shows your website while you write it, finds mistakes and repairs the common ones.</p><div class="acts"><a class="btn red" href="/download">Look inside and download</a><a class="btn dim" href="/start">Learn Qore</a></div><p class="fine">Free and open source, for Windows, Mac and Linux. Read the <a href="https://github.com/Qevora-Company/Qore">source code</a> or the <a href="https://github.com/Qevora-Company/Qore/blob/main/docs/spec/language.md">language guide</a>.</p></div>
+    <a class="peek" href="/download" aria-label="Look inside Qore Studio"><img src="/shots/site.webp" width="2000" height="1176" alt="Qore Studio with the code of a website beside the running website" loading="lazy" decoding="async"></a>
+  </div>
+</section>
+
+<section class="band veyra">
+  <svg viewBox="0 0 120 120" aria-hidden="true"><g fill="#fff"><path d="M25,0 60,0 0,60 0,25z"/><path d="M68,0 112,0 93,19.6 48.6,19.6z"/><path d="M0,68 19.6,48.6 19.6,93 0,112z"/></g><g fill="#c3cad4"><path d="M120,8 120,52 100.4,71.6 100.4,27.4z"/><path d="M8,120 27.4,100.4 71.6,100.4 52,120z"/><path d="M120,60 120,95 95,120 60,120z"/><path d="M43,25 87.3,25 71,42 52,42 42,52 42,71 25,87.3 25,43z"/></g><path fill="#e4182b" d="M95,33 95,78 78,95 33,95 49.7,78.7 68.4,78.7 78.7,68.4 78.7,49z"/></svg>
+  <div><h2>Meet Veyra, from the same team</h2><p>Veyra is Qevora’s AI chat. Ask a question, work on code or plan something.</p><a class="btn white" href="https://qevora-veyra.boykamel8989.workers.dev/chat">Open Veyra</a></div>
+</section>
+</main>
+
+<footer>
+  <svg class="big" role="img" aria-label="Qore"><use href="#i-word"/></svg>
+  <nav aria-label="Footer"><a href="/start">Learn Qore</a><a href="https://github.com/Qevora-Company/Qore">GitHub</a><a href="https://qevora-veyra.boykamel8989.workers.dev/chat">Veyra</a><a href="https://github.com/Qevora-Company/Qore/blob/main/docs/roadmap.md">Roadmap</a><a href="https://github.com/Qevora-Company/Qore/blob/main/LICENSE">MIT license</a><a href="/licenses.txt">Fonts and libraries</a></nav>
+  <p>Made by Qevora</p>
+</footer>
+<script type="module" src="/app.js"></script>
+</body>
+</html>
