@@ -6,7 +6,9 @@ An editor for Qore, and itself a Qore program. The source is in [studio](../stud
 
 ## Get it
 
-**Windows**: start `qore-setup.exe` from the
+**Windows (all users)**: use `qore-setup-all-users.exe` when available. It requires administrator approval, installs in `Program Files\Qore`, adds Qore to the machine PATH and includes Studio. Open a new terminal after installation (sign out and back in if needed). The installer removes only its own PATH entry on uninstall. The older per-user installer stays available.
+
+**Windows (current user)**: start `qore-setup.exe` from the
 [releases](https://github.com/Qevora-Company/Qore/releases) and choose a folder. It
 installs `qore`, Qore Studio, a C compiler (Clang from llvm-mingw) and Git, and needs
 no administrator. The setup is not signed yet, so Windows may say that it protected
