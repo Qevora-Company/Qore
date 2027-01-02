@@ -1,0 +1,139 @@
+// Structs, enums and lists that hold text and other lists.
+struct Person { name: text, age: int, tags: vec[text] }
+struct Address { city: text, zip: int }
+struct Customer { person: Person, address: Address, orders: vec[vec[int]] }
+enum Shape { Empty, Count(int), Named(text), Group(text, vec[Shape]), Who(Person, int) }
+enum Result { Ok(Person), Err(text) }
+struct Node { value: int, children: vec[Node] }
+
+impl Person {
+    fn greet(&self) -> text { "Hi, {self.name}!" }
+    fn rename(&mut self, name: text) { self.name = name }
+    fn tag(&mut self, t: str) { self.tags.push(text_new(t)) }
+    fn into_name(self) -> text { clone(self.name) }
+}
+
+impl Shape {
+    fn size(&self) -> int {
+        match self {
+            Shape::Empty => 0,
+            Shape::Count(n) => n,
+            Shape::Named(t) => t.len(),
+            Shape::Group(name, all) => {
+                var n = name.len()
+                for s in all { n += s.size() }
+                n
+            }
+            Shape::Who(p, n) => p.name.len() + n,
+        }
+    }
+}
+
+fn person(name: str, age: int) -> Person { Person { name: text_new(name), age: age, tags: [] } }
+
+fn find(name: &text) -> Result {
+    if name.len() == 0 { return Result::Err("no name") }
+    Result::Ok(Person { name: clone(name), age: name.len(), tags: ["found", "{name}"] })
+}
+
+fn both(a: text, b: text) -> Result {
+    let first = find(&a)?
+    let pair = [first, find(&b)?]
+    Result::Ok(Person { name: "{pair[0].name}+{pair[1].name}", age: pair[0].age + pair[1].age, tags: [clone(pair[0].name), find(&b)?.name] })
+}
+
+fn total(n: &Node) -> int {
+    var sum = n.value
+    for c in n.children { sum += total(c) }
+    sum
+}
+
+fn tree(depth: int) -> Node {
+    var n = Node { value: depth, children: [] }
+    if depth > 0 {
+        n.children.push(tree(depth - 1))
+        n.children.push(tree(depth - 1))
+    }
+    n
+}
+
+fn grid(w: int, h: int) -> vec[vec[int]] { [[0; w]; h] }
+
+fn work() {
+    var p = person("Ada", 36)
+    print(p.greet())
+    p.tag("math")
+    p.tag("code")
+    p.name.append(" L")
+    print(p)
+    print(p.to_json())
+    let q = clone(p)
+    p.rename("Grace")
+    print("{p.name} {q.name} {q.tags} {len(p.tags)}")
+    p.tags[0] = "navy"
+    p.tags.set(1, text_new("cobol"))
+    print(p.tags)
+    print(p.tags.pop())
+    p.tags.pop()
+    print(p.tags.len())
+    var people: vec[Person] = [person("A", 1), person("B", 2), q]
+    people[1].age = 20
+    people[1].name = "Bea"
+    people[0] = person("Zed", 9)
+    for x in people { write("{x.name}:{x.age} ") }
+    print("")
+    let last = people.pop()
+    print(last.into_name())
+    print(person("Temp", 1).name)
+    print(person("Temp", 7).age)
+    print(people.map(|x: &Person| clone(x.name)))
+    print(people.filter(|x: &Person| x.age > 10))
+    var words: vec[text] = ["one", "two", "three"]
+    for w in words { write("{w} ") }
+    print(words[2])
+    words[0].append("!")
+    words.clear()
+    print(words)
+    words.push("again")
+    var shapes: vec[Shape] = [Shape::Empty, Shape::Count(4), Shape::Named("box"), Shape::Who(person("Who", 1), 5)]
+    shapes.push(Shape::Group("all", clone(shapes)))
+    var n = 0
+    for s in shapes { n += s.size() }
+    print("size {n}")
+    match shapes.pop() {
+        Shape::Group(name, list) => print("{name} {len(list)}"),
+        _ => print("?"),
+    }
+    match shapes.pop() {
+        Shape::Who(_, k) => print(k),
+        _ => print("?"),
+    }
+    match both("ab", "cde") { Result::Ok(p) => print(p), Result::Err(e) => print(e) }
+    match both("ab", "") { Result::Ok(p) => print(p), Result::Err(e) => print("error: {e}") }
+    match both("", "x") { Result::Ok(p) => print(p), Result::Err(e) => print("error: {e}") }
+    var g = grid(3, 2)
+    g[1][2] = 5
+    g[0].push(9)
+    print(g)
+    print(total(&tree(6)))
+    var c = Customer { person: person("Cy", 3), address: Address { city: "Cairo", zip: 1 }, orders: [[1], [2, 3]] }
+    c.address = Address { city: "Giza", zip: 2 }
+    c.orders[1].push(4)
+    print(c)
+    let arr = [text_new("x"), text_new("y")]
+    print(arr)
+    for i in 0..4 {
+        let s = Person { name: "n{i}", age: i, tags: if i == 1 { continue } else if i == 3 { break } else { ["t"] } }
+        print(s.name)
+    }
+    let b = if n > 3 { person("yes", 1) } else { person("no", 0) }
+    let moved = b
+    print(moved.name == "yes")
+}
+
+fn summary(c: Customer) -> Person { Person { name: "{c.person.name} of {c.address.city}", age: len(c.orders), tags: [] } }
+
+fn main() {
+    work()
+    print(heap_bytes())
+}

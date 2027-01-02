@@ -1,0 +1,6 @@
+// expect: E0303
+enum E { A(text), B }
+struct S { e: E }
+fn main() { var s = S { e: E::A("a") }
+ match s.e { E::A(t) => { s.e = E::B
+ print(t) }, E::B => {} } }

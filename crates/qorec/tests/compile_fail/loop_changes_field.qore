@@ -1,0 +1,4 @@
+// expect: E0303
+struct S { all: vec[text] }
+fn main() { var s = S { all: ["a"] }
+ for t in s.all { s.all.push(clone(t)) } }

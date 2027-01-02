@@ -9,8 +9,27 @@ use qore_diag::{Diagnostic, Span};
 use qore_syntax::ast::BinOp;
 use std::collections::{HashMap, HashSet};
 
-/// Locals that may have been moved. `None` means the point is unreachable.
-type State = Option<HashSet<usize>>;
+/// A local and the offsets that lead to one of its fields.
+type Path = (usize, Vec<u32>);
+
+/// What may have been moved. `None` means the point is unreachable.
+type State = Option<HashSet<Path>>;
+
+/// The path to `e`, up to the first element, and whether that is all of it.
+fn path_of(e: &Expr) -> Option<(Path, bool)> {
+    match &e.kind {
+        ExprKind::Local(id) => Some(((*id, Vec::new()), true)),
+        ExprKind::Field(base, offset) => {
+            let (mut path, whole) = path_of(base)?;
+            if whole {
+                path.1.push(*offset);
+            }
+            Some((path, whole))
+        }
+        ExprKind::Index(base, _) => path_of(base).map(|(path, _)| (path, false)),
+        _ => None,
+    }
+}
 
 fn join(a: State, b: State) -> State {
     match (a, b) {
@@ -36,12 +55,17 @@ enum Projection {
     Unknown,
 }
 
+#[derive(Clone)]
 struct Place {
     root: usize,
     path: Vec<Projection>,
 }
 
 impl Place {
+    fn fields((root, path): &Path) -> Self {
+        Self { root: *root, path: path.iter().map(|&f| Projection::Field(f)).collect() }
+    }
+
     fn of(e: &Expr) -> Option<Self> {
         match &e.kind {
             ExprKind::Local(root) => Some(Self { root: *root, path: Vec::new() }),
@@ -83,17 +107,18 @@ impl Place {
 }
 
 struct Checker<'a> {
+    program: &'a Program,
     function: &'a Function,
     state: State,
     loops: Vec<LoopExits>,
     errors: Vec<Diagnostic>,
-    /// One set per argument being evaluated: locals it moves.
-    moved_in_args: Vec<HashSet<usize>>,
+    /// One set per argument being evaluated: what it moves.
+    moved_in_args: Vec<HashSet<Path>>,
     active: Vec<(Place, bool)>,
     /// Lists that must stay as they are: those being looped over, and those
     /// holding an element whose own index is still being computed.
     frozen: Vec<Place>,
-    moved_at: HashMap<usize, Span>,
+    moved_at: HashMap<Path, Span>,
 }
 
 /// Is `e` inside an element of a vector, whose address dies if it grows?
@@ -109,6 +134,7 @@ pub fn check(program: &Program) -> Vec<Diagnostic> {
     let mut errors = Vec::new();
     for function in &program.functions {
         let mut c = Checker {
+            program,
             function,
             state: Some(HashSet::new()),
             loops: Vec::new(),
@@ -125,11 +151,14 @@ pub fn check(program: &Program) -> Vec<Diagnostic> {
 }
 
 impl Checker<'_> {
-    fn used(&mut self, id: usize, span: Span) {
-        if self.state.as_ref().is_some_and(|s| s.contains(&id)) {
-            let name = &self.function.locals[id].name;
-            let mut d = Diagnostic::new("E0302", span, format!("use of moved value `{name}`"));
-            if let Some(&at) = self.moved_at.get(&id) {
+    fn used(&mut self, path: &Path, span: Span) {
+        let overlaps = |p: &&Path| p.0 == path.0 && p.1.iter().zip(&path.1).all(|(a, b)| a == b);
+        // The same one in every run.
+        if let Some(moved) = self.state.as_ref().and_then(|s| s.iter().filter(overlaps).min()) {
+            let name = &self.function.locals[path.0].name;
+            let what = if moved.1.is_empty() { "use of moved value" } else { "use of a moved part of" };
+            let mut d = Diagnostic::new("E0302", span, format!("{what} `{name}`"));
+            if let Some(&at) = self.moved_at.get(moved) {
                 let (before, after) = (Span { end: at.start, ..at }, Span { start: at.end, ..at });
                 let message = if at == span { "moved here, in an earlier pass of the loop" } else { "moved here" };
                 d = d.with_related(at, message).with_fix("copy it with `clone`", vec![(before, "clone(".into()), (after, ")".into())]);
@@ -138,9 +167,34 @@ impl Checker<'_> {
         }
     }
 
+    /// Whether exactly this was moved.
+    fn is_moved(&self, path: &Path) -> bool {
+        self.state.as_ref().is_some_and(|s| s.contains(path))
+    }
+
     fn init(&mut self, id: usize) {
+        self.init_path(&(id, Vec::new()));
+    }
+
+    fn init_path(&mut self, path: &Path) {
         if let Some(s) = &mut self.state {
-            s.remove(&id);
+            s.retain(|p| p.0 != path.0 || !p.1.starts_with(&path.1));
+        }
+    }
+
+    fn moved(&mut self, path: Path, span: Span) {
+        self.used(&path, span);
+        let place = Place::fields(&path);
+        if self.frozen.iter().any(|p| p.overlaps(&place)) {
+            let name = &self.function.locals[path.0].name;
+            self.errors.push(Diagnostic::new("E0303", span, format!("cannot move `{name}` while it is being read")));
+        }
+        self.moved_at.insert(path.clone(), span);
+        for set in &mut self.moved_in_args {
+            set.insert(path.clone());
+        }
+        if let Some(s) = &mut self.state {
+            s.insert(path);
         }
     }
 
@@ -164,6 +218,22 @@ impl Checker<'_> {
                 self.access(target, true);
                 match (&target.kind, op) {
                     (ExprKind::Local(id), None) => self.init(*id),
+                    (ExprKind::Field(base, _), None) if path_of(target).is_some_and(|p| p.1) => {
+                        // What is left of a struct can be made whole again.
+                        // An empty struct shares its offset with the next field.
+                        if let Some((path, _)) = path_of(target).filter(|_| self.program.words(&target.ty) > 0) {
+                            self.init_path(&path);
+                        }
+                        if let Some((mut path, _)) = path_of(base) {
+                            while !path.1.is_empty() || self.is_moved(&path) {
+                                if self.is_moved(&path) {
+                                    self.used(&path, target.span);
+                                    break;
+                                }
+                                path.1.pop();
+                            }
+                        }
+                    }
                     _ => self.expr(target),
                 }
             }
@@ -246,20 +316,18 @@ impl Checker<'_> {
     fn expr(&mut self, e: &Expr) {
         match &e.kind {
             ExprKind::Unit | ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Str(_) => {}
-            ExprKind::Local(id) => self.used(*id, e.span),
+            ExprKind::Local(id) => self.used(&(*id, Vec::new()), e.span),
+            ExprKind::Field(..) if path_of(e).is_some_and(|p| p.1) => {
+                if let Some((path, _)) = path_of(e) {
+                    self.used(&path, e.span);
+                }
+            }
+            ExprKind::Take(place) => match path_of(place) {
+                Some((path, true)) => self.moved(path, e.span),
+                _ => self.expr(place),
+            },
             ExprKind::Move(id) => {
-                self.used(*id, e.span);
-                if self.frozen.iter().any(|p| p.root == *id) {
-                    let name = &self.function.locals[*id].name;
-                    self.errors.push(Diagnostic::new("E0303", e.span, format!("cannot move `{name}` while it is being read")));
-                }
-                self.moved_at.insert(*id, e.span);
-                if let Some(s) = &mut self.state {
-                    s.insert(*id);
-                }
-                for set in &mut self.moved_in_args {
-                    set.insert(*id);
-                }
+                self.moved((*id, Vec::new()), e.span);
             }
             ExprKind::Field(base, _) => self.expr(base),
             ExprKind::Index(base, index) => {
@@ -320,6 +388,17 @@ impl Checker<'_> {
             }
             ExprKind::Match { scrutinee, arms } => {
                 self.expr(scrutinee);
+                // Parts that an arm borrows must stay where they are.
+                let borrows = |id: &usize| matches!(self.function.locals[*id].kind, LocalKind::Ref { .. });
+                let borrowed = arms.iter().any(|arm| match &arm.pattern {
+                    Pattern::Bind(id) => borrows(id),
+                    Pattern::Variant(_, binds) => binds.iter().any(|b| borrows(&b.1)),
+                    _ => false,
+                });
+                let depth = self.frozen.len();
+                if borrowed {
+                    self.frozen.extend(Place::of(scrutinee));
+                }
                 let before = self.state.clone();
                 let mut after = None;
                 for arm in arms {
@@ -332,6 +411,7 @@ impl Checker<'_> {
                     self.expr(&arm.body);
                     after = join(after, self.state.take());
                 }
+                self.frozen.truncate(depth);
                 self.state = after;
             }
             ExprKind::Block(b) => self.block(b),
@@ -347,7 +427,7 @@ impl Checker<'_> {
             if mutable && self.frozen.iter().any(|other| place.overlaps(other)) {
                 let name = &self.function.locals[place.root].name;
                 let d = Diagnostic::new("E0303", e.span, format!("cannot change `{name}` while it is being read"));
-                self.errors.push(d.with_note("it must stay as it is until the loop or element that uses it is done"));
+                self.errors.push(d.with_note("it must stay as it is until the loop, `match` or element that uses it is done"));
             }
             if self.active.iter().any(|(other, exclusive)| (mutable || *exclusive) && place.overlaps(other)) {
                 let name = &self.function.locals[place.root].name;
@@ -372,11 +452,11 @@ impl Checker<'_> {
                     self.expr(place);
                     self.access(place, *mutable);
                     if let Some(projected) = Place::of(place) {
-                        roots.push((i, projected.root));
+                        roots.push((i, projected.clone()));
                         self.active.push((projected, *mutable));
                     } else if let Some(root) = root_local(place) {
                         // Remain conservative if a new place variant appears.
-                        roots.push((i, root));
+                        roots.push((i, Place { root, path: Vec::new() }));
                         self.active.push((Place { root, path: Vec::new() }, *mutable));
                     }
                 }
@@ -384,9 +464,9 @@ impl Checker<'_> {
             moves.push(self.moved_in_args.pop().unwrap_or_default());
         }
         self.active.truncate(base);
-        for (i, root) in roots {
-            if moves.iter().any(|set| set.contains(&root)) {
-                let name = &self.function.locals[root].name;
+        for (i, place) in roots {
+            if moves.iter().flatten().any(|path| Place::fields(path).overlaps(&place)) {
+                let name = &self.function.locals[place.root].name;
                 let where_ = if let Some(Arg::Ref { place, .. }) = args.get(i) { place.span } else { span };
                 self.errors.push(Diagnostic::new("E0303", where_, format!("{name} moved while borrowed by this call")));
             }

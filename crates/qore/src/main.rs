@@ -6,10 +6,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 const USAGE: &str = "usage:
-  qore new <directory> [--program | --website | --api]
+  qore new <directory> [--program | --website | --api | --agent]
   qore library [<text>]
   qore lock <project-directory>
   qore build <file.qore | project-directory> [-o <path>] [--release | --native] [--window] [--icon <file.ico>]
+  qore build <file.qore | project-directory> --wasm [-o <page.html>]
   qore run <file.qore | project-directory> [--release]
   qore check <project-directory>
   qore test <file.qore | project-directory> [--filter <text>] [--affected-by <function or type>]
@@ -40,7 +41,7 @@ macro_rules! template {
 type Template = (&'static str, &'static str);
 
 /// What `qore new` can make: the option, what it is, and its files.
-const PROJECTS: [(&str, &str, &[Template]); 3] = [
+const PROJECTS: [(&str, &str, &[Template]); 4] = [
     ("program", "a program for the command line", template!["program/main.qore"]),
     (
         "website",
@@ -54,6 +55,7 @@ const PROJECTS: [(&str, &str, &[Template]); 3] = [
         ],
     ),
     ("api", "JSON over HTTP, and realtime over WebSocket", template!["api/main.qore"]),
+    ("agent", "an AI that uses functions of your program", template!["agent/main.qore"]),
 ];
 
 /// Ask which project to make. Scripts and agents, which have no terminal,
@@ -105,7 +107,7 @@ fn new_project(dir: &Path, project: Option<usize>) -> Result<(), Error> {
     println!("Created {} ({name})", dir.display());
     println!("Start it with: qore run {}", dir.display());
     if name == "program" {
-        println!("Other choices: --website, --api");
+        println!("Other choices: --website, --api, --agent");
     }
     Ok(())
 }
@@ -173,6 +175,7 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
     let mut assumption = None;
     let mut source = false;
     let mut guess = false;
+    let mut wasm = false;
     let mut mode = Mode::Quick;
     let mut project = None;
     let mut look = Look::default();
@@ -201,6 +204,7 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
             }
             Some("--window") if !look.window && command == "build" => look.window = true,
             Some("--icon") if look.icon.is_none() && command == "build" => look.icon = Some(PathBuf::from(args.next().ok_or_else(usage)?)),
+            Some("--wasm") if !wasm && command == "build" => wasm = true,
             Some("--guess") if !guess => guess = true,
             Some("--filter") if filter.is_none() => filter = Some(string(&mut args)?),
             Some("--affected-by") if affected_by.is_none() => affected_by = Some(string(&mut args)?),
@@ -233,6 +237,7 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
         || (all_bits && symbolic)
         || (mode != Mode::Quick && !matches!(command.as_str(), "build" | "run"))
         || (guess && command != "fix")
+        || (wasm && (mode != Mode::Quick || look.window || look.icon.is_some()))
         || ((filter.is_some() || affected_by.is_some()) && command != "test")
     {
         return Err(usage());
@@ -250,6 +255,8 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
         }
         if command == "check" {
             qorec::package::check(&input)?;
+        } else if wasm {
+            println!("{}", qorec::package::build_page(&input)?.display());
         } else {
             let executable = qorec::package::build_as(&input, mode, &look)?;
             if command == "run" {
@@ -312,6 +319,12 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
         "profile" => println!("{}", profile::profile_json(&input, iterations.unwrap_or(profile::DEFAULT_ITERATIONS))?),
         "check" => {
             qorec::check(&input)?;
+        }
+        "build" if wasm => {
+            let name = input.file_stem().unwrap_or_default();
+            let output = output.unwrap_or_else(|| PathBuf::from(name).with_extension("html"));
+            qorec::build_page(&input, &output, &name.to_string_lossy())?;
+            println!("Open {} in a browser", output.display());
         }
         "build" => qorec::build_as(&input, &output.unwrap_or_else(|| qorec::default_output(&input)), mode, &look)?,
         _ => {

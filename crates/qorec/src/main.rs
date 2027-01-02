@@ -74,7 +74,7 @@ fn run(options: Options) -> Result<(), Error> {
             let sources = qorec::parse_program(input)?;
             json(qore_syntax::ast::AST_SCHEMA_VERSION, "items", &sources.items)
         }
-        "hir" => json(3, "program", &qorec::check(input)?.0),
+        "hir" => json(4, "program", &qorec::check(input)?.0),
         "ir" => json(qore_ir::IR_SCHEMA_VERSION, "module", &qorec::lower(input)?),
         "graph" => {
             println!("{}", qorec::semantic::graph_json(input)?);

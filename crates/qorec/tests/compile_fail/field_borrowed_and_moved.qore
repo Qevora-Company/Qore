@@ -1,0 +1,5 @@
+// expect: E0303
+struct P { a: text, b: text }
+fn two(x: &text, y: text) {}
+fn main() { let p = P { a: "a", b: "b" }
+ two(&p.a, p.a) }

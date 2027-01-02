@@ -1,0 +1,23 @@
+struct Node { value: int, children: vec[Node] }
+
+fn grow(depth: int, value: int) -> Node {
+    var node = Node { value: value, children: [] }
+    if depth > 0 {
+        node.children.push(grow(depth - 1, value * 2))
+        node.children.push(grow(depth - 1, value * 2 + 1))
+    }
+    node
+}
+
+fn total(node: &Node) -> int {
+    var sum = node.value
+    for child in node.children { sum += total(child) }
+    sum
+}
+
+fn main() {
+    let keep = grow(18, 1)
+    var sum = 0
+    for i in 0..40 { sum += total(&grow(14, i)) }
+    print(sum + total(&keep))
+}

@@ -1,0 +1,49 @@
+// A small neural network, written in Qore alone. It learns XOR: whether
+// exactly one of two inputs is 1, which no single neuron can tell.
+const HIDDEN: int = 4
+
+struct Net { into: [float; 12], out: [float; 5] }
+
+fn squash(x: float) -> float { 1.0 / (1.0 + math::exp(-x)) }
+
+impl Net {
+    fn hidden(&self, a: float, b: float, n: int) -> float {
+        squash(self.into[n * 3] * a + self.into[n * 3 + 1] * b + self.into[n * 3 + 2])
+    }
+
+    fn guess(&self, a: float, b: float) -> float {
+        var sum = self.out[HIDDEN]
+        for n in 0..HIDDEN { sum += self.out[n] * self.hidden(a, b, n) }
+        squash(sum)
+    }
+
+    // One step of gradient descent toward the right answer.
+    fn learn(&mut self, a: float, b: float, right: float) {
+        let error = self.guess(a, b) - right
+        for n in 0..HIDDEN {
+            let h = self.hidden(a, b, n)
+            let back = error * self.out[n] * h * (1.0 - h)
+            self.out[n] -= error * h
+            self.into[n * 3] -= back * a
+            self.into[n * 3 + 1] -= back * b
+            self.into[n * 3 + 2] -= back
+        }
+        self.out[HIDDEN] -= error
+    }
+}
+
+fn main() {
+    var net = Net { into: [0.0; 12], out: [0.0; 5] }
+    for i in 0..12 { net.into[i] = math::sin(float(i * i + 1)) }
+    for i in 0..5 { net.out[i] = math::cos(float(i * 3)) }
+    for step in 0..5000 {
+        let a = float(step & 1)
+        let b = float(step >> 1 & 1)
+        net.learn(a, b, if a != b { 1.0 } else { 0.0 })
+    }
+    for i in 0..4 {
+        let a = float(i & 1)
+        let b = float(i >> 1)
+        print("{a:.0} xor {b:.0} = {net.guess(a, b):.3}")
+    }
+}

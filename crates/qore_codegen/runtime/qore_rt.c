@@ -331,14 +331,19 @@ int main(int argc, char **argv) {
  * and enums.
  * Accounting includes allocated capacity and headers, not allocator metadata. */
 typedef struct qore_heap {
-    size_t len, cap, width;
-    unsigned char *data;
+    /* The same places where addresses are shorter, as in WebAssembly. */
+    _Alignas(8) size_t len;
+    _Alignas(8) size_t cap;
+    _Alignas(8) uint32_t width;
+    /* Bytes for elements right behind the header, used until they are too few. */
+    uint32_t room;
+    _Alignas(8) unsigned char *data;
 } qore_heap;
 
 /* The compiler reads and writes these fields directly. Keep the offsets in
  * step with the backend's `heap` module. */
 _Static_assert(offsetof(qore_heap, len) == 0 && offsetof(qore_heap, cap) == 8 &&
-                   offsetof(qore_heap, data) == 24 && sizeof(size_t) == 8,
+                   offsetof(qore_heap, data) == 24 && sizeof(qore_heap) == 32,
                "heap header layout must match the compiler");
 
 #define QORE_HEAP_LIMIT ((size_t)1024 * 1024 * 1024)
@@ -357,44 +362,135 @@ static void count_header(const qore_str *at) {
     heap_bytes += (int64_t)sizeof(qore_heap);
 }
 
-/* Small pieces of memory that were freed, by size. Programs that build many short
- * texts get them back from here in a few instructions. Kept few, so that a
- * program returns most of its memory. */
-#if defined(__SANITIZE_ADDRESS__)
-#define QORE_KEEP 0 /* so that the sanitizer sees every use after a free */
+/* Small pieces of memory, by size. They are cut from larger blocks, and a freed
+ * piece waits here for the next list of its size, so programs that build many
+ * short texts and lists get memory in a few instructions. The blocks stay with
+ * the program until it ends. Each thread has its own pieces, and hands them over
+ * when it has many, so memory also returns when one thread frees what another
+ * one made. */
+#define QORE_SMALL ((size_t)256)
+#if defined(__SANITIZE_ADDRESS__) || defined(__wasm__)
+#define QORE_PIECES 0 /* so that the sanitizer sees every use after a free */
 #elif defined(__has_feature)
 #if __has_feature(address_sanitizer)
-#define QORE_KEEP 0
+#define QORE_PIECES 0
 #endif
 #endif
-#ifndef QORE_KEEP
-#define QORE_KEEP 64
+#ifndef QORE_PIECES
+#define QORE_PIECES 1
 #endif
-#define QORE_SMALL ((size_t)256)
+
+#if QORE_PIECES
+#define QORE_BLOCK ((size_t)64 * 1024)
+#define QORE_KEEP 4096 /* pieces of one size before a thread hands them over */
+/* What a free piece holds. The smallest one has room for both. It lies where
+ * values of other types were, so the compiler may not reorder the two. */
+typedef struct __attribute__((may_alias)) piece {
+    struct piece *next;
+    union {
+        struct piece *more; /* in the first piece of a shared list: the next list */
+        unsigned char *end; /* in the rest of a block */
+    } u;
+} piece;
+
 QORE_LOCAL struct {
-    void *first;
-    size_t count;
+    piece *first;
+    int64_t count; /* freed minus reused since the last hand-over */
 } pieces[QORE_SMALL / 8 + 1];
+QORE_LOCAL unsigned char *block_next, *block_end;
+
+static piece *shared_pieces[QORE_SMALL / 8 + 1], *shared_rests;
+static char pieces_busy;
+
+/* Held for a few instructions at a time. */
+static void pieces_lock(void) {
+    while (__atomic_test_and_set(&pieces_busy, __ATOMIC_ACQUIRE)) {}
+}
+static void pieces_unlock(void) { __atomic_clear(&pieces_busy, __ATOMIC_RELEASE); }
+
+QORE_INLINE int is_piece(size_t size) { return size - 16 <= QORE_SMALL - 16 && size % 8 == 0; }
+
+static QORE_COLD void *piece_cut(size_t size) {
+    if ((size_t)(block_end - block_next) < size) {
+        size_t i = size / 8;
+        pieces_lock();
+        piece *p = shared_pieces[i];
+        if (p) shared_pieces[i] = p->u.more;
+        piece *rest = p ? NULL : shared_rests;
+        if (rest) shared_rests = rest->next;
+        pieces_unlock();
+        if (p) {
+            pieces[i].first = p->next;
+            pieces[i].count = 0;
+            return p;
+        }
+        if (rest) {
+            block_next = (unsigned char *)rest;
+            block_end = rest->u.end;
+        } else {
+            unsigned char *block = (unsigned char *)malloc(QORE_BLOCK);
+            if (!block) return NULL;
+            block_next = block;
+            block_end = block + QORE_BLOCK;
+        }
+    }
+    void *p = block_next;
+    block_next += size;
+    return p;
+}
+
+static QORE_COLD void pieces_share(size_t i) {
+    piece *p = pieces[i].first;
+    pieces[i].first = NULL;
+    pieces[i].count = 0;
+    if (!p) return;
+    pieces_lock();
+    p->u.more = shared_pieces[i];
+    shared_pieces[i] = p;
+    pieces_unlock();
+}
 
 QORE_INLINE void *piece_new(size_t size) {
-    if (size <= QORE_SMALL && size % 8 == 0 && pieces[size / 8].first) {
-        void *p = pieces[size / 8].first;
-        memcpy(&pieces[size / 8].first, p, sizeof(void *));
-        pieces[size / 8].count--;
-        return p;
-    }
-    return malloc(size);
+    if (!is_piece(size)) return malloc(size);
+    piece *p = pieces[size / 8].first;
+    if (!p) return piece_cut(size);
+    pieces[size / 8].first = p->next;
+    pieces[size / 8].count--;
+    return p;
 }
 
-QORE_INLINE void piece_free(void *p, size_t size) {
-    if (p && size <= QORE_SMALL && size % 8 == 0 && size && pieces[size / 8].count + 1 <= QORE_KEEP) {
-        memcpy(p, &pieces[size / 8].first, sizeof(void *));
-        pieces[size / 8].first = p;
-        pieces[size / 8].count++;
+QORE_INLINE void piece_free(void *old, size_t size) {
+    if (!old || !is_piece(size)) {
+        free(old);
         return;
     }
+    piece *p = (piece *)old;
+    p->next = pieces[size / 8].first;
+    pieces[size / 8].first = p;
+    if (++pieces[size / 8].count >= QORE_KEEP) pieces_share(size / 8);
+}
+
+/* Leaves the pieces of a thread that ends to the others. */
+__attribute__((unused)) static void pieces_clean(void) {
+    for (size_t i = 0; i <= QORE_SMALL / 8; i++) pieces_share(i);
+    if ((size_t)(block_end - block_next) >= QORE_SMALL) {
+        piece *rest = (piece *)(void *)block_next;
+        rest->u.end = block_end;
+        pieces_lock();
+        rest->next = shared_rests;
+        shared_rests = rest;
+        pieces_unlock();
+    }
+    block_next = block_end = NULL;
+}
+#else
+QORE_INLINE void *piece_new(size_t size) { return malloc(size); }
+QORE_INLINE void piece_free(void *p, size_t size) {
+    (void)size;
     free(p);
 }
+__attribute__((unused)) static void pieces_clean(void) {}
+#endif
 
 static unsigned char *piece_resize(unsigned char *old, size_t old_size, size_t size) {
     if (size > QORE_SMALL && old_size > QORE_SMALL) return (unsigned char *)realloc(old, size);
@@ -504,15 +600,19 @@ __attribute__((malloc, noinline)) static qore_heap *heap_create(size_t width, co
     count_header(at);
     qore_heap *h = (qore_heap *)piece_new(sizeof *h);
     if (!h) heap_fail("heap allocation failed", at);
-    *h = (qore_heap){.width = width};
+    *h = (qore_heap){.width = (uint32_t)width};
     return h;
+}
+
+static int data_inside(const qore_heap *h) {
+    return h->room && h->data == (const unsigned char *)(h + 1);
 }
 
 static QORE_COLD void grow_elements(qore_heap *h, size_t need, const qore_str *at) {
     size_t max = QORE_OBJECT_LIMIT / h->width;
     if (need > max) heap_fail("heap object capacity limit exceeded", at);
     /* Room for a short text at once: most grow a few times otherwise. */
-    size_t cap = h->cap ? h->cap : h->width == 1 ? 32 : 8;
+    size_t cap = h->cap ? h->cap : h->width == 1 ? 32 : h->width <= 8 ? 8 : 4;
     while (cap < need) {
         if (cap > max / 2) { cap = max; break; }
         cap *= 2;
@@ -524,7 +624,13 @@ static QORE_COLD void grow_elements(qore_heap *h, size_t need, const qore_str *a
         if ((int64_t)delta > (int64_t)QORE_HEAP_LIMIT - heap_bytes)
             heap_fail("heap allocation limit exceeded", at);
     }
-    unsigned char *p = storage_resize(h->data, h->cap * h->width, cap * h->width);
+    unsigned char *p;
+    if (data_inside(h)) {
+        p = storage_resize(NULL, 0, cap * h->width);
+        if (p) memcpy(p, h->data, h->len * h->width);
+    } else {
+        p = storage_resize(h->data, h->cap * h->width, cap * h->width);
+    }
     if (!p) heap_fail("heap allocation failed", at);
     h->data = p;
     h->cap = cap;
@@ -536,6 +642,51 @@ static inline void reserve_elements(qore_heap *h, size_t need, const qore_str *a
     if (need > h->cap) grow_elements(h, need, at);
 }
 
+/* Copies at least one byte. Most texts are short, and two fixed copies that may
+ * overlap cost less than a call. */
+QORE_INLINE void copy_short(unsigned char *to, const unsigned char *from, size_t size) {
+    if (size > 32) {
+        memcpy(to, from, size);
+    } else if (size >= 16) {
+        memcpy(to, from, 16);
+        memcpy(to + size - 16, from + size - 16, 16);
+    } else if (size >= 8) {
+        memcpy(to, from, 8);
+        memcpy(to + size - 8, from + size - 8, 8);
+    } else if (size >= 4) {
+        memcpy(to, from, 4);
+        memcpy(to + size - 4, from + size - 4, 4);
+    } else {
+        to[0] = from[0];
+        to[size / 2] = from[size / 2];
+        to[size - 1] = from[size - 1];
+    }
+}
+
+/* A list of the `size` bytes at `from`, in one piece with the header if they
+ * are few. Half as much work for the many short texts of most programs. Not
+ * `malloc` to the compiler, because the header leads to memory in the piece. */
+__attribute__((noinline)) static qore_heap *heap_create_filled(size_t width, const void *from, size_t size, const qore_str *at) {
+    const size_t most = QORE_SMALL - sizeof(qore_heap);
+    size_t room = (size + 7) & ~(size_t)7;
+    if (!size || room > most || (width > 8 && room % width)) {
+        qore_heap *h = heap_create(width, at);
+        reserve_elements(h, size / width, at);
+        if (size) memcpy(h->data, from, size);
+        h->len = size / width;
+        return h;
+    }
+    count_header(at);
+    qore_heap *h = (qore_heap *)piece_new(sizeof *h + room);
+    if (!h) heap_fail("heap allocation failed", at);
+    *h = (qore_heap){.len = size, .cap = room, .width = (uint32_t)width, .room = (uint32_t)room};
+    if (width != 1) h->len /= width, h->cap /= width;
+    h->data = (unsigned char *)(h + 1);
+    copy_short(h->data, (const unsigned char *)from, size);
+    heap_bytes += (int64_t)room;
+    return h;
+}
+
 qore_heap *qore_vec_new(int64_t width, const qore_str *at) {
     return heap_create((size_t)width, at);
 }
@@ -543,16 +694,12 @@ qore_heap *qore_vec_new(int64_t width, const qore_str *at) {
 void qore_heap_drop(qore_heap *h) {
     if (!h) return;
     heap_bytes -= (int64_t)(sizeof *h + h->cap * h->width);
-    storage_free(h->data, h->cap * h->width);
-    piece_free(h, sizeof *h);
+    if (!data_inside(h)) storage_free(h->data, h->cap * h->width);
+    piece_free(h, sizeof *h + h->room);
 }
 
 qore_heap *qore_heap_clone(const qore_heap *h, const qore_str *at) {
-    qore_heap *copy = heap_create(h->width, at);
-    reserve_elements(copy, h->len, at);
-    if (h->len) memcpy(copy->data, h->data, h->len * h->width);
-    copy->len = h->len;
-    return copy;
+    return heap_create_filled(h->width, h->data, h->len * h->width, at);
 }
 
 int64_t qore_heap_bytes(void) { return heap_bytes; }
@@ -606,9 +753,7 @@ void qore_text_append(qore_heap *h, const qore_str *s, const qore_str *at) {
 }
 
 qore_heap *qore_text_new(const qore_str *s, const qore_str *at) {
-    qore_heap *h = heap_create(1, at);
-    qore_text_append(h, s, at);
-    return h;
+    return heap_create_filled(1, s->data, (size_t)s->len, at);
 }
 
 void qore_text_append_text(qore_heap *h, const qore_heap *other, const qore_str *at) {

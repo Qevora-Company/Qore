@@ -1,0 +1,57 @@
+// Talks to the pretend AI of `ai.rs`.
+fn in_task(question: text) -> text {
+    let words = ai::ask(question)
+    "{words}|{ai::tokens()}".to_text()
+}
+
+fn run() {
+    while ai::next() {
+        if ai::wants("weather") {
+            let input = ai::input()
+            print("weather {input.json_get("city")} {input.json_int("days", 1)}")
+            ai::give("sunny in {input.json_get("city")}")
+        } else if ai::wants("lazy") {
+            print("lazy")
+        }
+    }
+    print("[{ai::answer()}] [{ai::error()}]")
+}
+
+fn main() {
+    ai::connect("{env::get("SERVER", "")}/v1/", "pretend", "secret")
+    print(ai::ask("Say \"hi\"\n"))
+    ai::role("You are a test.")
+    print(ai::ask("role"))
+    print("[{ai::ask("broken")}] {ai::error()}")
+    print("[{ai::ask("busy")}] [{ai::error()}]")
+    let filled = ai::fill("Ada is 36", "name: str, age: int, city?: str")
+    print("{filled.json_get("name")} {filled.json_int("age", 0)} {filled}")
+    print("[{ai::fill("never", "name: str")}] {ai::error()}")
+
+    ai::tool("weather", "The weather of a city", "city: str, days?: int")
+    ai::tool("lazy", "Does nothing", "")
+    ai::say("What is the weather?")
+    run()
+    ai::say("And again?")
+    run()
+    let talk = ai::talk()
+    ai::forget()
+    assert(ai::talk() == "[]")
+    assert(!ai::resume("[{{\"role\": \"system\"}}]") && !ai::resume("nonsense"))
+    assert(ai::resume(talk))
+    ai::say("count")
+    run()
+    ai::say("lazy")
+    run()
+    ai::steps(3)
+    ai::say("forever")
+    run()
+    ai::forget()
+    ai::say("broken")
+    run()
+
+    let task = spawn in_task("task".trim())
+    print(task.wait())
+    ai::connect("http://example.com/v1", "pretend", "secret")
+    print("[{ai::ask("x")}] {ai::error()}")
+}

@@ -71,14 +71,7 @@ static void thread_clean(void) {
     free(line.p);
     line.p = NULL;
     line.cap = 0;
-    for (size_t i = 0; i <= QORE_SMALL / 8; i++) {
-        while (pieces[i].first) {
-            void *p = pieces[i].first;
-            memcpy(&pieces[i].first, p, sizeof(void *));
-            free(p);
-        }
-        pieces[i].count = 0;
-    }
+    pieces_clean();
 #if defined(__linux__) && defined(__LP64__)
     if (spare_size) munmap(spare, spare_size);
     spare = NULL;
@@ -91,6 +84,7 @@ static void thread_clean(void) {
     seen.filled = false;
     free(http_problem.p);
     http_problem = (buf){0};
+    ai_clean();
 #endif
 }
 

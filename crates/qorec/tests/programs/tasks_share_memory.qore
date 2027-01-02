@@ -1,0 +1,27 @@
+struct Part { name: text, words: vec[text] }
+
+fn make(seed: int, count: int) -> vec[Part] {
+    var parts: vec[Part] = []
+    for i in 0..count {
+        parts.push(Part { name: "part {seed} {i}", words: "a{i} bb{seed} ccc".split(" ") })
+    }
+    parts
+}
+
+fn size(parts: vec[Part]) -> int {
+    var n = 0
+    for p in parts { n += p.name.len() + p.words.join("-").len() }
+    n
+}
+
+fn main() {
+    var sum = 0
+    for round in 0..20 {
+        let a = spawn make(round, 6000)
+        let b = spawn make(round + 1, 6000)
+        let c = spawn size(a.wait())
+        let d = spawn size(make(round, 3000))
+        sum += size(b.wait()) + c.wait() + d.wait()
+    }
+    print("{sum}")
+}

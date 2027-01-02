@@ -80,7 +80,7 @@ impl Checker<'_> {
             let d = Diagnostic::new("E0236", span, format!("a closure cannot capture another function, `{name}`"));
             self.errors.push(d.with_related(source.span, "declared here").with_note("pass it as a parameter"));
             ty = Type::Error;
-        } else if ty.is_heap() {
+        } else if self.program.owns(&ty) {
             let m = format!("a closure cannot capture `{name}`, a `{}`", self.name(&ty));
             let d = Diagnostic::new("E0236", span, m).with_related(source.span, "declared here");
             self.errors
@@ -315,17 +315,16 @@ impl Checker<'_> {
             self.expect_type(&Type::Bool, &result, f.span);
         }
         let made = if map { result } else { (*elem).clone() };
-        if made.is_heap() || made == Type::Unit {
+        if made == Type::Unit {
             let m = format!("a `vec` cannot hold `{}`", self.name(&made));
-            return self
-                .report(Diagnostic::new("E0260", f.span, m).with_note("use a `for` loop, and append to one `text` or print each value"));
+            return self.report(Diagnostic::new("E0260", f.span, m).with_note("use a `for` loop if only its effects matter"));
         }
         let id = self.dispatch(&f.ty);
         let f = self.bind_temp(f, &mut stmts);
         let out_ty = Type::Vec(Box::new(made.clone()));
         let out = self.bind_temp(Expr { ty: out_ty.clone(), span, kind: ExprKind::Builtin(Builtin::VecNew, Vec::new()) }, &mut stmts);
         let index = self.temp(Type::Int, LocalKind::Let, span);
-        let is_ref = self.program.is_aggregate(&elem);
+        let is_ref = self.program.is_aggregate(&elem) || elem.is_heap();
         let item = self.temp((*elem).clone(), if is_ref { LocalKind::Ref { mutable: false } } else { LocalKind::Let }, span);
         let at = |e: &Type| local(item, e, span);
         let copy = |e: Expr| if aggregate { Expr { ty: e.ty.clone(), span, kind: ExprKind::Builtin(Builtin::Clone, vec![e]) } } else { e };

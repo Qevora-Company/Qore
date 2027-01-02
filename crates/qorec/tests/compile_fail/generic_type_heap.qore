@@ -1,3 +1,0 @@
-// expect: E0260
-struct Box[T] { value: T }
-fn main() { let x: Box[text] = Box::[text] { value: text_new("x") } }

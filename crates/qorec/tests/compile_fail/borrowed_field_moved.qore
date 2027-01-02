@@ -1,0 +1,4 @@
+// expect: E0301
+struct P { name: text }
+fn name(p: &P) -> text { p.name }
+fn main() {}

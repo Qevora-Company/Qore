@@ -1,0 +1,43 @@
+// An AI agent for the terminal. It can only do what the tools below allow.
+//
+// Start Ollama for a free AI on this computer, or set AI_URL, AI_MODEL and AI_KEY.
+
+fn add_note(words: &text) -> text {
+    db::set("note-{time::now()}-{db::len()}", words)
+    "Saved. There are {db::len()} notes."
+}
+
+fn notes() -> text {
+    var all = text_new("")
+    for i in 0..db::len() { all.append("- {db::get(db::key(i))}\n") }
+    if all.is_empty() { "There are no notes." } else { all }
+}
+
+fn main() {
+    db::open("notes.db")
+    ai::role("You keep the notes of one person. Be brief. Use the tools, and never invent a note.")
+    ai::tool("add_note", "Save a note", "words: str")
+    ai::tool("read_notes", "Read all notes", "")
+
+    print("Tell me what to remember, or ask about it. An empty line ends.")
+    loop {
+        write("> ")
+        let message = input::line()
+        if message.trim().is_empty() { break }
+        ai::say(message)
+        while ai::next() {
+            if ai::wants("add_note") {
+                let words = ai::input().json_get("words")
+                ai::give(add_note(&words))
+            } else if ai::wants("read_notes") {
+                ai::give(notes())
+            }
+        }
+        if ai::error().is_empty() { print(ai::answer()) } else { print("Sorry: {ai::error()}") }
+    }
+}
+
+test "notes are kept" {
+    add_note(&text_new("Buy tea"))
+    assert(notes() == "- Buy tea\n")
+}

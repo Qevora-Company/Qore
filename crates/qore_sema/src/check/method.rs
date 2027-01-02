@@ -5,8 +5,10 @@ use crate::library::{self, Kind};
 
 /// Methods of the built-in types, for suggestions.
 const NUMBER: &[&str] = &["abs", "min", "max", "to_text"];
-const VEC: &[&str] =
-    &["push", "pop", "get", "set", "len", "is_empty", "clear", "reserve", "capacity", "clone", "map", "filter", "to_text", "to_json"];
+const VEC: &[&str] = &[
+    "push", "pop", "get", "set", "len", "is_empty", "clear", "reserve", "capacity", "clone", "map", "filter", "sort", "join", "to_text",
+    "to_json",
+];
 const TEXT: &[&str] = &["append", "len", "is_empty", "clear", "reserve", "capacity", "clone", "to_text", "to_json"];
 
 /// Names that other languages use for Qore's types and functions.
@@ -67,10 +69,25 @@ impl Checker<'_> {
         self.locals.len() - 1
     }
 
-    /// Heap operations need an owner with a name. Give temporaries one, which
+    /// A part of `base`. If that is a temporary which owns memory, it gets a
+    /// name, so that what is left of it is freed.
+    pub(super) fn part(&mut self, base: Expr, ty: Type, span: Span, part: impl FnOnce(Expr) -> ExprKind) -> Expr {
+        if is_place(&base) || !self.program.owns(&base.ty) {
+            return Expr { ty, span, kind: part(base) };
+        }
+        let mut stmts = Vec::new();
+        let base = self.bind_temp(base, &mut stmts);
+        let mut out = Expr { ty, span, kind: part(base) };
+        if self.program.owns(&out.ty) {
+            out = Expr { ty: out.ty.clone(), span, kind: ExprKind::Take(Box::new(out)) };
+        }
+        block(stmts, out)
+    }
+
+    /// Operations need an owner with a place. Give temporaries one, which
     /// also frees them when the operation is done.
     pub(super) fn with_owner(&mut self, owner: Expr, ty: Type, build: impl FnOnce(&mut Self, Expr, Type) -> Expr) -> Expr {
-        if !owner.ty.is_heap() || matches!(owner.kind, ExprKind::Local(_)) {
+        if !self.program.owns(&owner.ty) || is_place(&owner) {
             return build(self, owner, ty);
         }
         let mut stmts = Vec::new();
@@ -133,9 +150,6 @@ impl Checker<'_> {
     pub(super) fn vec_repeat(&mut self, elem: &Type, value: &ast::Expr, count: &ast::Expr, span: Span) -> Expr {
         let value = self.value(value, Some(elem));
         self.expect_type(elem, &value.ty, value.span);
-        if self.program.is_aggregate(&value.ty) || value.ty.is_heap() {
-            return self.error("E0223", value.span, "only copyable values can be repeated");
-        }
         let count = self.expr(count, Some(&Type::Int));
         self.expect_type(&Type::Int, &count.ty, count.span);
         let mut stmts = Vec::new();
@@ -144,13 +158,18 @@ impl Checker<'_> {
         let list = self.fill_vec(elem, &mut stmts, span);
         let reserve = ExprKind::Builtin(Builtin::HeapReserve, vec![count.clone(), list.clone()]);
         stmts.push(Stmt::Expr(Expr { ty: Type::Unit, span, kind: reserve }));
+        let value = if self.program.is_move(elem) {
+            Expr { ty: elem.clone(), span, kind: ExprKind::Builtin(Builtin::Clone, vec![value]) }
+        } else {
+            value
+        };
         let body = Block { stmts: vec![push(&list, value, span)], tail: None, ty: Type::Unit };
         let var = self.temp(Type::Int, LocalKind::Let, span);
         stmts.push(Stmt::For { var, start: int(0, span), end: count, inclusive: false, body, each: None });
         Self::finish_vec(stmts, list)
     }
 
-    /// `for x in list`. Structs are borrowed from the list; other elements
+    /// `for x in list`. Structs, lists and texts are borrowed from the list; other elements
     /// are copied.
     pub(super) fn for_each(&mut self, var: &ast::Ident, iter: &ast::Expr, body: &ast::Block) -> Stmt {
         let list = self.expr(iter, None);
@@ -173,7 +192,7 @@ impl Checker<'_> {
         let end = Expr { ty: Type::Int, span, kind: ExprKind::Builtin(Builtin::Len, vec![list.clone()]) };
         let index = self.temp(Type::Int, LocalKind::Let, span);
         let at = Expr { ty: Type::Int, span, kind: ExprKind::Local(index) };
-        let kind = if self.program.is_aggregate(&elem) { LocalKind::Ref { mutable: false } } else { LocalKind::Let };
+        let kind = if self.program.is_aggregate(&elem) || elem.is_heap() { LocalKind::Ref { mutable: false } } else { LocalKind::Let };
         self.scopes.push(HashMap::new());
         let item = self.declare(var, elem.clone(), kind);
         self.loops.push(false);
@@ -258,7 +277,7 @@ impl Checker<'_> {
         if builtins.contains(&name.name.as_str()) {
             let count = match name.name.as_str() {
                 "set" => 2,
-                "push" | "get" | "reserve" | "append" | "min" | "max" | "map" | "filter" => 1,
+                "push" | "get" | "reserve" | "append" | "min" | "max" | "map" | "filter" | "join" => 1,
                 _ => 0,
             };
             if args.len() != count {
@@ -285,6 +304,34 @@ impl Checker<'_> {
         }
         if matches!(name, "map" | "filter") {
             return self.each_through(receiver, name == "map", &args[0], span);
+        }
+        match (name, &receiver.ty) {
+            ("sort", Type::Vec(elem)) => {
+                let function = match **elem {
+                    Type::Int => "_list::sort_int",
+                    Type::Float => "_list::sort_float",
+                    Type::Text => "_list::sort_text",
+                    _ => {
+                        let m = format!("only lists of `int`, `float` or `text` can be sorted, not `{}`", self.name(&receiver.ty));
+                        return self.error("E0210", span, m);
+                    }
+                };
+                if !is_place(&receiver) {
+                    return self.error("E0260", receiver.span, "this sorts the list where it is, so put it into a variable first");
+                }
+                self.require_mutable(&receiver, "sort");
+                let f = Lib::find(function).expect("the library has it");
+                return Expr { ty: Type::Unit, span, kind: ExprKind::Builtin(Builtin::Lib(f), vec![receiver]) };
+            }
+            ("join", Type::Vec(elem)) => {
+                if **elem != Type::Text {
+                    let m = format!("only a `vec[text]` can be joined, not `{}`", self.name(&receiver.ty));
+                    return self.error("E0210", span, m);
+                }
+                let f = Lib::find("_list::join").expect("the library has it");
+                return self.library(f, Some(receiver), args, span);
+            }
+            _ => {}
         }
         let b = match name {
             "len" => Builtin::Len,
@@ -358,6 +405,7 @@ impl Checker<'_> {
                 Kind::Int => Type::Int,
                 Kind::Float => Type::Float,
                 Kind::Bool => Type::Bool,
+                Kind::Words | Kind::List => Type::Vec(Box::new(Type::Text)),
                 Kind::Str | Kind::Out => Type::Str,
             };
             // Without a hint a text literal stays a constant.

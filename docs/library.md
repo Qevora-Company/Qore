@@ -14,6 +14,9 @@ Made from `crates/qore_sema/src/library.rs` by `qore library`. A `str` parameter
 - `.lower() -> text`: With A to Z made small.
 - `.upper() -> text`: With a to z made capital.
 - `.replace(what: str, with: str) -> text`: With every `what` replaced.
+- `.split(separator: str) -> vec[text]`: The parts between separators, as a list.
+- `.lines() -> vec[text]`: Its lines, without their line breaks.
+- `.words() -> vec[text]`: The parts between spaces and line breaks. None of them is empty.
 - `.parts(separator: str) -> int`: How many parts there are between separators.
 - `.part(separator: str, index: int) -> text`: One part, counted from 0. Empty if there is none.
 - `.to_int(otherwise: int) -> int`: The number it holds, or `otherwise`.
@@ -128,6 +131,63 @@ Made from `crates/qore_sema/src/library.rs` by `qore library`. A `str` parameter
 - `http::send(method: str, url: str, headers: str, body: str) -> text`: Any request. Each line of `headers` is one, as in `Accept: text/html`.
 - `http::status() -> int`: The status of the last answer, such as 200, or 0 if there was none.
 - `http::error() -> text`: Why there was no answer. Empty if there was one.
+
+## `ai::`
+
+- `ai::ask(prompt: str) -> text`: Ask a language model one question. Empty if that failed: see `ai::error`. Without `ai::connect` it uses the variables `AI_URL`, `AI_MODEL` and `AI_KEY`, or else Ollama on this computer, which is free.
+- `ai::fill(prompt: str, fields: str) -> text`: Ask for JSON with fields such as `city: str, days: int, note?: str`. A wrong answer is sent back, up to three tries. Empty if that failed.
+- `ai::connect(server: str, model: str, key: str)`: Choose the AI for the whole program: any server with `/chat/completions`, such as `https://api.openai.com/v1`.
+- `ai::role(instructions: str)`: Tell the AI what it is and how to behave, in this task.
+- `ai::tool(name: str, about: str, fields: str)`: Let the AI ask the program to do something, with fields as in `ai::fill`.
+- `ai::say(message: str)`: Add a message of the person to the talk.
+- `ai::next() -> bool`: Wait for the AI. True when it wants a tool, false when it has answered or failed.
+- `ai::wants(tool: str) -> bool`: Whether it wants this tool now.
+- `ai::input() -> text`: What it gives to the tool, as JSON that has the fields. Treat it like input of a stranger.
+- `ai::give(result: str)`: Tell it what came out of the tool.
+- `ai::answer() -> text`: The answer, after `ai::next` was false. Empty if it failed.
+- `ai::error() -> text`: Why the last request failed. Empty if it did not.
+- `ai::steps(most: int)`: How many times the AI may speak for one message before it is stopped. It is 20 otherwise.
+- `ai::tokens() -> int`: How many tokens this task used so far, as the server counts them.
+- `ai::talk() -> text`: The talk as JSON, to keep it. Never let a client send it back.
+- `ai::resume(talk: str) -> bool`: Go on with a talk from `ai::talk`. An empty one starts anew. False if it is broken.
+- `ai::forget()`: Start a new talk with the same role and tools.
+- `ai::teach(example: str, label: str)`: Learn that a text such as `win money now` belongs to a label such as `spam`. Needs no internet and no key.
+- `ai::guess(text: str) -> text`: The label that fits best, from what `ai::teach` learned. Empty if it learned nothing.
+- `ai::sure() -> float`: How sure the last guess was against the other labels, from 0.0 to 1.0. Usually too sure for long texts.
+- `ai::save(path: str) -> bool`: Keep what it learned in a file. False if that failed.
+- `ai::load(path: str) -> bool`: Learn what a file from `ai::save` holds, and forget the rest. False if that failed.
+
+## `math::`
+
+- `math::sin(x: float) -> float`: The sine of an angle in radians.
+- `math::cos(x: float) -> float`: The cosine of an angle in radians.
+- `math::tan(x: float) -> float`: The tangent of an angle in radians.
+- `math::atan2(y: float, x: float) -> float`: The angle of the direction `x`, `y` in radians.
+- `math::exp(x: float) -> float`: `e` to the power of `x`.
+- `math::log(x: float) -> float`: The natural logarithm.
+- `math::pow(base: float, exponent: float) -> float`: `base` to the power of `exponent`.
+- `math::floor(x: float) -> float`: The whole number below.
+- `math::ceil(x: float) -> float`: The whole number above.
+- `math::round(x: float) -> float`: The nearest whole number.
+- `math::pi() -> float`: 3.14159...
+
+## `game::`
+
+- `game::open(title: str, width: int, height: int)`: Show a picture of this size to draw on, which fills the page. Games run in the browser: `qore build game.qore --wasm`.
+- `game::next() -> bool`: Show what was drawn and wait for the next frame, about 60 times a second.
+- `game::seconds() -> float`: How long the last frame took, at most 0.1. Multiply speeds with it.
+- `game::clear(color: str)`: Fill the picture with a color, such as `#0b0d12` or `navy`.
+- `game::rect(x: float, y: float, width: float, height: float, color: str)`: Draw a rectangle. `x`, `y` is its left top corner; `y` grows downward.
+- `game::circle(x: float, y: float, radius: float, color: str)`: Draw a filled circle around `x`, `y`.
+- `game::line(x1: float, y1: float, x2: float, y2: float, width: float, color: str)`: Draw a line.
+- `game::text(words: str, x: float, y: float, size: float, color: str)`: Write words, with `x`, `y` as their middle. An emoji is a picture too.
+- `game::key(name: str) -> bool`: Whether a key is down: `left`, `right`, `up`, `down`, `space`, `enter`, `escape`, `shift`, `a` to `z` or `0` to `9`.
+- `game::pressed(name: str) -> bool`: Whether a key went down since the last frame.
+- `game::mouse_x() -> float`: Where the mouse or finger is.
+- `game::mouse_y() -> float`: Where the mouse or finger is.
+- `game::mouse_down() -> bool`: Whether the mouse button or a finger is down.
+- `game::clicked() -> bool`: Whether it went down since the last frame.
+- `game::beep(pitch: float, seconds: float)`: Play a tone, such as 440.0. Browsers are silent until the first key or click.
 
 ## `env::`
 

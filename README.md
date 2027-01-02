@@ -63,9 +63,32 @@ fn main() {
 ```
 
 That is a whole server: pages, a JSON API and a realtime chat, in one executable of
-about 100 KB that needs nothing installed. `qore new` starts you with a choice of three
-projects: a program, a website or an API. [Guide](docs/web.md), [library](docs/library.md)
+about 100 KB that needs nothing installed. `qore new` starts you with a choice of four
+projects: a program, a website, an API or an AI agent. [Guide](docs/web.md), [library](docs/library.md)
 and [the race against C#, Rust and Blood](docs/benchmarks.md#web-servers-2026-12-31).
+
+## AI inside
+
+```qore
+fn main() {
+    ai::tool("price", "The price of a product in dollars", "product: str")
+    ai::say("What does tea cost?")
+    while ai::next() {
+        if ai::wants("price") { ai::give(if ai::input().json_get("product") == "tea" { "4" } else { "unknown" }) }
+    }
+    print(ai::answer())
+}
+```
+
+That is an agent: an AI that uses functions of your program, and only those. It works
+with a free model on your own computer, with Veyra, or with any server that has the
+common `/chat/completions` interface. `ai::teach` and `ai::guess` learn from examples
+with no model, key or internet at all. [Guide](docs/ai.md)
+
+## Games and WebAssembly
+
+`qore build examples/stars.qore --wasm` makes one page with a game in it that runs in any
+current browser. It needs Clang from LLVM. [Guide](docs/games.md)
 
 ## Build and run
 
@@ -82,6 +105,9 @@ Newer [release builds](docs/benchmarks.md#qore-rust-blood-and-c-2026-12-31) chan
 twelve small programs, Qore was faster than Blood on nine and tied on three, faster than
 C# on eleven and tied on one, and faster than Rust's default on seven, tied on four and
 8% slower on one. Its web server answered the most requests in all eight cases.
+A [newer race](docs/benchmarks.md#qore-and-rust-with-lists-inside-lists-2027-01-01) against
+Rust adds three programs with lists and text inside structs: of fifteen, Qore was faster
+on eight, tied on six and 12% slower on one.
 
 `qore run` and `qore build` compile in a fraction of a second. Add `--release` for the
 fastest program: it goes through the C compiler's optimizer, and drops a safety check
@@ -90,7 +116,7 @@ only where it cannot fail in practice.
 
 ```sh
 cargo build --locked --release
-./target/release/qore new hello-project          # asks: program, website or api
+./target/release/qore new hello-project          # asks: program, website, api or agent
 ./target/release/qore run hello-project
 ./target/release/qore new my-api --api && ./target/release/qore run my-api
 ./target/release/qore run examples/hello.qore
@@ -138,7 +164,7 @@ parameters, generic functions, structs and enums with native monomorphization, a
 The scoped heap preview supports typed growable vectors and mutable UTF-8
 text, automatic lexical cleanup and explicit cloning. Run
 `qore run examples/heap.qore` for a native demonstration. Owners may be borrowed, transferred across function calls and returned by
-value; they cannot yet be nested in aggregates. Run
+value, and structs, enums, arrays and other lists can hold them. Run
 `qore run examples/heap_transfer.qore` to exercise ownership transfer and
 early-exit cleanup.
 
@@ -273,6 +299,7 @@ compile-only/exact-task accuracy. See [benchmark documentation](docs/benchmarks.
 
 * [Qore Studio](docs/studio.md)
 * [Websites and APIs](docs/web.md) and the [library](docs/library.md)
+* [AI](docs/ai.md), and [games and WebAssembly](docs/games.md)
 * [Language specification](docs/spec/language.md), including current limits
 * [Grammar](docs/spec/grammar.ebnf)
 * [Compiler interfaces](docs/spec/compiler-interface.md)

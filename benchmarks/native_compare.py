@@ -20,6 +20,8 @@ import tempfile
 import time
 
 PROGRAMS = pathlib.Path(__file__).parent / "native"
+# Programs without a Blood and a C# version yet.
+RUST_ONLY = {"life", "people", "trees"}
 
 
 def timed(args):
@@ -79,10 +81,12 @@ def compare(compilers, repeat, work, blood=None, csharp=False):
         ):
             binaries[name] = work / f"{source.stem}-{name}"
             _, builds[name] = timed(["rustc", "-O", *flags, source.with_suffix(".rs"), "-o", binaries[name]])
-        for name, cpu in (("blood", None), ("blood_generic", "generic")) if blood else ():
+        for name, cpu in (("blood", None), ("blood_generic", "generic")) if blood and source.with_suffix(".blood").exists() else ():
             binaries[name] = work / f"{source.stem}-{name}"
             builds[name] = build_blood(blood, source, cpu, work, binaries[name])
-        commands = {name: [binary] for name, binary in binaries.items()} | {n: [b, source.stem] for n, b in csharp.items()}
+        commands = {name: [binary] for name, binary in binaries.items()} | {
+            n: [b, source.stem] for n, b in csharp.items() if source.stem not in RUST_ONLY
+        }
         samples = {name: [] for name in commands}
         outputs = set()
         # Interleave variants so machine noise affects all of them.

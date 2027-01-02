@@ -230,6 +230,7 @@ impl Backend for CraneliftBackend {
                 constant_ints: constant_ints(f),
                 headers: vec![None; f.params.len()],
                 lists,
+                nested_owners: ir.nested_owners,
             }
             .run()?;
             bodies.push(std::mem::replace(&mut context.func, clif::Function::new()));
@@ -285,6 +286,9 @@ struct Translator<'a, 'b> {
     lists: Vec<Option<u32>>,
     /// The list behind each parameter, if it is steady.
     headers: Vec<Option<List>>,
+    /// Whether copies of structs and elements move owners. They name no
+    /// region, so then owners cannot have one of their own.
+    nested_owners: bool,
 }
 
 /// A list and what is known about it, or must be read from its header.
@@ -412,7 +416,7 @@ impl Translator<'_, '_> {
         for p in 0..self.headers.len() {
             if self.lists.contains(&Some(p as u32)) {
                 let address = self.regs[p].expect("a parameter has a value");
-                let flags = self.region(OWNER_REGION, "heap owner");
+                let flags = self.owner();
                 let owner = self.builder.ins().load(types::I64, flags, address, 0);
                 let header = self.header();
                 let len = self.builder.ins().load(types::I64, header, owner, heap::LEN);
@@ -472,10 +476,17 @@ impl Translator<'_, '_> {
         self.region(HEADER_REGION, "heap header")
     }
 
+    fn owner(&mut self) -> MemFlagsData {
+        if self.nested_owners {
+            return MemFlagsData::trusted();
+        }
+        self.region(OWNER_REGION, "heap owner")
+    }
+
     /// Flags to load or store the value of register `r`.
     fn memory(&mut self, r: u32) -> MemFlagsData {
         match self.ir.regs[r as usize] {
-            RegType::Heap => self.region(OWNER_REGION, "heap owner"),
+            RegType::Heap => self.owner(),
             _ => MemFlagsData::trusted(),
         }
     }
@@ -671,6 +682,13 @@ impl Translator<'_, '_> {
                 let mut value_bits = self.get(value)?;
                 if self.ir.regs[value as usize] == RegType::F64 {
                     value_bits = self.builder.ins().bitcast(types::I64, MemFlagsData::new(), value_bits);
+                }
+                if count <= 8 {
+                    for word in 0..count {
+                        let at = self.address(dst, word);
+                        self.builder.ins().store(MemFlagsData::trusted(), value_bits, at, 0);
+                    }
+                    return Ok(());
                 }
                 let n = self.int(i64::from(count));
                 self.call(self.runtime.fill, &[dst, value_bits, n]);

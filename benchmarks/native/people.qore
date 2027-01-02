@@ -1,0 +1,28 @@
+struct Person { name: text, team: text, score: int }
+
+fn parse(line: &text) -> Person {
+    let parts = line.split(",")
+    Person { name: clone(parts[0]), team: clone(parts[1]), score: parts[2].to_int(0) }
+}
+
+fn main() {
+    var source: text = ""
+    var seed = 7
+    for i in 0..200000 {
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        source.append("person{seed / 1024},team{seed / 65536 % 100},{seed % 1000}\n")
+    }
+    var people: vec[Person] = []
+    for line in source.lines() { people.push(parse(line)) }
+    var names: vec[text] = []
+    var sum = 0
+    for p in people {
+        if p.team == "team42" || p.score > 500 {
+            names.push(clone(p.name))
+            sum += p.score
+        }
+    }
+    names.sort()
+    let all = names.join(" ")
+    print("{names.len()} {sum} {all.len()} {names[0]} {names[names.len() - 1]}")
+}
