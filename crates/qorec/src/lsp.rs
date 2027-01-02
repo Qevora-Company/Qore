@@ -1,6 +1,7 @@
 //! Bounded stdio Language Server Protocol preview for in-memory Qore files.
 //! Supports full-document synchronization, compiler diagnostics and syntax
-//! document symbols. It never writes files, launches commands or uses a URI
+//! document symbols, open-buffer symbol search and compiler quick fixes.
+//! It never writes files, launches commands or uses a URI
 //! as a filesystem path. Multi-file workspace checking is not implemented.
 use crate::Error;
 use qore_diag::Span;
@@ -16,6 +17,9 @@ const MAX_DOCUMENTS: usize = 32;
 const MAX_TOTAL: usize = 4 * 1024 * 1024;
 const MAX_DIAGNOSTICS: usize = 256;
 const MAX_SYMBOLS: usize = 2048;
+const MAX_WORKSPACE_RESULTS: usize = 256;
+const MAX_ACTIONS: usize = 32;
+const MAX_FIX_BYTES: usize = 16 * 1024;
 
 type Result<T> = std::result::Result<T, Error>;
 
@@ -154,6 +158,7 @@ struct Document {
     version: i64,
     diagnostics: Vec<Value>,
     symbols: Vec<Value>,
+    actions: Vec<Value>,
 }
 
 fn collect_symbols(items: &[Item], positions: &PositionIndex<'_>, uri: &str, container: Option<&str>, out: &mut Vec<Value>) {
@@ -193,6 +198,7 @@ impl Document {
             }
             Err(errors) => errors,
         };
+        let mut actions = Vec::new();
         let diagnostics = errors
             .into_iter()
             .take(MAX_DIAGNOSTICS)
@@ -201,11 +207,67 @@ impl Document {
                     Some(note) => format!("{}\n{}", d.message, note),
                     None => d.message,
                 };
-                json!({"range":positions.range(d.span),"severity":1,"code":d.code,"source":"qore","message":message})
+                let diagnostic = json!({"range":positions.range(d.span),"severity":1,"code":d.code,"source":"qore","message":message});
+                // Only compiler-certified repairs in this exact buffer may be proposed.
+                // Never accept edits supplied by the client, or speculative fixes.
+                if let Some(fix) = d.fix.filter(|fix| fix.certain && !fix.edits.is_empty()) {
+                    let valid = fix.edits.iter().all(|(span, _)| {
+                        span.file == 0
+                            && span.start <= span.end
+                            && span.end as usize <= text.len()
+                            && text.is_char_boundary(span.start as usize)
+                            && text.is_char_boundary(span.end as usize)
+                    });
+                    let bytes = fix.edits.iter().map(|(_, replacement)| replacement.len()).sum::<usize>();
+                    if valid && bytes <= MAX_FIX_BYTES && fix.edits.len() <= MAX_ACTIONS && actions.len() < MAX_ACTIONS {
+                        let edits: Vec<_> = fix
+                            .edits
+                            .iter()
+                            .map(|(span, replacement)| json!({"range":positions.range(*span),"newText":replacement}))
+                            .collect();
+                        actions.push(json!({
+                            "title":fix.message,"kind":"quickfix","isPreferred":true,"diagnostics":[diagnostic.clone()],
+                            "edit":{"documentChanges":[{"textDocument":{"uri":uri,"version":version},"edits":edits}]}
+                        }));
+                    }
+                }
+                diagnostic
             })
             .collect();
-        Self { text, version, diagnostics, symbols }
+        Self { text, version, diagnostics, symbols, actions }
     }
+}
+
+// Open documents only: deterministic iteration and a hard result limit.
+fn workspace_symbols(documents: &HashMap<String, Document>, query: &str) -> Vec<Value> {
+    let query = query.to_lowercase();
+    let mut entries: Vec<_> = documents.iter().collect();
+    entries.sort_unstable_by_key(|(uri, _)| *uri);
+    entries
+        .into_iter()
+        .flat_map(|(_, doc)| doc.symbols.iter())
+        .filter(|symbol| symbol["name"].as_str().is_some_and(|name| name.to_lowercase().contains(&query)))
+        .take(MAX_WORKSPACE_RESULTS)
+        .cloned()
+        .collect()
+}
+
+// Match current diagnostics, not stale client-provided edit data.
+fn code_actions(doc: &Document, context: &Value) -> Vec<Value> {
+    let Some(diagnostics) = context["diagnostics"].as_array() else { return Vec::new() };
+    if let Some(only) = context["only"].as_array() {
+        if !only.iter().any(|kind| kind.as_str() == Some("quickfix") || kind.as_str() == Some("")) {
+            return Vec::new();
+        }
+    }
+    doc.actions
+        .iter()
+        .filter(|action| {
+            let current = &action["diagnostics"][0];
+            diagnostics.iter().any(|d| d["code"] == current["code"] && d["range"] == current["range"] && d["message"] == current["message"])
+        })
+        .cloned()
+        .collect()
 }
 
 fn publish(output: &mut impl Write, uri: &str, version: Option<i64>, diagnostics: &[Value]) -> Result<()> {
@@ -254,7 +316,7 @@ pub fn serve(mut input: impl BufRead, mut output: impl Write) -> Result<()> {
                     initialized = true;
                     success(
                         id,
-                        json!({"capabilities":{"positionEncoding":"utf-16","textDocumentSync":{"openClose":true,"change":1},"documentSymbolProvider":true},"serverInfo":{"name":"Qore Language Server","version":crate::VERSION}}),
+                        json!({"capabilities":{"positionEncoding":"utf-16","textDocumentSync":{"openClose":true,"change":1},"documentSymbolProvider":true,"workspaceSymbolProvider":true,"codeActionProvider":{"codeActionKinds":["quickfix"]}},"serverInfo":{"name":"Qore Language Server","version":crate::VERSION}}),
                     )
                 }
                 _ if !initialized => failure(id, -32002, "server not initialized"),
@@ -267,6 +329,17 @@ pub fn serve(mut input: impl BufRead, mut output: impl Write) -> Result<()> {
                     let uri = params["textDocument"]["uri"].as_str();
                     match uri.and_then(|uri| documents.get(uri)) {
                         Some(doc) => success(id, json!(doc.symbols)),
+                        None => failure(id, -32602, "document not open"),
+                    }
+                }
+                "workspace/symbol" => match params["query"].as_str().filter(|q| q.len() <= 4096) {
+                    Some(query) => success(id, json!(workspace_symbols(&documents, query))),
+                    None => failure(id, -32602, "invalid symbol query"),
+                },
+                "textDocument/codeAction" => {
+                    let uri = params["textDocument"]["uri"].as_str();
+                    match uri.and_then(|uri| documents.get(uri)) {
+                        Some(doc) => success(id, json!(code_actions(doc, &params["context"]))),
                         None => failure(id, -32602, "document not open"),
                     }
                 }
@@ -387,6 +460,37 @@ mod tests {
         assert_eq!(replies[4]["params"]["diagnostics"], json!([]));
         assert_eq!(replies[5]["result"], Value::Null);
     }
+    #[test]
+    fn compiler_quick_fixes_are_versioned_and_ignore_stale_diagnostics() {
+        let uri = "file:///fix.qore";
+        let doc = Document::new(uri, "fn main() { print(\"😀}\") }".into(), 7);
+        let context = json!({"diagnostics":doc.diagnostics});
+        let actions = code_actions(&doc, &context);
+        assert_eq!(actions.len(), 1);
+        let change = &actions[0]["edit"]["documentChanges"][0];
+        assert_eq!(change["textDocument"], json!({"uri":uri,"version":7}));
+        assert_eq!(change["edits"][0]["newText"], "}}");
+        assert_eq!(change["edits"][0]["range"]["start"]["character"], 21);
+        let stale = json!({"diagnostics":[{"code":"E0006","range":{},"message":"old"}]});
+        assert!(code_actions(&doc, &stale).is_empty());
+        let unrelated = json!({"diagnostics":doc.diagnostics,"only":["refactor"]});
+        assert!(code_actions(&doc, &unrelated).is_empty());
+    }
+
+    #[test]
+    fn workspace_search_only_uses_current_open_buffers() {
+        let mut documents = HashMap::new();
+        for uri in ["file:///b.qore", "file:///a.qore"] {
+            documents.insert(uri.into(), Document::new(uri, "fn main() { print(1) }".into(), 1));
+        }
+        let results = workspace_symbols(&documents, "MAIN");
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0]["location"]["uri"], "file:///a.qore");
+        documents.remove("file:///a.qore");
+        assert_eq!(workspace_symbols(&documents, "main").len(), 1);
+        assert!(workspace_symbols(&documents, "unknown").is_empty());
+    }
+
     #[test]
     fn rejects_duplicate_and_unbounded_headers() {
         assert!(read_frame(&mut std::io::Cursor::new(b"Content-Length: 2\r\nContent-Length: 2\r\n\r\n{}")).is_err());

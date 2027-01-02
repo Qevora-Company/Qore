@@ -40,6 +40,7 @@ def main():
             "contentChanges": [{"text": 'fn main() { print("😀") }'}],
         }),
         request("textDocument/documentSymbol", id=2, params={"textDocument": {"uri": uri}}),
+        request("workspace/symbol", id=4, params={"query": "MAIN"}),
         request("shutdown", id=3),
         request("exit"),
     ]
@@ -49,12 +50,13 @@ def main():
         capture_output=True, timeout=60, check=True,
     )
     replies = list(frames(result.stdout))
-    assert len(replies) == 5, replies
+    assert len(replies) == 6, replies
     assert replies[0]["result"]["capabilities"]["documentSymbolProvider"]
     assert replies[1]["params"]["diagnostics"]
     assert replies[2]["params"]["diagnostics"] == []
     assert replies[3]["result"][0]["name"] == "main"
-    assert replies[4]["result"] is None
+    assert replies[4]["result"][0]["name"] == "main"
+    assert replies[5]["result"] is None
     print("Qore LSP packaged CLI smoke passed")
 
 
