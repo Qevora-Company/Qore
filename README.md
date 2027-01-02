@@ -308,7 +308,7 @@ cargo deny check
 
 ## License
 
-MIT. Dependencies keep their own licenses; see `deny.toml`.
+MIT. Copyright © 2026–2027 Qevora (QevoraAI / Qevora-Company), for its original contributions. See [COPYRIGHT.md](COPYRIGHT.md) and [LICENSE](LICENSE). Dependencies keep their own licenses; see `deny.toml`.
 
 ### Native Qwen3 checkpoint inference
 
