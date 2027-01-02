@@ -62,3 +62,16 @@ signature. Use only trusted libraries.
 Remote signed package registry and version resolution; richer lints; full
 incremental semantic checking; stable C ABI; a native debugger; service
 substitution and structured tasks; property-based testing and shrinking.
+
+## Seeded property testing
+
+    qore sample main.qore --symbol invariant --cases 256 --seed 42
+
+A property returns bool and accepts only by-value int/bool inputs. The compiler
+evaluates lowered IR with boundary values and reproducible pseudo-random
+inputs. Counterexamples are greedily reduced towards zero while preserving
+the failure reason, within a fixed attempt/step budget. Unsupported effects and
+resource limits return unknown (exit 2); an actual failure exits 1. Passing
+means only that the sampled inputs passed, never a formal proof. Use qore prove
+for the existing exhaustive or symbolic subsets. Sampling does not run the
+native program or contact a model.

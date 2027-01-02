@@ -31,6 +31,7 @@ const USAGE: &str = "usage:
   qore lsp
   qore optimize-report <file.qore>
   qore verify <file.qore>
+  qore sample <file.qore | project-directory> --symbol <bool-property> [--cases <n>] [--seed <u64>]
   qore prove <file.qore> --symbol <bool-property> [--min <int> --max <int> | --all-bits | --symbolic [--assume <predicate>]]
   options: --message-format human|json, --help, --version";
 
@@ -142,7 +143,11 @@ fn test(input: &Path, options: &testing::Options, format: MessageFormat) -> Resu
     Ok(if failed == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }
 
-fn developer_command(command: &str, mut args: impl Iterator<Item = std::ffi::OsString>, format: &mut MessageFormat) -> Result<ExitCode, Error> {
+fn developer_command(
+    command: &str,
+    mut args: impl Iterator<Item = std::ffi::OsString>,
+    format: &mut MessageFormat,
+) -> Result<ExitCode, Error> {
     let mut input = None;
     let mut strict = false;
     while let Some(arg) = args.next() {
@@ -262,12 +267,13 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
             return Ok(ExitCode::SUCCESS);
         }
         "new" | "lock" | "build" | "run" | "test" | "fix" | "check" | "inspect" | "impact" | "search" | "context" | "profile"
-        | "session" | "verify" | "prove" | "optimize-report" => {}
+        | "session" | "verify" | "prove" | "sample" | "optimize-report" => {}
         _ => return Err(usage()),
     }
     let (mut input, mut output, mut symbol, mut query) = (None, None, None, None);
     let (mut budget, mut limit, mut iterations) = (None, None, None);
     let (mut min, mut max) = (None, None);
+    let (mut cases, mut seed) = (None, None);
     let mut all_bits = false;
     let mut symbolic = false;
     let mut assumption = None;
@@ -291,6 +297,8 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
             Some("--budget-bytes") if budget.is_none() => budget = Some(number(&mut args)?),
             Some("--limit") if limit.is_none() => limit = Some(number(&mut args)?),
             Some("--iterations") if iterations.is_none() => iterations = Some(number(&mut args)?),
+            Some("--cases") if cases.is_none() => cases = Some(number(&mut args)?),
+            Some("--seed") if seed.is_none() => seed = Some(string(&mut args)?.parse::<u64>().map_err(|_| usage())?),
             Some("--min") if min.is_none() => min = Some(string(&mut args)?.parse::<i64>().map_err(|_| usage())?),
             Some("--max") if max.is_none() => max = Some(string(&mut args)?.parse::<i64>().map_err(|_| usage())?),
             Some("--source") if !source => source = true,
@@ -320,8 +328,9 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
         }
     }
     let input = input.ok_or_else(usage)?;
-    if (matches!(command.as_str(), "impact" | "context" | "prove") != symbol.is_some())
+    if (matches!(command.as_str(), "impact" | "context" | "prove" | "sample") != symbol.is_some())
         || ((command == "search") != query.is_some())
+        || ((cases.is_some() || seed.is_some()) && command != "sample")
         || (output.is_some() && command != "build")
         || (budget.is_some() && command != "context")
         || (source && !matches!(command.as_str(), "context" | "session"))
@@ -378,6 +387,17 @@ fn execute(format: &mut MessageFormat) -> Result<ExitCode, Error> {
         "lock" => qorec::package::lock(&input)?,
         "optimize-report" => println!("{}", qorec::optimization_report(&input)?),
         "session" => qorec::omega::serve(input, source, std::io::stdin().lock(), std::io::stdout().lock())?,
+        "sample" => {
+            let symbol = symbol.ok_or_else(usage)?;
+            let report =
+                proof::sample(&input, &symbol, cases.unwrap_or(proof::DEFAULT_SAMPLE_CASES), seed.unwrap_or(proof::DEFAULT_SAMPLE_SEED))?;
+            println!("{report}");
+            return Ok(match report["status"].as_str() {
+                Some("passed") => ExitCode::SUCCESS,
+                Some("failed") => ExitCode::FAILURE,
+                _ => ExitCode::from(2),
+            });
+        }
         "prove" => {
             let symbol = symbol.ok_or_else(usage)?;
             let report = if all_bits {

@@ -86,3 +86,24 @@ fn local_registry_publish_install_lock_and_reject_overwrite() {
     std::fs::write(dir.join("app/vendor/numbers/lib.qore"), "pub fn answer() -> int { 99 }\n").unwrap();
     assert!(!run(dir, &["check", "app"]).status.success());
 }
+
+#[test]
+fn seeded_property_sampling_is_reproducible_and_not_a_proof() {
+    let temp = qorec::TempDir::new().unwrap();
+    let dir = temp.path();
+    std::fs::write(dir.join("main.qore"), "fn identity(n: int) -> bool { (n ^ n) == 0 }\nfn limit(n: int) -> bool { n < 100 }\nfn main() {}\n").unwrap();
+    let opts = ["sample", "main.qore", "--symbol", "identity", "--cases", "64", "--seed", "42"];
+    let first = good(dir, &opts);
+    assert_eq!(first, good(dir, &opts));
+    let report: serde_json::Value = serde_json::from_str(&first).unwrap();
+    assert_eq!(report["status"], "passed");
+    assert_eq!(report["proof"], false);
+    assert_eq!(report["checked_cases"], 64);
+    let bad = run(dir, &["sample", "main.qore", "--symbol", "limit", "--cases", "64", "--seed", "42"]);
+    assert!(!bad.status.success());
+    let report: serde_json::Value = serde_json::from_slice(&bad.stdout).unwrap();
+    assert_eq!(report["status"], "failed");
+    assert!(report["shrink_attempts"].as_u64().unwrap() > 0);
+    let witness = report["counterexample"][0]["value"].as_i64().unwrap();
+    assert!((100..i64::MAX).contains(&witness));
+}

@@ -79,7 +79,8 @@ Blood demonstrates the value of reused type-checking results, replaceable servic
 dependencies, generated property cases, bounded state exploration, structured
 concurrency and integrated libraries. Qore's existing Omega session reuses exact
 snapshots and file-level parses; the next milestone is persistent, dependency-aware
-semantic invalidation and comparable agent feedback-loop measurements. Qore's
+semantic invalidation and comparable agent feedback-loop measurements. Qore now also offers seeded scalar property sampling with bounded witness
+shrinking. Qore's
 formal scalar proofs are not a general state-space model checker. Native AI,
 aggregate ownership and WebAssembly work in a separate development PR; integrate
 only after safety tests and compatibility review. Traits, a native C ABI,

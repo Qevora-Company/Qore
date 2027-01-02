@@ -40,8 +40,8 @@ pub fn format_source(name: &str, text: &str) -> Result<String, Error> {
     if text.len() > MAX_FILE {
         return Err(error("formatter source exceeds 512 KiB"));
     }
-    let tokens = syntax(name, text)?;
-    let tokens = &tokens[..tokens.len() - 1]; // EOF
+    let original = syntax(name, text)?;
+    let tokens = &original[..original.len() - 1]; // EOF
     let mut out = String::with_capacity(text.len());
     let (mut first, mut start, mut depth) = (0, 0, 0usize);
     for line in text.split_inclusive('\n') {
@@ -79,9 +79,8 @@ pub fn format_source(name: &str, text: &str) -> Result<String, Error> {
                     if a < at || b > until || !text[a..b].chars().all(horizontal) {
                         continue;
                     }
-                    let spaced = |t: &Token| ["=", "+=", "-=", "*=", "/=", "%=", "=>", "->", "==", "!=", "&&", "||"]
-                        .iter()
-                        .any(|p| punct(t, p));
+                    let spaced =
+                        |t: &Token| ["=", "+=", "-=", "*=", "/=", "%=", "=>", "->", "==", "!=", "&&", "||"].iter().any(|p| punct(t, p));
                     if spaced(left) || spaced(right) || punct(left, ",") || punct(left, ":") || punct(right, "{") {
                         // No changes to comments, token spelling or line boundaries.
                         out.push_str(&text[at..a]);
@@ -109,13 +108,12 @@ pub fn format_source(name: &str, text: &str) -> Result<String, Error> {
         return Err(error("formatted source exceeds 512 KiB"));
     }
     let formatted = syntax(name, &out)?;
-    let original = qore_syntax::lex(0, text).map_err(|_| error("source no longer lexes"))?;
     fn raw<'a>(s: &'a str, t: &Token) -> &'a str {
         s.get(t.span.start as usize..t.span.end as usize).unwrap_or("")
     }
-    if original.len() != formatted.len() || original.iter().zip(&formatted).any(|(a, b)| {
-        a.newline_before != b.newline_before || raw(text, a) != raw(&out, b)
-    }) {
+    if original.len() != formatted.len()
+        || original.iter().zip(&formatted).any(|(a, b)| a.newline_before != b.newline_before || raw(text, a) != raw(&out, b))
+    {
         return Err(error("formatter refused a change that would alter the token stream"));
     }
     Ok(out)
@@ -133,7 +131,10 @@ fn read_file(path: &Path) -> Result<(String, fs::Permissions), Error> {
         return Err(error(format!("not a plain bounded source file: {}", path.display())));
     }
     let mut text = String::new();
-    fs::File::open(path).map_err(|e| error(e.to_string()))?.take(MAX_FILE as u64 + 1).read_to_string(&mut text)
+    fs::File::open(path)
+        .map_err(|e| error(e.to_string()))?
+        .take(MAX_FILE as u64 + 1)
+        .read_to_string(&mut text)
         .map_err(|e| error(e.to_string()))?;
     if text.len() > MAX_FILE {
         return Err(error("source exceeds 512 KiB"));
@@ -374,7 +375,8 @@ fn symbols(items: &[Item], prefix: &str, root: &Path, map: &SourceMap, out: &mut
         let visibility = if item.public { "pub " } else { "" };
         let (kind, declaration) = match &item.kind {
             ItemKind::Function(f) => {
-                let params = f.params.iter().map(|p| format!("{}: {}", p.name.name, type_source(map, &p.ty))).collect::<Vec<_>>().join(", ");
+                let params =
+                    f.params.iter().map(|p| format!("{}: {}", p.name.name, type_source(map, &p.ty))).collect::<Vec<_>>().join(", ");
                 let ret = f.ret.as_ref().map_or(String::new(), |ty| format!(" -> {}", type_source(map, ty)));
                 ("function", format!("fn {name}{}({params}){ret}", generic_names(&f.type_params)))
             }
@@ -383,13 +385,17 @@ fn symbols(items: &[Item], prefix: &str, root: &Path, map: &SourceMap, out: &mut
                 ("struct", format!("struct {name}{} {{ {fields} }}", generic_names(type_params)))
             }
             ItemKind::Enum { type_params, variants } => {
-                let variants = variants.iter().map(|v| {
-                    if v.fields.is_empty() {
-                        v.name.name.clone()
-                    } else {
-                        format!("{}({})", v.name.name, v.fields.iter().map(|t| type_source(map, t)).collect::<Vec<_>>().join(", "))
-                    }
-                }).collect::<Vec<_>>().join(", ");
+                let variants = variants
+                    .iter()
+                    .map(|v| {
+                        if v.fields.is_empty() {
+                            v.name.name.clone()
+                        } else {
+                            format!("{}({})", v.name.name, v.fields.iter().map(|t| type_source(map, t)).collect::<Vec<_>>().join(", "))
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
                 ("enum", format!("enum {name}{} {{ {variants} }}", generic_names(type_params)))
             }
             ItemKind::Const { ty, .. } => ("constant", format!("const {name}: {}", type_source(map, ty))),
@@ -406,7 +412,15 @@ fn symbols(items: &[Item], prefix: &str, root: &Path, map: &SourceMap, out: &mut
             let path = Path::new(&f.name);
             path.strip_prefix(root).unwrap_or(path).display().to_string()
         });
-        out.push(Symbol { name, kind, public: item.public, signature: format!("{visibility}{declaration}"), doc: doc_comment(map, span), line, file });
+        out.push(Symbol {
+            name,
+            kind,
+            public: item.public,
+            signature: format!("{visibility}{declaration}"),
+            doc: doc_comment(map, span),
+            line,
+            file,
+        });
     }
 }
 

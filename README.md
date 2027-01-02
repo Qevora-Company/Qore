@@ -105,6 +105,7 @@ The [developer tools](docs/developer-tools.md) provide preview source formatting
 qore fmt my_project --check
 qore lint my_project --deny-warnings
 qore doc my_project > reference.md
+qore sample examples/properties.qore --symbol parity --cases 256 --seed 42
 qore publish my_library registry
 qore add my_project registry/my_library/1.2.3
 ```

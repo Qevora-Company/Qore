@@ -420,3 +420,132 @@ pub fn prove_contract(root: &Path, symbol: &str, assumption: &str) -> Result<Val
     let (program, map) = check(root)?;
     symbolic::prove(&program, &map, symbol, Some(assumption))
 }
+
+/// Reproducible generated property cases. Unlike prove(), a passing sample
+/// never establishes correctness over the entire input domain.
+pub const DEFAULT_SAMPLE_CASES: usize = 256;
+pub const DEFAULT_SAMPLE_SEED: u64 = 0x716f_7265;
+
+fn sample_random(seed: &mut u64) -> u64 {
+    *seed = seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    let mut value = *seed;
+    value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    value ^ (value >> 31)
+}
+
+fn sampled_case(program: &Program, ir: &Module, id: usize, args: &[i64], fuel: &mut Fuel) -> Eval<()> {
+    fuel.case = 0;
+    match execute(program, ir, id, args, fuel, 0) {
+        Ok(Some(1)) => Ok(()),
+        Ok(Some(0)) => Err(counterexample("property returned false")),
+        Ok(_) => Err(unknown("property did not return a valid boolean")),
+        Err(e) => Err(e),
+    }
+}
+
+/// Reduce a failing input towards zero, preserving the original failure
+/// reason. It is a bounded greedy shrinker, not a globally minimal witness.
+fn shrink_sample(program: &Program, ir: &Module, id: usize, witness: &mut [i64], reason: &str, fuel: &mut Fuel) -> usize {
+    let mut attempts = 0;
+    let mut progress = true;
+    while progress && attempts < 256 {
+        progress = false;
+        for index in 0..witness.len() {
+            let old = witness[index];
+            for candidate in [0, old.signum(), old / 2] {
+                if candidate.unsigned_abs() >= old.unsigned_abs() || attempts >= 256 {
+                    continue;
+                }
+                witness[index] = candidate;
+                attempts += 1;
+                if matches!(sampled_case(program, ir, id, witness, fuel), Err(Failure::Counterexample(ref r)) if r == reason) {
+                    progress = true;
+                    break;
+                }
+                witness[index] = old;
+            }
+            if fuel.total >= MAX_TOTAL_STEPS {
+                return attempts;
+            }
+        }
+    }
+    attempts
+}
+
+fn sample_program(program: &Program, map: &SourceMap, symbol: &str, cases: usize, seed: u64) -> Result<Value, Error> {
+    let (id, f) = program
+        .functions
+        .iter()
+        .enumerate()
+        .find(|(_, f)| f.name == symbol)
+        .ok_or_else(|| Error::Other(format!("unknown property '{symbol}'")))?;
+    if f.ret != Type::Bool || f.locals[..f.params].iter().any(|l| !scalar(&l.ty) || matches!(l.kind, LocalKind::Ref { .. })) {
+        return Err(Error::Other("property must return bool and take only by-value int/bool parameters".into()));
+    }
+    if cases == 0 || cases > MAX_CASES || f.params > 64 {
+        return Err(Error::Other(format!("sampling requires 1..={MAX_CASES} cases and at most 64 parameters")));
+    }
+    let parameters = &f.locals[..f.params];
+    let edges = [0, 1, -1, 2, -2, i64::MIN, i64::MAX, 63, 64, -64];
+    let mut rng = seed;
+    let ir = qore_ir::lower(program, map);
+    let mut fuel = Fuel { case: 0, total: 0 };
+    let mut report = json!({"schema":1,"method":"seeded_ir_sampling","symbol":symbol,"seed":seed,
+        "status":"passed","proof":false,"requested_cases":cases,"checked_cases":0,"execution_steps":0,
+        "shrink_attempts":0,"original_counterexample":null,"counterexample":null,"reason":null});
+    let witness = |args: &[i64]| -> Vec<Value> {
+        parameters
+            .iter()
+            .zip(args)
+            .map(|(p, n)| json!({"name":p.name,"value":if p.ty == Type::Bool {json!(*n != 0)} else {json!(n)}}))
+            .collect()
+    };
+    for case in 0..cases {
+        let mut args: Vec<i64> = parameters
+            .iter()
+            .enumerate()
+            .map(|(index, p)| {
+                if p.ty == Type::Bool {
+                    if case < 2 { case as i64 } else { (sample_random(&mut rng) & 1) as i64 }
+                } else if case < edges.len() {
+                    edges[(case + index) % edges.len()]
+                } else {
+                    sample_random(&mut rng) as i64
+                }
+            })
+            .collect();
+        let result = sampled_case(program, &ir, id, &args, &mut fuel);
+        report["checked_cases"] = json!(case + 1);
+        if let Err(failure) = result {
+            match failure {
+                Failure::Counterexample(reason) => {
+                    report["status"] = json!("failed");
+                    report["original_counterexample"] = json!(witness(&args));
+                    report["shrink_attempts"] = json!(shrink_sample(program, &ir, id, &mut args, &reason, &mut fuel));
+                    report["counterexample"] = json!(witness(&args));
+                    report["reason"] = json!(reason);
+                }
+                Failure::Unknown(reason) => {
+                    report["status"] = json!("unknown");
+                    report["reason"] = json!(reason);
+                }
+            }
+            break;
+        }
+    }
+    report["execution_steps"] = json!(fuel.total);
+    Ok(report)
+}
+
+pub fn sample(root: &Path, symbol: &str, cases: usize, seed: u64) -> Result<Value, Error> {
+    let run = |path: &Path| {
+        let (program, map) = check(path)?;
+        sample_program(&program, &map, symbol, cases, seed)
+    };
+    if root.is_dir() {
+        crate::package::with_entry(root, run)
+    } else {
+        run(root)
+    }
+}
