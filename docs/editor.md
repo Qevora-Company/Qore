@@ -39,8 +39,7 @@ vim.api.nvim_create_autocmd("FileType", {
 })
 ```
 
-The editor configuration is an example, not a bundled or marketplace-published
-extension. The protocol implementation is tested with framed JSON-RPC messages.
+The repository also includes a [local VS Code syntax extension](../editors/vscode) with a standalone TextMate grammar for `.qore` files. It is not marketplace-published and does not start the language server yet. The Neovim configuration above is an example. The protocol implementation is tested with framed JSON-RPC messages.
 
 The server constructs a single bounded UTF-16 byte-position index per
 source snapshot. Symbol/diagnostic ranges no longer require whole-document

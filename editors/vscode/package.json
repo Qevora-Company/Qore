@@ -1,0 +1,39 @@
+{
+  "name": "qevora-qore",
+  "displayName": "Qevora Qore",
+  "description": "Syntax highlighting and language configuration for the Qevora Qore programming language.",
+  "version": "0.1.0",
+  "publisher": "qevora",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Qevora-Company/Qore.git"
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "qevora-qore",
+        "aliases": [
+          "Qevora Qore"
+        ],
+        "extensions": [
+          ".qore"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "qevora-qore",
+        "scopeName": "source.qevora-qore",
+        "path": "./syntaxes/qore.tmLanguage.json"
+      }
+    ]
+  }
+}
