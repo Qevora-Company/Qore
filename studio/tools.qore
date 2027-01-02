@@ -166,3 +166,23 @@ pub fn request(method: text, url: text, headers: text, body: text) -> text {
 pub fn note(title: str, words: str) -> text {
     file::read("{assets()}/note.html").replace("[title]", title.html()).replace("[words]", words.html())
 }
+
+// Compiler-only developer commands, with fixed argument vectors (no shell).
+pub fn developer(root: &text, action: text, name: text) -> text {
+    if root.is_empty() || (action != "fmt" && action != "lint" && action != "doc") {
+        return json { status: 1, output: "Select a project and a supported developer command." }
+    }
+    var target = text_new(".")
+    if action == "fmt" || !file::exists("{root}/qore.json") {
+        if !name.ends_with(".qore") || name.contains("\n") || name.contains("\r") {
+            return json { status: 1, output: "Open a .qore source file first." }
+        }
+        let full = files::inside(root, clone(name))
+        if full.is_empty() || !file::exists(full) || file::is_folder(full) {
+            return json { status: 1, output: "The source file is not in this project." }
+        }
+        target = "./{name}"
+    }
+    let out = process::run(root, qore(), "{action}\n{target}", "")
+    json { status: process::result(), output: out }
+}

@@ -100,6 +100,15 @@ cargo build --locked --release
 
 `qore build | run | check | test | fix <file.qore>`; `qorec --help` lists the emit options.
 Project directories now support [offline locked packages and a bundled standard library](docs/packages.md).
+The [developer tools](docs/developer-tools.md) provide preview source formatting, linting, generated source reference and a local exact-version package registry:
+```sh
+qore fmt my_project --check
+qore lint my_project --deny-warnings
+qore doc my_project > reference.md
+qore sample examples/properties.qore --symbol parity --cases 256 --seed 42
+qore publish my_library registry
+qore add my_project registry/my_library/1.2.3
+```
 For optional real-model CUDA integration via PyTorch/PEFT see [GPU backend](docs/gpu-backend.md).
 The native compiler needs no network or AI service. Native build and object output are
 staged before publication, and loaded source files cannot be used as output
@@ -143,6 +152,8 @@ value; they cannot yet be nested in aggregates. Run
 early-exit cleanup.
 
 ## AI-assisted development (Synapse foundation)
+
+For coding agents, [the Qore skill](skills/qore/SKILL.md) documents the actual language and verified development workflow.
 
 Qore can expose resolved function signatures and call dependencies directly
 from the compiler, without sending function bodies to an AI model:

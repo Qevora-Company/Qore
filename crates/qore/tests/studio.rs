@@ -112,6 +112,13 @@ fn studio_opens_checks_repairs_and_runs_a_project() {
     let tried = studio.ask("request", &format!(r#"{{"method":"GET","url":"http://{here}/logo.svg","headers":"","body":""}}"#));
     assert!(tried.contains("\"job\":"), "{tried}");
 
+    assert!(studio.ask("developer", r#"{"action":"doc","file":"main.qore"}"#).contains("Qore source reference"));
+    assert!(studio.ask("developer", r#"{"action":"lint","file":"main.qore"}"#).contains(r#""status":0"#));
+    assert!(studio.ask("save", r#"{"path":"main.qore","content":"fn main(){\nprint(\"hello\")\n}\n"}"#).contains(r#""ok":true"#));
+    assert!(studio.ask("developer", r#"{"action":"fmt","file":"main.qore"}"#).contains(r#""status":0"#));
+    assert!(std::fs::read_to_string(temp.path().join("first/main.qore")).unwrap().contains("fn main() {\n    print"));
+    assert!(studio.ask("developer", r#"{"action":"fmt","file":"../outside.qore"}"#).contains(r#""status":1"#));
+
     let broken = r#"{"path":"main.qore","content":"fn main() {\n    let total = 40\n    print(totl + 2)\n}\n"}"#;
     assert!(studio.ask("save", broken).contains(r#""ok":true"#));
     let errors = studio.ask("check", r#"{"file":"main.qore"}"#);

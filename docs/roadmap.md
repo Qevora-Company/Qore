@@ -66,3 +66,24 @@ trait bounds, traits, concurrency, a full dependency graph,
 a remote package registry/version solver, whole-language/compiler formal verification or production-scale native GPU training/inference. Offline exact-version vendored package management and a bundled stdlib preview exist; the optional PyTorch/PEFT CUDA integration is separate from native Qore. The small Genesis model supports full FP32 CUDA inference but not GPU training. Dense Qwen3 support is CPU-only, token-ID based and limited to 1B parameters.
 Disjoint call-scoped projection borrows and nonvacuous symbolic preconditions extend the checked subsets. The finite-domain and full-width bitwise property provers cover only their documented subsets. See the language and interface
 specifications for what is supported today.
+
+## Professional developer tooling and Blood comparison
+
+The native toolchain now includes preview commands for safe source formatting,
+compiler-resolved unused bindings, source-reference documentation and immutable
+local package publication and installation. See [developer tools](developer-tools.md).
+The local registry uses the existing exact-version digest lock; it is not a public
+registry, remote version solver or package-signature system.
+
+Blood demonstrates the value of reused type-checking results, replaceable service
+dependencies, generated property cases, bounded state exploration, structured
+concurrency and integrated libraries. Qore's existing Omega session reuses exact
+snapshots and file-level parses; the next milestone is persistent, dependency-aware
+semantic invalidation and comparable agent feedback-loop measurements. Qore now also offers seeded scalar property sampling with bounded witness
+shrinking. Qore's
+formal scalar proofs are not a general state-space model checker. Native AI,
+aggregate ownership and WebAssembly work in a separate development PR; integrate
+only after safety tests and compatibility review. Traits, a native C ABI,
+async/structured task scopes, remote registry authentication and resolution,
+native debugger and broader stdlib remain separate implementation milestones.
+No universal speed or production-safety claim follows from microbenchmarks.
