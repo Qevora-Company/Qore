@@ -91,7 +91,11 @@ fn local_registry_publish_install_lock_and_reject_overwrite() {
 fn seeded_property_sampling_is_reproducible_and_not_a_proof() {
     let temp = qorec::TempDir::new().unwrap();
     let dir = temp.path();
-    std::fs::write(dir.join("main.qore"), "fn identity(n: int) -> bool { (n ^ n) == 0 }\nfn limit(n: int) -> bool { n < 100 }\nfn main() {}\n").unwrap();
+    std::fs::write(
+        dir.join("main.qore"),
+        "fn identity(n: int) -> bool { (n ^ n) == 0 }\nfn limit(n: int) -> bool { n < 100 }\nfn main() {}\n",
+    )
+    .unwrap();
     let opts = ["sample", "main.qore", "--symbol", "identity", "--cases", "64", "--seed", "42"];
     let first = good(dir, &opts);
     assert_eq!(first, good(dir, &opts));

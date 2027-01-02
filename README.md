@@ -153,6 +153,8 @@ early-exit cleanup.
 
 ## AI-assisted development (Synapse foundation)
 
+For coding agents, [the Qore skill](skills/qore/SKILL.md) documents the actual language and verified development workflow.
+
 Qore can expose resolved function signatures and call dependencies directly
 from the compiler, without sending function bodies to an AI model:
 

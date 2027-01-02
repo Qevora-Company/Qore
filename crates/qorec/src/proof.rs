@@ -507,7 +507,11 @@ fn sample_program(program: &Program, map: &SourceMap, symbol: &str, cases: usize
             .enumerate()
             .map(|(index, p)| {
                 if p.ty == Type::Bool {
-                    if case < 2 { case as i64 } else { (sample_random(&mut rng) & 1) as i64 }
+                    if case < 2 {
+                        case as i64
+                    } else {
+                        (sample_random(&mut rng) & 1) as i64
+                    }
                 } else if case < edges.len() {
                     edges[(case + index) % edges.len()]
                 } else {
