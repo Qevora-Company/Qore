@@ -93,6 +93,7 @@ Made from `crates/qore_sema/src/library.rs` by `qore library`. A `str` parameter
 ## `file::`
 
 - `file::read(path: str) -> text`: The whole file. Panics if it cannot be read.
+- `file::read_text(path: str, limit: int) -> text`: Read bounded UTF-8 text, or one NUL byte for binary, unreadable or oversized files. Limit is 0 to 16777216 bytes.
 - `file::exists(path: str) -> bool`: Whether there is a file or folder.
 - `file::write(path: str, content: str) -> bool`: Replace a file. False if that failed.
 - `file::append(path: str, content: str) -> bool`: Add to the end of a file. False if that failed.

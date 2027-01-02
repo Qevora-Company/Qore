@@ -13,6 +13,7 @@ pub mod fix;
 pub mod lsp;
 pub mod omega;
 pub mod package;
+pub mod page;
 pub mod profile;
 pub mod proof;
 pub mod semantic;
@@ -191,7 +192,7 @@ pub(crate) fn parse_program_cached(root: &Path, cache: &mut ParseCache) -> Resul
 }
 
 fn parse_with(root: &Path, pass: &mut ParsePass) -> Result<Sources, Error> {
-    let text = read(root).map_err(Error::Other)?;
+    let text = if page::is_page(root) { page::read(root, true) } else { read(root) }.map_err(Error::Other)?;
     let mut map = SourceMap::default();
     let dir = root.parent().map(Path::to_path_buf).unwrap_or_default();
     let mut seen = HashSet::new();

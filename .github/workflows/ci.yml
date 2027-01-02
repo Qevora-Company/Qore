@@ -175,7 +175,8 @@ jobs:
           echo "VERSION=$version" >> "$GITHUB_ENV"
           cd tools/windows
           MSYS2_ARG_CONV_EXCL='*' "$makensis" /V2 "/DVERSION=$version" "/DFROM=$(cygpath -w ../../gathered)" "/DOUT=$(cygpath -w ../../qore-setup.exe)" setup.nsi
-          ls -la ../../qore-setup.exe
+          MSYS2_ARG_CONV_EXCL='*' "$makensis" /V2 /DALL_USERS "/DVERSION=$version" "/DFROM=$(cygpath -w ../../gathered)" "/DOUT=$(cygpath -w ../../qore-setup-all-users.exe)" setup.nsi
+          ls -la ../../qore-setup*.exe
       - uses: actions/upload-artifact@v4
         with:
           name: qore-setup
@@ -183,7 +184,15 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qore-setup-all-users
+          path: qore-setup-all-users.exe
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
       - run: tools/windows/test_setup.sh qore-setup.exe "$VERSION"
+      - run: tools/windows/test_machine_setup.sh qore-setup-all-users.exe "$VERSION"
       - if: always()
         uses: actions/upload-artifact@v4
         with:

@@ -18,6 +18,9 @@ pub struct Outcome {
 /// Edit the source files of `root` until no suggested change is left.
 /// Suggestions that guess, such as a misspelled name, need `guesses`.
 pub fn fix(root: &Path, guesses: bool) -> Result<Outcome, Error> {
+    if crate::page::is_page(root) {
+        return Err(Error::Other("QHTML repairs require original-source mapping; edit the page manually".into()));
+    }
     let mut applied = Vec::new();
     let mut seen = HashSet::new();
     for _ in 0..MAX_ROUNDS {

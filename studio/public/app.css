@@ -105,3 +105,32 @@ dialog.palette{margin-top:9vh;overflow:hidden;width:min(640px,92vw)}dialog.palet
 ::-webkit-scrollbar-corner{background:transparent}::-webkit-scrollbar{width:11px;height:11px}::-webkit-scrollbar-thumb{background:var(--rule);border:3px solid transparent;background-clip:content-box;border-radius:6px}::-webkit-scrollbar-thumb:hover{background-color:var(--faint)}
 @media(max-width:1180px){#find kbd{display:none}#main{--right:330px;--side:215px}}@media(max-width:900px){#find span{display:none}#find{width:auto;margin:0 0 0 auto}.brand span,.hero .mark{display:none}.hero{grid-template-columns:1fr}}@media(max-width:760px){.kinds,.two,.olds{grid-template-columns:1fr}}
 @media(prefers-reduced-motion:reduce){*,*::before{animation:none!important;transition:none!important}}
+
+/* Obsidian — a calm, native-window workspace with restrained Qore red. */
+[data-theme=obsidian] {
+  color-scheme: dark; --ground:#0b0c0f; --deck:#111317; --panel:#181a20; --raise:#23252d;
+  --line:#ffffff09; --rule:#292d36; --ink:#f1f2f5; --soft:#b2b6c1; --faint:#818695;
+  --red:#ed4058; --select:#ed405828; --good:#5cd49a; --warn:#ffbc74; --glow:#ed405812; --glow2:#5566aa10;
+  --c-key:#ff8298; --c-text:#a8dfba; --c-number:#ffc68b; --c-type:#8dc9ff; --c-note:#828897;
+}
+[data-theme=obsidian] body {background:var(--ground)}
+[data-theme=obsidian] #bar {border-bottom:1px solid var(--rule);background:#101216}
+[data-theme=obsidian] #side,[data-theme=obsidian] #right,[data-theme=obsidian] #bottom {border-radius:8px;background:var(--deck)}
+[data-theme=obsidian] #rail button.on::before {content:"";position:absolute;left:-6px;top:9px;bottom:9px;width:3px;background:var(--red);border-radius:4px}
+[data-theme=obsidian] .go {clip-path:none;border-radius:7px;box-shadow:0 2px 8px #0004}
+[data-theme=obsidian] .runs .go:first-child {clip-path:none;border-radius:7px 0 0 7px}
+[data-theme=obsidian] .runs .go:last-child {clip-path:none;border-radius:0 7px 7px 0}
+[data-theme=obsidian] #find {background:var(--ground);border-radius:8px}
+[data-theme=obsidian] #right>header button.on:not(.icon) {background:var(--select);color:var(--ink)}
+[data-theme=obsidian] #status {border-top:1px solid var(--rule);background:#101216}
+[data-theme=obsidian] .hero {border:1px solid var(--rule);border-radius:16px;background:linear-gradient(135deg,#181a22,#111317 62%,#24161d);padding:24px}
+[data-theme=obsidian] .start h1 {letter-spacing:-.035em;font-family:var(--sans);font-weight:650}
+[data-theme=obsidian] .wish {border-radius:12px}
+[data-density=compact] #rail button {width:32px;height:32px}
+[data-density=compact] #side>header {min-height:36px;padding-top:5px;padding-bottom:5px}
+[data-density=compact] #side-body .row {min-height:24px;padding-top:2px;padding-bottom:2px}
+[data-density=compact] #right>header,[data-density=compact] #bottom>header {min-height:34px;padding:3px 6px}
+[data-motion=full] #right>section:not([hidden]),[data-motion=full] .start {animation:studio-enter 160ms ease-out both}
+@keyframes studio-enter {from {opacity:0;transform:translateY(3px)}to {opacity:1;transform:translateY(0)}}
+[data-motion=off] *,[data-motion=off] *::before,[data-motion=off] *::after {animation:none!important;transition:none!important;scroll-behavior:auto!important}
+@media(prefers-reduced-motion:reduce) {*,*::before,*::after {animation:none!important;transition:none!important;scroll-behavior:auto!important}}

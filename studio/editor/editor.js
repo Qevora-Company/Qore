@@ -301,6 +301,63 @@ const languages = {
   qore: () => [StreamLanguage.define(qoreParser), autocompletion({ override: [complete] }), hover, signature],
   html: () => html(), css: () => css(), js: () => javascript(), json: () => json(), md: () => markdown(), svg: () => html(), lock: () => json(),
 };
+
+// Lightweight modes for non-Qore projects, without extra runtime packages.
+// These are lexical highlighting, not compilers or language servers.
+const sourceWords = new Set("abstract as async await break case catch class const continue def defer delete do else elif enum except export extends false fn for foreach from func function go if impl import in include interface let match mod namespace new null package private protected pub public raise return select static struct super switch this throw trait true try type typeof use using var void where while with yield".split(" "));
+const fallback = (hash, dash, block) => StreamLanguage.define({
+  startState: () => ({ comment: false }),
+  token(stream, state) {
+    if (state.comment) {
+      while (!stream.eol()) {
+        if (stream.match("*/")) { state.comment = false; break; }
+        stream.next();
+      }
+      return "comment";
+    }
+    if (stream.eatSpace()) return null;
+    if ((hash && stream.match("#")) || (dash && stream.match("--")) || stream.match("//")) {
+      stream.skipToEnd(); return "comment";
+    }
+    if (block && stream.match("/*")) { state.comment = true; return "comment"; }
+    const c = stream.next();
+    if (c === '"' || c === "'" || c === "\x60") {
+      while (!stream.eol()) {
+        const x = stream.next();
+        if (x === "\\") stream.next(); else if (x === c) break;
+      }
+      return "string";
+    }
+    if (/\d/.test(c)) { stream.eatWhile(/[\w.]/); return "number"; }
+    if (/[A-Za-z_$]/.test(c)) {
+      stream.eatWhile(/[\w$]/);
+      const word = stream.current();
+      return sourceWords.has(word) ? "keyword" : /^[A-Z]/.test(word) ? "typeName" : "variableName";
+    }
+    return /[+\-*/%=<>!&|^~?]/.test(c) ? "operator" : null;
+  },
+  languageData: { commentTokens: { line: hash ? "#" : dash ? "--" : "//" } },
+});
+const cLike = fallback(false, false, true);
+const hashLike = fallback(true, false, false);
+const sqlLike = fallback(false, true, true);
+const modeFor = path => {
+  const name = path.split(/[\\/]/).pop().toLowerCase();
+  const ext = name.split(".").pop();
+  if (Object.hasOwn(languages, ext)) return languages[ext]();
+  if (["htm", "xhtml", "qhtml", "xml", "vue", "svelte"].includes(ext)) return html();
+  if (["mjs", "cjs"].includes(ext)) return javascript();
+  if (ext === "jsx") return javascript({ jsx: true });
+  if (["ts", "mts", "cts", "tsx"].includes(ext)) return javascript({ typescript: true, jsx: ext === "tsx" });
+  if (["markdown", "mdx"].includes(ext)) return markdown();
+  if (["jsonc", "webmanifest"].includes(ext)) return json();
+  if (["scss", "less"].includes(ext)) return css();
+  if (["rs", "c", "h", "cc", "cpp", "cxx", "hpp", "cs", "java", "kt", "kts", "go", "swift", "php", "dart", "zig", "scala", "glsl", "wgsl", "hlsl"].includes(ext)) return cLike;
+  if (["py", "pyi", "rb", "sh", "bash", "zsh", "ps1", "toml", "yaml", "yml", "ini", "cfg", "conf", "env", "r", "pl", "ex", "exs"].includes(ext) || ["dockerfile", "makefile", "gemfile", "rakefile", ".gitignore", ".editorconfig"].includes(name)) return hashLike;
+  if (["sql", "lua", "hs"].includes(ext)) return sqlLike;
+  return [];
+};
+
 const look = EditorView.theme({
   "&": { height: "100%", backgroundColor: "transparent", color: "var(--ink)", fontSize: "var(--code-size)" },
   ".cm-scroller": { fontFamily: "var(--mono)", lineHeight: "1.65" },
@@ -327,7 +384,7 @@ export function createEditor(parent, { onChange, onMove, onSave, onPlay, onOffer
       if (u.selectionSet || u.docChanged) { const p = u.state.selection.main.head, l = u.state.doc.lineAt(p); onMove(l.number, p - l.from + 1); }
     }),
   ];
-  const make = (path, doc, extra = []) => EditorState.create({ doc, extensions: [common, languages[path.split(".").pop()]?.() ?? [], extra] });
+  const make = (path, doc, extra = []) => EditorState.create({ doc, extensions: [common, modeFor(path), extra] });
   const view = new EditorView({ parent });
   const show = (path) => {
     if (current !== null && files.has(current)) files.set(current, view.state);

@@ -844,6 +844,60 @@ qore_heap *qore_file_read(STR(path), AT) {
     return h;
 }
 
+/* Recognize UTF-8 source, not file extensions. Reject binary control bytes,
+ * overlong encodings, surrogate code points and values above U+10FFFF. */
+static bool source_utf8(const unsigned char *s, size_t n) {
+    for (size_t i = 0; i < n;) {
+        unsigned char a = s[i++];
+        if (a < 0x80) {
+            if ((a < 32 && a != '\t' && a != '\r' && a != '\n' && a != '\f') || a == 127) return false;
+            continue;
+        }
+        size_t tail;
+        if (a >= 0xc2 && a <= 0xdf) tail = 1;
+        else if (a >= 0xe0 && a <= 0xef) tail = 2;
+        else if (a >= 0xf0 && a <= 0xf4) tail = 3;
+        else return false;
+        if (tail > n - i) return false;
+        unsigned char b = s[i];
+        if ((a == 0xe0 && b < 0xa0) || (a == 0xed && b >= 0xa0) ||
+            (a == 0xf0 && b < 0x90) || (a == 0xf4 && b >= 0x90)) return false;
+        while (tail--) {
+            if ((s[i++] & 0xc0) != 0x80) return false;
+        }
+    }
+    return true;
+}
+
+/* A failed read is represented by one NUL, which no accepted text contains.
+ * Read at most limit+1 bytes even if the file grows after stat. */
+qore_heap *qore_file_read_text(STR(path), int64_t limit, AT) {
+    view name = VIEW(path);
+    if (!name.n || memchr(name.p, 0, name.n) || limit < 0 || limit > 16777216)
+        return new_text(LIT("\0"), at);
+    char *p = c_string(name);
+    file_info info;
+    FILE *f = NULL;
+    if (find_file(p, &info) && (info.st_mode & S_IFMT) == S_IFREG && info.st_size >= 0 && info.st_size <= limit)
+        f = open_file(p, "rb");
+    free(p);
+    if (!f) return new_text(LIT("\0"), at);
+    buf content = {0};
+    size_t left = (size_t)limit + 1;
+    while (left) {
+        size_t step = left < 65536 ? left : 65536;
+        size_t got = fread(room(&content, step), 1, step, f);
+        content.n += got;
+        left -= got;
+        if (got < step) break;
+    }
+    bool fine = !ferror(f) && content.n <= (size_t)limit && source_utf8((const unsigned char *)content.p, content.n);
+    fclose(f);
+    qore_heap *h = new_text(fine ? (view){content.p, content.n} : LIT("\0"), at);
+    free(content.p);
+    return h;
+}
+
 int64_t qore_file_exists(STR(path), AT) {
     char *p = path_string(VIEW(path), at);
     file_info info;

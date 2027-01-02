@@ -6,7 +6,9 @@ An editor for Qore, and itself a Qore program. The source is in [studio](../stud
 
 ## Get it
 
-**Windows**: start `qore-setup.exe` from the
+**Windows (all users)**: use `qore-setup-all-users.exe` when available. It requires administrator approval, installs in `Program Files\Qore`, adds Qore to the machine PATH and includes Studio. Open a new terminal after installation (sign out and back in if needed). The installer removes only its own PATH entry on uninstall. The older per-user installer stays available.
+
+**Windows (current user)**: start `qore-setup.exe` from the
 [releases](https://github.com/Qevora-Company/Qore/releases) and choose a folder. It
 installs `qore`, Qore Studio, a C compiler (Clang from llvm-mingw) and Git, and needs
 no administrator. The setup is not signed yet, so Windows may say that it protected
@@ -102,3 +104,15 @@ a new random key, and pages from other sites are refused. On Windows the window 
 Studio's own and shows the page with WebView2, a part of Windows 10 and 11. Without it,
 and on other systems, the window is Edge or Chrome without its bars. Slow work, such as a clone or a question to Veyra, runs in tasks. When
 the window closes, the program ends.
+
+## Obsidian and compiler controls
+
+Choose Obsidian under Settings or switch to an existing theme. Compact mode and animation controls reduce interface overhead; system reduced-motion preferences are respected. Toggle live diagnostics, optimized runs and mixed QHTML pages independently. Run still checks code when live diagnostics are off. Studio is compiled from Qore and retains its native Windows WebView2 window, without Electron.
+
+Create a `.qhtml` file and Run it for rendered markup in Output. Mixed files use HTML syntax highlighting; generated diagnostic spans cannot safely be applied to them yet. See [QHTML](qhtml.md) for browser output and module integration.
+
+## Universal source editor (preview)
+
+Open, edit, create and search any UTF-8 text file, regardless of extension, including extensionless files. Binary, unreadable, malformed UTF-8, and oversized files are rejected. The editor uses full existing Qore/HTML/CSS/JavaScript/TypeScript/JSON/Markdown parsers and lightweight highlighting for Rust, C/C++, C#, Python, Java, Go, PHP, shell, SQL, configuration and more; unknown types use plain text. This does not compile other languages or import VS Code extensions. Studio's existing local plugin system works separately.
+
+The text editor reads up to 2 MB per file. Search scans at most 32 MB per request and up to 500 KB per file, with 300 results. Nothing about opening other source types adds dependencies to Qore-generated executables.

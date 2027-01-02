@@ -7,10 +7,19 @@ Unicode true
 
 Name "Qore ${VERSION}"
 OutFile "${OUT}"
-; No administrator is needed: Qore goes to the person who installs it.
-RequestExecutionLevel user
-InstallDir "$LOCALAPPDATA\Programs\Qore"
-InstallDirRegKey HKCU "Software\Qore" "Folder"
+; The all-users build uses a protected location and requires UAC elevation.
+!ifdef ALL_USERS
+  RequestExecutionLevel admin
+  InstallDir "$PROGRAMFILES64\Qore"
+  !define REGROOT HKLM
+  !define PATH_SCOPE Machine
+!else
+  RequestExecutionLevel user
+  InstallDir "$LOCALAPPDATA\Programs\Qore"
+  InstallDirRegKey HKCU "Software\Qore" "Folder"
+  !define REGROOT HKCU
+  !define PATH_SCOPE User
+!endif
 SetCompressor /SOLID lzma
 SetCompressorDictSize 64
 ManifestDPIAware true
@@ -31,23 +40,50 @@ VIAddVersionKey LegalCopyright "Qevora"
 !define MUI_HEADERIMAGE_BITMAP "head.bmp"
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "Get Qore and Qore Studio"
+!ifdef ALL_USERS
+!define MUI_WELCOMEPAGE_TEXT "Install Qore and Qore Studio for every Windows user. Qore is installed in Program Files and added to the system PATH."
+!else
 !define MUI_WELCOMEPAGE_TEXT "This puts everything on your computer that you need to make programs, websites and APIs with Qore: the language, Qore Studio, a C compiler for full speed, and Git.$\r$\n$\r$\nYou choose the folder. Nothing else has to be installed."
+!endif
 !define MUI_DIRECTORYPAGE_TEXT_TOP "Qore, Qore Studio and the tools they need go into this folder."
-!define MUI_PAGE_CUSTOMFUNCTION_LEAVE OwnFolder
 !define MUI_FINISHPAGE_TITLE "Qore is ready"
 !define MUI_FINISHPAGE_TEXT "Open Qore Studio to make your first project. The command `qore` works in every terminal that you open from now on."
+!ifndef ALL_USERS
 !define MUI_FINISHPAGE_RUN "$INSTDIR\Qore Studio.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Open Qore Studio"
+!endif
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "${FROM}\LICENSE"
 !insertmacro MUI_PAGE_COMPONENTS
+!ifndef ALL_USERS
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE OwnFolder
 !insertmacro MUI_PAGE_DIRECTORY
+!endif
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
+
+!ifdef ALL_USERS
+Function .onInit
+  SetShellVarContext all
+  SetRegView 64
+  ; Ignore /D: never put a shared PATH entry under a user-writable folder.
+  StrCpy $INSTDIR "$PROGRAMFILES64\Qore"
+  ${If} ${FileExists} "$INSTDIR\*.*"
+  ${AndIfNot} ${FileExists} "$INSTDIR\uninstall-qore.exe"
+    MessageBox MB_ICONSTOP "Program Files already contains a Qore folder that this installer does not own." /SD IDOK
+    Abort
+  ${EndIf}
+FunctionEnd
+Function un.onInit
+  SetShellVarContext all
+  SetRegView 64
+  StrCpy $INSTDIR "$PROGRAMFILES64\Qore"
+FunctionEnd
+!endif
 
 ; A folder with other things in it gets a folder of its own inside, because
 ; uninstalling removes what is in the folder of Qore.
@@ -79,9 +115,13 @@ FunctionEnd
 
 Section "Qore and Qore Studio" Main
   SectionIn RO
+!ifdef ALL_USERS
+  StrCpy $INSTDIR "$PROGRAMFILES64\Qore"
+!else
   ${If} ${Silent}
     Call OwnFolder
   ${EndIf}
+!endif
   ; From an older version, so that no old file is left.
   ${If} ${FileExists} "$INSTDIR\uninstall-qore.exe"
     !insertmacro REMOVE_FILES
@@ -99,17 +139,17 @@ Section "Qore and Qore Studio" Main
   File /r "${FROM}\licenses"
   WriteUninstaller "$INSTDIR\uninstall-qore.exe"
 
-  WriteRegStr HKCU "Software\Qore" "Folder" "$INSTDIR"
-  WriteRegStr HKCU "${UNINSTALL}" "DisplayName" "Qore"
-  WriteRegStr HKCU "${UNINSTALL}" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKCU "${UNINSTALL}" "Publisher" "Qevora"
-  WriteRegStr HKCU "${UNINSTALL}" "DisplayIcon" "$INSTDIR\Qore Studio.exe"
-  WriteRegStr HKCU "${UNINSTALL}" "InstallLocation" "$INSTDIR"
-  WriteRegStr HKCU "${UNINSTALL}" "URLInfoAbout" "https://github.com/Qevora-Company/Qore"
-  WriteRegStr HKCU "${UNINSTALL}" "UninstallString" '"$INSTDIR\uninstall-qore.exe"'
-  WriteRegStr HKCU "${UNINSTALL}" "QuietUninstallString" '"$INSTDIR\uninstall-qore.exe" /S'
-  WriteRegDWORD HKCU "${UNINSTALL}" "NoModify" 1
-  WriteRegDWORD HKCU "${UNINSTALL}" "NoRepair" 1
+  WriteRegStr ${REGROOT} "Software\Qore" "Folder" "$INSTDIR"
+  WriteRegStr ${REGROOT} "${UNINSTALL}" "DisplayName" "Qore"
+  WriteRegStr ${REGROOT} "${UNINSTALL}" "DisplayVersion" "${VERSION}"
+  WriteRegStr ${REGROOT} "${UNINSTALL}" "Publisher" "Qevora"
+  WriteRegStr ${REGROOT} "${UNINSTALL}" "DisplayIcon" "$INSTDIR\Qore Studio.exe"
+  WriteRegStr ${REGROOT} "${UNINSTALL}" "InstallLocation" "$INSTDIR"
+  WriteRegStr ${REGROOT} "${UNINSTALL}" "URLInfoAbout" "https://github.com/Qevora-Company/Qore"
+  WriteRegStr ${REGROOT} "${UNINSTALL}" "UninstallString" '"$INSTDIR\uninstall-qore.exe"'
+  WriteRegStr ${REGROOT} "${UNINSTALL}" "QuietUninstallString" '"$INSTDIR\uninstall-qore.exe" /S'
+  WriteRegDWORD ${REGROOT} "${UNINSTALL}" "NoModify" 1
+  WriteRegDWORD ${REGROOT} "${UNINSTALL}" "NoRepair" 1
 
   SetOutPath "$INSTDIR"
   CreateShortcut "$SMPROGRAMS\Qore Studio.lnk" "$INSTDIR\Qore Studio.exe"
@@ -131,16 +171,24 @@ Section "Icon on the desktop" Desktop
 SectionEnd
 
 Section "`qore` in every terminal" Path
+!ifdef ALL_USERS
+  SectionIn RO
+!endif
   ; Not with NSIS itself, which cuts a long PATH.
-  nsExec::Exec 'powershell -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\path.ps1" add "$INSTDIR"'
+  nsExec::Exec '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\path.ps1" add "$INSTDIR" ${PATH_SCOPE}'
   Pop $0
+  ${If} $0 != 0
+    MessageBox MB_ICONSTOP "Could not update the ${PATH_SCOPE} PATH (error $0)." /SD IDOK
+    SetErrorLevel 1
+    Abort
+  ${EndIf}
   SendMessage ${HWND_BROADCAST} ${WM_SETTINGCHANGE} 0 "STR:Environment" /TIMEOUT=3000
 SectionEnd
 
 Section "Open folders with a right click" Menu
-  WriteRegStr HKCU "Software\Classes\Directory\shell\QoreStudio" "" "Open in Qore Studio"
-  WriteRegStr HKCU "Software\Classes\Directory\shell\QoreStudio" "Icon" "$INSTDIR\Qore Studio.exe"
-  WriteRegStr HKCU "Software\Classes\Directory\shell\QoreStudio\command" "" '"$INSTDIR\Qore Studio.exe" "%1"'
+  WriteRegStr ${REGROOT} "Software\Classes\Directory\shell\QoreStudio" "" "Open in Qore Studio"
+  WriteRegStr ${REGROOT} "Software\Classes\Directory\shell\QoreStudio" "Icon" "$INSTDIR\Qore Studio.exe"
+  WriteRegStr ${REGROOT} "Software\Classes\Directory\shell\QoreStudio\command" "" '"$INSTDIR\Qore Studio.exe" "%1"'
 SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
@@ -148,21 +196,26 @@ SectionEnd
   !insertmacro MUI_DESCRIPTION_TEXT ${Compiler} "Qore needs a C compiler to finish a program. Leave this on unless you have GCC or Clang."
   !insertmacro MUI_DESCRIPTION_TEXT ${Git} "Clone, pull and push in Qore Studio."
   !insertmacro MUI_DESCRIPTION_TEXT ${Desktop} "A shortcut to Qore Studio."
-  !insertmacro MUI_DESCRIPTION_TEXT ${Path} "Adds the folder to your PATH."
+  !insertmacro MUI_DESCRIPTION_TEXT ${Path} "Adds Qore to the selected installation scope's PATH."
   !insertmacro MUI_DESCRIPTION_TEXT ${Menu} "Adds `Open in Qore Studio` to folders."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 Section "Uninstall"
   ; Projects and settings of the person stay.
-  nsExec::Exec 'powershell -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\path.ps1" remove "$INSTDIR"'
+  nsExec::Exec '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\path.ps1" remove "$INSTDIR" ${PATH_SCOPE}'
   Pop $0
+  ${If} $0 != 0
+    MessageBox MB_ICONSTOP "Could not update the ${PATH_SCOPE} PATH (error $0)." /SD IDOK
+    SetErrorLevel 1
+    Abort
+  ${EndIf}
   SendMessage ${HWND_BROADCAST} ${WM_SETTINGCHANGE} 0 "STR:Environment" /TIMEOUT=3000
   !insertmacro REMOVE_FILES
   Delete "$INSTDIR\uninstall-qore.exe"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\Qore Studio.lnk"
   Delete "$DESKTOP\Qore Studio.lnk"
-  DeleteRegKey HKCU "Software\Classes\Directory\shell\QoreStudio"
-  DeleteRegKey HKCU "${UNINSTALL}"
-  DeleteRegKey HKCU "Software\Qore"
+  DeleteRegKey ${REGROOT} "Software\Classes\Directory\shell\QoreStudio"
+  DeleteRegKey ${REGROOT} "${UNINSTALL}"
+  DeleteRegKey ${REGROOT} "Software\Qore"
 SectionEnd
